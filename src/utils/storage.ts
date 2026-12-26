@@ -4,9 +4,11 @@ import {
   STORAGE_KEY,
   type DayIndex,
   type DaySlotType,
+  type GtGSkillItem,
   type IntensityMode,
   type PersistedState,
   type PrimaryGoalId,
+  type SkillId,
   type TabId,
 } from '../types/training';
 import { getLocalDateKey } from './dateUtils';
@@ -25,13 +27,13 @@ const VALID_INTENSITY_MODES = new Set<IntensityMode>([
   'cervical_safe',
 ]);
 
-const VALID_TABS = new Set<TabId>([
-  'today',
-  'gtg',
-  'evaluate',
-  'roadmap',
-  'football',
-]);
+const VALID_TABS = new Set<TabId>(['workout', 'gtg', 'program', 'evaluate']);
+
+const LEGACY_TAB_MAP: Record<string, TabId> = {
+  today: 'workout',
+  roadmap: 'program',
+  football: 'program',
+};
 
 const VALID_DAY_SLOTS = new Set<DaySlotType>([
   'sa_a',
@@ -120,6 +122,69 @@ function sanitizePhysioChecks(
   return result;
 }
 
+function migrateActiveTab(rawTab: unknown, fallback: TabId): TabId {
+  if (typeof rawTab !== 'string') return fallback;
+  if (VALID_TABS.has(rawTab as TabId)) return rawTab as TabId;
+  return LEGACY_TAB_MAP[rawTab] ?? fallback;
+}
+
+function migrateGtgItems(raw: unknown, fallback: GtGSkillItem[]): GtGSkillItem[] {
+  if (!Array.isArray(raw)) return fallback;
+  const migrated: GtGSkillItem[] = [];
+
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      typeof item.skillId !== 'string' ||
+      typeof item.exerciseId !== 'string' ||
+      typeof item.label !== 'string'
+    ) {
+      continue;
+    }
+
+    const legacyMinSpacing =
+      typeof item.minSpacingMinutes === 'number' && Number.isFinite(item.minSpacingMinutes)
+        ? Math.max(15, Math.round(item.minSpacingMinutes))
+        : null;
+    const spacingHint =
+      typeof item.spacingHint === 'string' && item.spacingHint.trim().length > 0
+        ? item.spacingHint
+        : legacyMinSpacing !== null
+          ? `Space ${legacyMinSpacing}m+ · fresh CNS`
+          : 'Space 60m+ · fresh CNS';
+
+    migrated.push({
+      id: item.id,
+      skillId: item.skillId as SkillId,
+      exerciseId: item.exerciseId,
+      label: item.label,
+      isIsometric: Boolean(item.isIsometric),
+      dailyTargetSets:
+        typeof item.dailyTargetSets === 'number' && Number.isFinite(item.dailyTargetSets)
+          ? Math.max(1, Math.round(item.dailyTargetSets))
+          : 5,
+      targetHoldSec:
+        typeof item.targetHoldSec === 'number' && Number.isFinite(item.targetHoldSec)
+          ? item.targetHoldSec
+          : undefined,
+      targetReps:
+        typeof item.targetReps === 'number' && Number.isFinite(item.targetReps)
+          ? item.targetReps
+          : undefined,
+      spacingHint,
+      maxRpe:
+        typeof item.maxRpe === 'number' && Number.isFinite(item.maxRpe)
+          ? item.maxRpe
+          : 6,
+      cue: typeof item.cue === 'string' ? item.cue : undefined,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+    });
+  }
+
+  return migrated.length > 0 ? migrated : fallback;
+}
+
 function normalizePersistedState(
   raw: unknown
 ): { ok: true; state: PersistedState } | { ok: false; error: string } {
@@ -171,7 +236,7 @@ function normalizePersistedState(
     ) {
       mergedGoals[skillKey] = {
         ...mergedGoals[skillKey],
-        role: incoming.role as typeof mergedGoals[typeof skillKey]['role'],
+        role: incoming.role as (typeof mergedGoals)[typeof skillKey]['role'],
         priority:
           typeof incoming.priority === 'number' && Number.isFinite(incoming.priority)
             ? incoming.priority
@@ -190,23 +255,25 @@ function normalizePersistedState(
     : defaults.profile.evaluations;
 
   const equipmentAvailable = Array.isArray(raw.profile.equipmentAvailable)
-    ? raw.profile.equipmentAvailable.filter((item): item is typeof defaults.profile.equipmentAvailable[number] => typeof item === 'string')
+    ? raw.profile.equipmentAvailable.filter(
+        (item): item is (typeof defaults.profile.equipmentAvailable)[number] =>
+          typeof item === 'string'
+      )
     : defaults.profile.equipmentAvailable;
 
   const footballDays = Array.isArray(raw.profile.footballDays)
     ? raw.profile.footballDays.filter(
-        (d): d is DayIndex => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6
+        (d): d is DayIndex =>
+          typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6
       )
     : defaults.profile.footballDays;
 
-  const rawWeek = typeof raw.currentWeek === 'number' && Number.isFinite(raw.currentWeek)
-    ? Math.min(24, Math.max(1, Math.round(raw.currentWeek)))
-    : defaults.currentWeek;
+  const rawWeek =
+    typeof raw.currentWeek === 'number' && Number.isFinite(raw.currentWeek)
+      ? Math.min(24, Math.max(1, Math.round(raw.currentWeek)))
+      : defaults.currentWeek;
 
-  const rawTab =
-    typeof raw.activeTab === 'string' && VALID_TABS.has(raw.activeTab as TabId)
-      ? (raw.activeTab as TabId)
-      : defaults.activeTab;
+  const activeTab = migrateActiveTab(raw.activeTab, defaults.activeTab);
 
   const selectedDayIndex =
     typeof raw.selectedDayIndex === 'number' &&
@@ -216,9 +283,7 @@ function normalizePersistedState(
       ? (raw.selectedDayIndex as DayIndex)
       : defaults.selectedDayIndex;
 
-  const gtgItems = Array.isArray(raw.gtgItems)
-    ? (raw.gtgItems.filter(isPlainObject) as unknown as PersistedState['gtgItems'])
-    : defaults.gtgItems;
+  const gtgItems = migrateGtgItems(raw.gtgItems, defaults.gtgItems);
 
   const rawSecondaryGoal = raw.profile.secondaryGoal;
   const secondaryGoal =
@@ -241,7 +306,10 @@ function normalizePersistedState(
     schemaVersion: SCHEMA_VERSION,
     profile: {
       ...defaults.profile,
-      name: typeof raw.profile.name === 'string' ? raw.profile.name : defaults.profile.name,
+      name:
+        typeof raw.profile.name === 'string'
+          ? raw.profile.name
+          : defaults.profile.name,
       goals: mergedGoals,
       primaryGoal: rawPrimaryGoal as PrimaryGoalId,
       secondaryGoal:
@@ -270,12 +338,12 @@ function normalizePersistedState(
           : defaults.profile.updatedAt,
     },
     currentWeek: rawWeek,
-    activeTab: rawTab,
+    activeTab,
     selectedDayIndex,
     workoutLogs: isPlainObject(raw.workoutLogs)
       ? (raw.workoutLogs as PersistedState['workoutLogs'])
       : {},
-    gtgItems: gtgItems.length > 0 ? gtgItems : defaults.gtgItems,
+    gtgItems,
     gtgLogs: isPlainObject(raw.gtgLogs)
       ? (raw.gtgLogs as PersistedState['gtgLogs'])
       : {},
@@ -283,8 +351,6 @@ function normalizePersistedState(
       typeof raw.footballTemplateId === 'string'
         ? raw.footballTemplateId
         : defaults.footballTemplateId,
-    audioMuted:
-      typeof raw.audioMuted === 'boolean' ? raw.audioMuted : defaults.audioMuted,
     lastOpenedDateKey:
       typeof raw.lastOpenedDateKey === 'string'
         ? raw.lastOpenedDateKey
@@ -293,14 +359,6 @@ function normalizePersistedState(
     exerciseOverrides: sanitizeStringRecord(raw.exerciseOverrides),
     gateChecks: sanitizeBoolRecord(raw.gateChecks),
     physioChecks: sanitizePhysioChecks(raw.physioChecks),
-    wakeLockEnabled:
-      typeof raw.wakeLockEnabled === 'boolean'
-        ? raw.wakeLockEnabled
-        : defaults.wakeLockEnabled,
-    autoStartRestTimer:
-      typeof raw.autoStartRestTimer === 'boolean'
-        ? raw.autoStartRestTimer
-        : defaults.autoStartRestTimer,
     lastExportedAt:
       typeof raw.lastExportedAt === 'string' ? raw.lastExportedAt : undefined,
     updatedAt:
@@ -312,7 +370,7 @@ function normalizePersistedState(
 
 /**
  * Loads persisted state from localStorage under `calisthenics_os_v1`.
- * Safe in Node/Vitest where `localStorage` is unavailable.
+ * Migrates legacy tab names and GtG spacing fields cleanly. Safe in Node/Vitest.
  */
 export function loadState(): PersistedState {
   if (!hasLocalStorage()) {
@@ -365,8 +423,8 @@ export function exportStateJson(state: PersistedState): string {
 }
 
 /**
- * Parses and validates an imported JSON backup string, merging optional fields
- * cleanly against defaults.
+ * Parses and validates an imported JSON backup string, migrating legacy fields
+ * and merging optional defaults cleanly.
  */
 export function importStateJson(
   json: string

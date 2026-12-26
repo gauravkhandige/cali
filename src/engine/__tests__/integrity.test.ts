@@ -1,3 +1,5 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_ATHLETE_PROFILE,
@@ -19,6 +21,9 @@ import type {
   PrimaryGoalId,
 } from '../../types/training';
 
+const ROOT_DIR = resolve(process.cwd());
+const SRC_DIR = resolve(ROOT_DIR, 'src');
+
 const ALL_GOALS: PrimaryGoalId[] = ['hspu', 'press_hs', 'front_lever', 'planche', 'muscle_up'];
 const ALL_INTENSITY_MODES: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
 const ALL_DAYS: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
@@ -27,6 +32,34 @@ const AIRBORNE_FRAME_ALLOWLIST = new Set(['fb_pogo_hops:0']);
 const ROUND_EPS = 0.08;
 const CONTACT_EPS = 1.0;
 const PARALLETTE_Y = 92;
+
+const FORBIDDEN_SOURCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
+  { label: 'TimerDrawer', regex: /\bTimerDrawer\b/ },
+  { label: 'SettingsModal', regex: /\bSettingsModal\b/ },
+  { label: 'audioHaptics', regex: /\baudioHaptics\b/ },
+  { label: 'AudioContext', regex: /\bAudioContext\b/ },
+  { label: 'webkitAudioContext', regex: /\bwebkitAudioContext\b/ },
+  { label: 'wakeLock', regex: /\bwakeLock\b/ },
+  { label: 'requestWakeLock', regex: /\brequestWakeLock\b/ },
+  { label: 'releaseWakeLock', regex: /\breleaseWakeLock\b/ },
+  { label: 'playCountdown', regex: /\bplayCountdown/ },
+  { label: 'playHoldTick', regex: /\bplayHoldTick/ },
+  { label: 'playRestComplete', regex: /\bplayRestComplete/ },
+  { label: 'autoStartRestTimer', regex: /\bautoStartRestTimer\b/ },
+  { label: 'audioMuted', regex: /\baudioMuted\b/ },
+  { label: 'restSec', regex: /\brestSec\b/ },
+  { label: 'stopwatch', regex: /\bstopwatch\b/i },
+];
+
+const REMOVED_FILES = [
+  'src/components/TimerDrawer.tsx',
+  'src/components/SettingsModal.tsx',
+  'src/utils/audioHaptics.ts',
+  'src/views/TodayPlanView.tsx',
+  'src/views/EvaluateGatesView.tsx',
+  'src/views/RoadmapConfigView.tsx',
+  'src/views/FootballModuleView.tsx',
+];
 
 function dist(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -59,9 +92,7 @@ function isOnSupportSurface(ex: ExerciseDef, p: Point): boolean {
 
   if (Math.abs(p.y - groundY) <= CONTACT_EPS) return true;
   if (props?.barY !== undefined && Math.abs(p.y - props.barY) <= CONTACT_EPS) return true;
-  if (props?.parallettes) {
-    if (Math.abs(p.y - PARALLETTE_Y) <= CONTACT_EPS) return true;
-  }
+  if (props?.parallettes && Math.abs(p.y - PARALLETTE_Y) <= CONTACT_EPS) return true;
   if (props?.box && isOnRectTop(p, props.box)) return true;
   if (props?.bench && isOnRectTop(p, props.bench)) return true;
   return false;
@@ -77,9 +108,24 @@ function frameHasContact(ex: ExerciseDef, frame: DiagramFrame): boolean {
   return candidates.some((pt) => isOnSupportSurface(ex, pt));
 }
 
-describe('referential and biomechanical integrity', () => {
-  it('contains all 92 canonical exercises in EXERCISE_DB', () => {
-    expect(Object.keys(EXERCISE_DB).length).toBe(92);
+function collectNonTestSourceFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const fullPath = join(dir, entry);
+    const st = statSync(fullPath);
+    if (st.isDirectory()) {
+      if (entry === '__tests__') continue;
+      files.push(...collectNonTestSourceFiles(fullPath));
+    } else if ((entry.endsWith('.ts') || entry.endsWith('.tsx')) && !entry.endsWith('.test.ts')) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+describe('referential, biomechanical, and zero-timer architecture integrity', () => {
+  it('contains all 100 canonical exercises in EXERCISE_DB', () => {
+    expect(Object.keys(EXERCISE_DB).length).toBe(100);
   });
 
   it('resolves 100% of exerciseId, restMobilityExerciseId, and cervicalSafeSwapId references', () => {
@@ -91,7 +137,6 @@ describe('referential and biomechanical integrity', () => {
       }
     };
 
-    // All 5 primary goals × 3 intensity modes × 24 weeks × 7 days (warmup, prescriptions, cooldown)
     for (const goal of ALL_GOALS) {
       for (const mode of ALL_INTENSITY_MODES) {
         const program = compileProgram(makeProfile(goal, mode));
@@ -115,7 +160,6 @@ describe('referential and biomechanical integrity', () => {
       }
     }
 
-    // Defaults
     for (const item of DEFAULT_GTG_ITEMS) {
       check(item.exerciseId, `DEFAULT_GTG_ITEMS.${item.id}`);
     }
@@ -138,7 +182,6 @@ describe('referential and biomechanical integrity', () => {
       }
     }
 
-    // All 7 skill ladders × rungs 0–7
     expect(SKILL_LADDER_ORDER).toHaveLength(7);
     for (const skillId of SKILL_LADDER_ORDER) {
       const ladder = SKILL_LADDERS[skillId];
@@ -150,7 +193,6 @@ describe('referential and biomechanical integrity', () => {
       }
     }
 
-    // Every cervicalSafeSwapId in EXERCISE_DB
     for (const [id, ex] of Object.entries(EXERCISE_DB)) {
       check(ex.cervicalSafeSwapId, `EXERCISE_DB.${id}.cervicalSafeSwapId`);
     }
@@ -158,7 +200,7 @@ describe('referential and biomechanical integrity', () => {
     expect(missing).toEqual([]);
   });
 
-  it('validates diagram bounds, frames, metadata, segment lengths, and surface contact for all 92 exercises', () => {
+  it('validates elite metadata, bounds, frames, segment lengths, and surface contact for all 100 exercises (200 frames)', () => {
     const violations: string[] = [];
 
     for (const [id, ex] of Object.entries(EXERCISE_DB)) {
@@ -166,6 +208,10 @@ describe('referential and biomechanical integrity', () => {
       if (!ex.name.trim()) violations.push(`${id}: empty name`);
       if (!ex.shortName.trim()) violations.push(`${id}: empty shortName`);
       if (!ex.defaultCue.trim()) violations.push(`${id}: empty defaultCue`);
+      if (!ex.keyCue.trim()) violations.push(`${id}: empty keyCue`);
+      if (!ex.progressionTrigger.trim()) violations.push(`${id}: empty progressionTrigger`);
+      if (!ex.defaultTempoOrHold.trim()) violations.push(`${id}: empty defaultTempoOrHold`);
+      if (!ex.defaultIntensity.trim()) violations.push(`${id}: empty defaultIntensity`);
       if (!ex.youtubeQuery.trim()) violations.push(`${id}: empty youtubeQuery`);
       if (ex.setupCues.length === 0 || ex.setupCues.some((c) => !c.trim())) {
         violations.push(`${id}: empty setupCues`);
@@ -189,7 +235,6 @@ describe('referential and biomechanical integrity', () => {
         const j = frame.joints;
         const tag = `${id}[f${fi}]`;
 
-        // All joints (including optional back* joints) finite and inside safe viewport [8..152] x [8..112]
         for (const [jointName, pt] of Object.entries(j)) {
           if (!pt) continue;
           if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) {
@@ -201,7 +246,6 @@ describe('referential and biomechanical integrity', () => {
           }
         }
 
-        // Segment length tolerances (AGENTS.md)
         const checkLen = (name: string, a: Point, b: Point, min: number, max: number) => {
           const d = dist(a, b);
           if (d < min - ROUND_EPS || d > max + ROUND_EPS) {
@@ -230,15 +274,53 @@ describe('referential and biomechanical integrity', () => {
           }
         }
 
-        // Physical contact check against support surfaces
         if (!AIRBORNE_FRAME_ALLOWLIST.has(`${id}:${fi}`) && !frameHasContact(ex, frame)) {
           violations.push(
-            `${tag}: no limb contact on ground/bar/parallettes/box/bench/wall (wrist=${j.wrist.x},${j.wrist.y}; ankle=${j.ankle.x},${j.ankle.y})`
+            `${tag}: no limb contact on ground/bar/parallettes/box/bench (wrist=${j.wrist.x},${j.wrist.y}; ankle=${j.ankle.x},${j.ankle.y})`
           );
         }
       }
     }
 
     expect(violations).toEqual([]);
+  });
+
+  it('enforces zero timers, audio, Wake Lock, removed files, and native document scrolling', () => {
+    const existingRemoved = REMOVED_FILES.filter((rel) => existsSync(resolve(ROOT_DIR, rel)));
+    expect(existingRemoved, 'deleted legacy files must stay removed').toEqual([]);
+
+    const sourceFiles = [...collectNonTestSourceFiles(SRC_DIR), resolve(ROOT_DIR, 'index.html')];
+    const hits: string[] = [];
+
+    for (const file of sourceFiles) {
+      const rel = file.slice(ROOT_DIR.length + 1);
+      const content = readFileSync(file, 'utf8');
+
+      for (const rule of FORBIDDEN_SOURCE_PATTERNS) {
+        if (rule.regex.test(content)) {
+          hits.push(`${rel}: matched forbidden token ${rule.label}`);
+        }
+      }
+
+      // Allow legacy `minSpacingMinutes` migration solely inside src/utils/storage.ts
+      if (rel !== 'src/utils/storage.ts' && /\bminSpacingMinutes\b/.test(content)) {
+        hits.push(`${rel}: matched forbidden token minSpacingMinutes`);
+      }
+    }
+
+    expect(hits).toEqual([]);
+
+    // Native scrolling shell checks
+    const css = readFileSync(resolve(ROOT_DIR, 'src/index.css'), 'utf8');
+    expect(css).toContain('overflow-x: clip');
+    expect(css).not.toMatch(/overflow-x\s*:\s*hidden/);
+    expect(css).not.toMatch(/overscroll-behavior-y\s*:\s*none/);
+
+    const appTsx = readFileSync(resolve(ROOT_DIR, 'src/App.tsx'), 'utf8');
+    expect(appTsx).not.toMatch(/(?<!min-)h-screen\b/);
+    expect(appTsx).not.toMatch(/(?<!min-)h-\[100dvh\]/);
+    expect(appTsx).not.toMatch(/\bmax-h-screen\b/);
+    expect(appTsx).not.toMatch(/\boverflow-x-hidden\b/);
+    expect(appTsx).not.toMatch(/\boverflow-hidden\b/);
   });
 });

@@ -4,16 +4,8 @@ import { DaySwapperSheet } from './components/DaySwapperSheet';
 import type { DiagramAccent } from './components/ExerciseDiagram';
 import { ExerciseModal, type ExerciseLadderInfo } from './components/ExerciseModal';
 import { HeaderBar } from './components/HeaderBar';
-import { SettingsModal } from './components/SettingsModal';
-import {
-  ActiveTimerPill,
-  TimerDrawer,
-  type ActiveHoldSignal,
-  type ActiveRestSignal,
-  type TimerSummary,
-} from './components/TimerDrawer';
 import { DEFAULT_DAY_SCHEDULE } from './data/defaults';
-import { EXERCISE_DB, getExerciseById } from './data/exerciseDb';
+import { EXERCISE_DB } from './data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from './data/skillLadders';
 import { evaluateReadiness } from './engine/prilepin';
 import { compileProgram, getEffectiveDaySlot } from './engine/programCompiler';
@@ -21,32 +13,20 @@ import type {
   AthleteBenchmarks,
   DayIndex,
   DaySlotType,
+  ExercisePrescription,
   FootballTemplate,
   GoalRole,
   GtGSkillItem,
   IntensityMode,
   PersistedState,
-  Prescription,
   PrimaryGoalId,
   SetLogEntry,
   SkillEvaluation,
   SkillId,
   TabId,
 } from './types/training';
-import {
-  isWakeLockSupported,
-  playSetCompleteFeedback,
-  releaseWakeLock,
-  requestWakeLock,
-  setAudioMuted,
-  unlockAudio,
-} from './utils/audioHaptics';
-import {
-  DAY_NAMES_SHORT,
-  formatShortDate,
-  getLocalDateKey,
-  getLocalDayIndex,
-} from './utils/dateUtils';
+import { DAY_NAMES_SHORT, getLocalDateKey, getLocalDayIndex } from './utils/dateUtils';
+import { tickHaptic } from './utils/haptics';
 import {
   exportStateJson,
   importStateJson,
@@ -54,11 +34,10 @@ import {
   resetState,
   saveState,
 } from './utils/storage';
-import { EvaluateGatesView } from './views/EvaluateGatesView';
-import { FootballModuleView } from './views/FootballModuleView';
+import { EvaluateView } from './views/EvaluateView';
 import { GtGHubView } from './views/GtGHubView';
-import { RoadmapConfigView } from './views/RoadmapConfigView';
-import { TodayPlanView } from './views/TodayPlanView';
+import { ProgramView } from './views/ProgramView';
+import { WorkoutView } from './views/WorkoutView';
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -67,7 +46,7 @@ const INTENSITY_CYCLE: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
 const INTENSITY_TOAST: Record<IntensityMode, string> = {
   full: 'Intensity: 100% Full Send',
   moderate: 'Intensity: 85% Moderate',
-  cervical_safe: 'Intensity: Cervical-Safe Mode',
+  cervical_safe: 'Intensity: Cervical-Safe',
 };
 
 function getDateKeyForWeekday(targetDayIndex: DayIndex, todayIndex: DayIndex): string {
@@ -79,7 +58,7 @@ function getDateKeyForWeekday(targetDayIndex: DayIndex, todayIndex: DayIndex): s
 
 interface ModalTarget {
   exerciseId: string;
-  prescription: Prescription | null;
+  prescription: ExercisePrescription | null;
   accent?: DiagramAccent;
 }
 
@@ -99,54 +78,31 @@ export function App() {
 
   const [selectedDayIndex, setSelectedDayIndex] = useState<DayIndex>(todayIndex);
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
-  const [timerOpen, setTimerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [swapperOpen, setSwapperOpen] = useState(false);
-  const [wakeLockActive, setWakeLockActive] = useState(false);
-  const wakeLockSentinelRef = useRef<WakeLockSentinel | null>(null);
-  const wakeLockSupported = useMemo(() => isWakeLockSupported(), []);
-
-  const [activeRestSignal, setActiveRestSignal] = useState<ActiveRestSignal | null>(null);
-  const [activeHoldSignal, setActiveHoldSignal] = useState<ActiveHoldSignal | null>(null);
-  const signalNonceRef = useRef(1);
-
-  const [timerSummary, setTimerSummary] = useState<TimerSummary>({
-    restRemaining: null,
-    sessionRunning: false,
-    sessionRemaining: 3600,
-    holdRunning: false,
-    holdPhase: 'idle',
-    holdElapsed: 0,
-  });
 
   const [toast, setToast] = useState<string | null>(null);
-  const toastTimeoutRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
-    if (toastTimeoutRef.current !== null) {
-      window.clearTimeout(toastTimeoutRef.current);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
     }
-    toastTimeoutRef.current = window.setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-      toastTimeoutRef.current = null;
-    }, 2600);
+      toastTimerRef.current = null;
+    }, 2400);
   }, []);
 
   useEffect(() => {
     return () => {
-      if (toastTimeoutRef.current !== null) {
-        window.clearTimeout(toastTimeoutRef.current);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
     };
   }, []);
 
-  // Sync audio mute state
-  useEffect(() => {
-    setAudioMuted(state.audioMuted);
-  }, [state.audioMuted]);
-
-  // Debounced persistence to localStorage
+  // Debounced localStorage persistence + flush on unload
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -162,56 +118,6 @@ export function App() {
     window.addEventListener('beforeunload', flush);
     return () => window.removeEventListener('beforeunload', flush);
   }, []);
-
-  // Screen Wake Lock lifecycle
-  const acquireWakeLock = useCallback(async () => {
-    if (!wakeLockSupported) return;
-    if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) {
-      setWakeLockActive(true);
-      return;
-    }
-    const sentinel = await requestWakeLock();
-    if (sentinel) {
-      wakeLockSentinelRef.current = sentinel;
-      setWakeLockActive(true);
-      sentinel.addEventListener('release', () => {
-        if (wakeLockSentinelRef.current === sentinel) {
-          wakeLockSentinelRef.current = null;
-          setWakeLockActive(false);
-        }
-      });
-    } else {
-      setWakeLockActive(false);
-    }
-  }, [wakeLockSupported]);
-
-  const dropWakeLock = useCallback(async () => {
-    const current = wakeLockSentinelRef.current;
-    wakeLockSentinelRef.current = null;
-    await releaseWakeLock(current);
-    setWakeLockActive(false);
-  }, []);
-
-  useEffect(() => {
-    if (state.wakeLockEnabled) {
-      void acquireWakeLock();
-    } else {
-      void dropWakeLock();
-    }
-  }, [state.wakeLockEnabled, acquireWakeLock, dropWakeLock]);
-
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible' && stateRef.current.wakeLockEnabled) {
-        void acquireWakeLock();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      void dropWakeLock();
-    };
-  }, [acquireWakeLock, dropWakeLock]);
 
   // Memoized 24-week compiled program
   const program = useMemo(
@@ -246,13 +152,6 @@ export function App() {
     );
   }, [program, state.currentWeek]);
 
-  const activePhase = useMemo(() => {
-    return (
-      program.phases.find((p) => p.phaseNumber === currentWeekPlan.phaseNumber) ??
-      program.phases[0]
-    );
-  }, [program, currentWeekPlan.phaseNumber]);
-
   const dayPlan = currentWeekPlan.days[selectedDayIndex];
   const selectedDayDateKey = useMemo(
     () => getDateKeyForWeekday(selectedDayIndex, todayIndex),
@@ -283,64 +182,23 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleToggleWakeLock = useCallback(() => {
-    if (!wakeLockSupported) {
-      showToast('Wake Lock not supported on this browser');
-      return;
-    }
-    setState((prev) => {
-      const next = !prev.wakeLockEnabled;
-      showToast(next ? 'Screen wake lock ON' : 'Screen wake lock OFF');
-      return { ...prev, wakeLockEnabled: next };
-    });
-  }, [wakeLockSupported, showToast]);
-
-  const handleChangeIntensityMode = useCallback(
-    (mode: IntensityMode) => {
-      setState((prev) => ({
-        ...prev,
-        profile: {
-          ...prev.profile,
-          intensityMode: mode,
-          updatedAt: new Date().toISOString(),
-        },
-      }));
-      showToast(INTENSITY_TOAST[mode]);
-    },
-    [showToast]
-  );
-
   const handleCycleIntensityMode = useCallback(() => {
-    const idx = INTENSITY_CYCLE.indexOf(state.profile.intensityMode);
+    tickHaptic(12);
+    const idx = INTENSITY_CYCLE.indexOf(stateRef.current.profile.intensityMode);
     const nextMode = INTENSITY_CYCLE[(idx + 1) % INTENSITY_CYCLE.length];
-    handleChangeIntensityMode(nextMode);
-  }, [state.profile.intensityMode, handleChangeIntensityMode]);
-
-  const handleToggleAudioMuted = useCallback(() => {
-    setState((prev) => {
-      const next = !prev.audioMuted;
-      setAudioMuted(next);
-      return { ...prev, audioMuted: next };
-    });
-  }, []);
-
-  const handleStartHoldTimer = useCallback((targetSec: number, label: string) => {
-    unlockAudio();
-    signalNonceRef.current += 1;
-    setModalTarget(null);
-    setActiveHoldSignal({
-      targetSec,
-      label,
-      nonce: signalNonceRef.current,
-    });
-    setTimerOpen(true);
-  }, []);
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        intensityMode: nextMode,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+    showToast(INTENSITY_TOAST[nextMode]);
+  }, [showToast]);
 
   const handleToggleSet = useCallback(
-    (rx: Prescription, setIndex: number) => {
-      unlockAudio();
-      let markedComplete = false;
-
+    (rx: ExercisePrescription, setIndex: number) => {
       setState((prev) => {
         const existingDay = prev.workoutLogs[selectedDayDateKey] ?? {
           dateKey: selectedDayDateKey,
@@ -353,7 +211,6 @@ export function App() {
         const existingEntries = existingDay.sets[rx.id] ?? [];
         const match = existingEntries.find((e) => e.setIndex === setIndex);
         const nextCompleted = !(match?.completed ?? false);
-        markedComplete = nextCompleted;
 
         const nextEntry: SetLogEntry = {
           exerciseId: rx.exerciseId,
@@ -394,73 +251,55 @@ export function App() {
           },
         };
       });
-
-      if (markedComplete) {
-        playSetCompleteFeedback();
-        if (stateRef.current.autoStartRestTimer !== false && rx.restSec > 0) {
-          const exShort = getExerciseById(rx.exerciseId)?.shortName ?? rx.blockLabel;
-          signalNonceRef.current += 1;
-          setActiveRestSignal({
-            seconds: rx.restSec,
-            label: exShort,
-            nonce: signalNonceRef.current,
-          });
-        }
-      }
     },
     [selectedDayDateKey, dayPlan.slotType, dayPlan.prescriptions]
   );
 
   const handleTogglePhysio = useCallback(
     (prescriptionId: string) => {
-      unlockAudio();
-      let nowChecked = false;
       setState((prev) => {
         const dayChecks = prev.physioChecks?.[selectedDayDateKey] ?? {};
-        nowChecked = !dayChecks[prescriptionId];
         return {
           ...prev,
           physioChecks: {
             ...(prev.physioChecks ?? {}),
             [selectedDayDateKey]: {
               ...dayChecks,
-              [prescriptionId]: nowChecked,
+              [prescriptionId]: !dayChecks[prescriptionId],
             },
           },
         };
       });
-      if (nowChecked) {
-        playSetCompleteFeedback();
-      }
     },
     [selectedDayDateKey]
   );
 
-  const handleLogGtGMicroSet = useCallback((item: GtGSkillItem) => {
-    unlockAudio();
-    playSetCompleteFeedback();
-    setState((prev) => {
-      const existing = prev.gtgLogs[todayDateKey] ?? [];
-      const nextEntry = {
-        id: `gtg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        itemId: item.id,
-        exerciseId: item.exerciseId,
-        dateKey: todayDateKey,
-        timestampMs: Date.now(),
-        holdSec: item.targetHoldSec,
-        reps: item.targetReps,
-        rpe: item.maxRpe,
-        clean: true,
-      };
-      return {
-        ...prev,
-        gtgLogs: {
-          ...prev.gtgLogs,
-          [todayDateKey]: [...existing, nextEntry],
-        },
-      };
-    });
-  }, [todayDateKey]);
+  const handleLogGtGMicroSet = useCallback(
+    (item: GtGSkillItem) => {
+      setState((prev) => {
+        const existing = prev.gtgLogs[todayDateKey] ?? [];
+        const nextEntry = {
+          id: `gtg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          itemId: item.id,
+          exerciseId: item.exerciseId,
+          dateKey: todayDateKey,
+          timestampMs: Date.now(),
+          holdSec: item.targetHoldSec,
+          reps: item.targetReps,
+          rpe: item.maxRpe,
+          clean: true,
+        };
+        return {
+          ...prev,
+          gtgLogs: {
+            ...prev.gtgLogs,
+            [todayDateKey]: [...existing, nextEntry],
+          },
+        };
+      });
+    },
+    [todayDateKey]
+  );
 
   const handleUndoLastGtGMicroSet = useCallback(
     (itemId: string) => {
@@ -532,11 +371,11 @@ export function App() {
           dailyTargetSets: isIsometric ? 5 : 4,
           targetHoldSec: isIsometric ? targetValue : undefined,
           targetReps: isIsometric ? undefined : targetValue,
-          minSpacingMinutes: 60,
+          spacingHint: 'Space 60m+ · fresh CNS',
           maxRpe: 6,
           cue: isIsometric
-            ? `${targetValue}s crisp sub-max hold (~55% effort), stop fresh.`
-            : `${targetValue} clean rep(s), RPE ≤ 6, full reset between sets.`,
+            ? `${targetValue}s sub-max hold (~55% effort), stop fresh.`
+            : `${targetValue} crisp rep(s), RPE ≤ 6, zero grind.`,
           enabled: true,
         };
         return {
@@ -544,7 +383,7 @@ export function App() {
           gtgItems: [...prev.gtgItems, newItem],
         };
       });
-      showToast(`Added ${label} to GtG`);
+      showToast(`Added ${label}`);
     },
     [showToast]
   );
@@ -577,13 +416,12 @@ export function App() {
           skillId,
           evaluatedAt: todayDateKey,
         };
-        const readiness = evaluateReadiness(
+        merged.readyToGraduate = evaluateReadiness(
           skillId,
           merged.currentRung,
           merged.maxHoldSec,
           merged.maxReps
-        );
-        merged.readyToGraduate = readiness.readyToGraduate;
+        ).readyToGraduate;
 
         return {
           ...prev,
@@ -736,7 +574,7 @@ export function App() {
       setState((prev) => ({
         ...prev,
         footballTemplateId: template.id,
-        activeTab: 'today',
+        activeTab: 'workout',
         dayScheduleOverride: {
           ...(prev.dayScheduleOverride ?? {}),
           [dayIndex]: template.slotType,
@@ -776,7 +614,7 @@ export function App() {
       if (result.state.selectedDayIndex !== undefined) {
         setSelectedDayIndex(result.state.selectedDayIndex);
       }
-      showToast('Backup imported');
+      showToast('Backup restored');
       return { ok: true, message: 'Backup restored & program recompiled.' };
     },
     [showToast]
@@ -789,7 +627,7 @@ export function App() {
     showToast('Reset to defaults');
   }, [showToast]);
 
-  // ExerciseModal wiring (ladder overrides + cervical-safe swap)
+  // ExerciseModal wiring (ladder rung overrides + cervical-safe swap)
   const modalExercise = modalTarget ? EXERCISE_DB[modalTarget.exerciseId] ?? null : null;
 
   const modalLadderInfo: ExerciseLadderInfo | undefined = useMemo(() => {
@@ -808,6 +646,7 @@ export function App() {
     const applyRung = (targetIdx: number) => {
       const nextRung = ladder.rungs[targetIdx];
       if (!nextRung) return;
+      tickHaptic(12);
       if (rxId) {
         setState((prev) => ({
           ...prev,
@@ -824,7 +663,12 @@ export function App() {
               ...prev,
               exerciseId: nextRung.exerciseId,
               prescription: prev.prescription
-                ? { ...prev.prescription, exerciseId: nextRung.exerciseId, rung: nextRung.rung }
+                ? {
+                    ...prev.prescription,
+                    exerciseId: nextRung.exerciseId,
+                    name: EXERCISE_DB[nextRung.exerciseId]?.name ?? nextRung.label,
+                    rung: nextRung.rung,
+                  }
                 : null,
             }
           : null
@@ -833,6 +677,7 @@ export function App() {
 
     const resetOverride = rxId
       ? () => {
+          tickHaptic(12);
           setState((prev) => {
             const nextOverrides = { ...(prev.exerciseOverrides ?? {}) };
             delete nextOverrides[rxId];
@@ -863,6 +708,7 @@ export function App() {
 
   const handleSwapCervicalSafe = useCallback(() => {
     if (!cervicalSwapDef || !modalTarget) return;
+    tickHaptic(12);
     const rxId = modalTarget.prescription?.id;
     if (rxId) {
       setState((prev) => ({
@@ -880,230 +726,153 @@ export function App() {
             ...prev,
             exerciseId: cervicalSwapDef.id,
             prescription: prev.prescription
-              ? { ...prev.prescription, exerciseId: cervicalSwapDef.id }
+              ? {
+                  ...prev.prescription,
+                  exerciseId: cervicalSwapDef.id,
+                  name: cervicalSwapDef.name,
+                }
               : null,
           }
         : null
     );
   }, [cervicalSwapDef, modalTarget, showToast]);
 
-  const showFloatingTimerPill =
-    !timerOpen &&
-    ((timerSummary.restRemaining !== null && timerSummary.restRemaining > 0) ||
-      timerSummary.sessionRunning);
-
   return (
-    <div className="mx-auto min-h-dvh w-full max-w-[460px] overflow-x-hidden bg-canvas text-ink">
-      <HeaderBar
-        dateLabel={formatShortDate()}
-        phaseNumber={currentWeekPlan.phaseNumber}
-        weekNumber={currentWeekPlan.weekNumber}
-        totalWeeks={program.totalWeeks}
-        isDeload={currentWeekPlan.isDeload}
-        wakeLockEnabled={Boolean(state.wakeLockEnabled)}
-        wakeLockSupported={wakeLockSupported}
-        wakeLockActive={wakeLockActive}
-        onToggleWakeLock={handleToggleWakeLock}
-        intensityMode={state.profile.intensityMode}
-        onCycleIntensityMode={handleCycleIntensityMode}
-        onOpenTimer={() => setTimerOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
-        restRemaining={timerSummary.restRemaining}
-        sessionRunning={timerSummary.sessionRunning}
-        sessionRemaining={timerSummary.sessionRemaining}
-      />
+    <div className="min-h-[100dvh] w-full bg-[#090B0E] text-slate-100">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col">
+        <HeaderBar
+          phaseNumber={currentWeekPlan.phaseNumber}
+          weekNumber={currentWeekPlan.weekNumber}
+          isDeload={currentWeekPlan.isDeload}
+          onOpenProgram={() => {
+            tickHaptic(12);
+            handleSelectTab('program');
+          }}
+          intensityMode={state.profile.intensityMode}
+          onCycleIntensityMode={handleCycleIntensityMode}
+        />
 
-      {showFloatingTimerPill && (
-        <div className="sticky top-[58px] z-20 flex justify-center pt-1.5 pointer-events-none">
-          <div className="pointer-events-auto">
-            <ActiveTimerPill
-              restRemaining={timerSummary.restRemaining}
-              sessionRunning={timerSummary.sessionRunning}
-              sessionRemaining={timerSummary.sessionRemaining}
-              onOpen={() => setTimerOpen(true)}
+        <main className="flex-1 px-4 pt-3 pb-28">
+          {state.activeTab === 'workout' && (
+            <WorkoutView
+              weekPlan={currentWeekPlan}
+              selectedDayIndex={selectedDayIndex}
+              todayIndex={todayIndex}
+              dayPlan={dayPlan}
+              schedule={schedule}
+              workoutLog={state.workoutLogs[selectedDayDateKey]}
+              physioChecks={state.physioChecks?.[selectedDayDateKey]}
+              exerciseOverrides={state.exerciseOverrides}
+              onSelectDay={setSelectedDayIndex}
+              onOpenSwapper={() => setSwapperOpen(true)}
+              onToggleSet={handleToggleSet}
+              onTogglePhysio={handleTogglePhysio}
+              onOpenExercise={(exerciseId, prescription = null, accent) =>
+                setModalTarget({ exerciseId, prescription, accent })
+              }
             />
+          )}
+
+          {state.activeTab === 'gtg' && (
+            <GtGHubView
+              dateKey={todayDateKey}
+              items={state.gtgItems}
+              logs={todayGtgLogs}
+              evaluations={state.profile.evaluations}
+              onLogMicroSet={handleLogGtGMicroSet}
+              onUndoLastMicroSet={handleUndoLastGtGMicroSet}
+              onToggleItemEnabled={handleToggleGtGEnabled}
+              onMoveItem={handleMoveGtGItem}
+              onRemoveItem={handleRemoveGtGItem}
+              onAddItem={handleAddGtGItem}
+              onOpenExercise={(exerciseId) =>
+                setModalTarget({ exerciseId, prescription: null, accent: 'gtg' })
+              }
+            />
+          )}
+
+          {state.activeTab === 'program' && (
+            <ProgramView
+              program={program}
+              profile={state.profile}
+              currentWeek={state.currentWeek}
+              todayIndex={todayIndex}
+              schedule={schedule}
+              hasScheduleOverride={hasScheduleOverride}
+              gateChecks={state.gateChecks ?? {}}
+              onSelectWeek={(weekNum) => {
+                setState((prev) => ({ ...prev, currentWeek: weekNum }));
+                showToast(`Week ${weekNum} active`);
+              }}
+              onChangePrimaryGoal={handleChangePrimaryGoal}
+              onChangeSecondaryGoal={handleChangeSecondaryGoal}
+              onChangeSkillRole={handleChangeSkillRole}
+              onAssignSlot={handleAssignSlot}
+              onOpenSwapper={() => setSwapperOpen(true)}
+              onResetSchedule={handleResetSchedule}
+              onToggleGateCheck={handleToggleGateCheck}
+              onInjectFootball={handleInjectFootball}
+              onOpenExercise={(exerciseId, prescription = null, accent) =>
+                setModalTarget({ exerciseId, prescription, accent })
+              }
+            />
+          )}
+
+          {state.activeTab === 'evaluate' && (
+            <EvaluateView
+              program={program}
+              profile={state.profile}
+              lastExportedAt={state.lastExportedAt}
+              onUpdateBenchmarks={handleUpdateBenchmarks}
+              onUpdateEvaluation={handleUpdateEvaluation}
+              onOpenExercise={(exerciseId) =>
+                setModalTarget({ exerciseId, prescription: null })
+              }
+              onExportJson={handleExportJson}
+              onImportJson={handleImportJson}
+              onResetDefaults={handleResetDefaults}
+            />
+          )}
+        </main>
+
+        <BottomNav
+          activeTab={state.activeTab}
+          onChange={handleSelectTab}
+          gtgBadgeCount={gtgBadgeCount}
+          evalReadyCount={evalReadyCount}
+        />
+
+        <ExerciseModal
+          exercise={modalExercise}
+          prescription={modalTarget?.prescription}
+          onClose={() => setModalTarget(null)}
+          accent={modalTarget?.accent}
+          ladderInfo={modalLadderInfo}
+          onSwapCervicalSafe={cervicalSwapDef ? handleSwapCervicalSafe : undefined}
+          cervicalSwapName={cervicalSwapDef?.shortName}
+        />
+
+        <DaySwapperSheet
+          isOpen={swapperOpen}
+          onClose={() => setSwapperOpen(false)}
+          schedule={schedule}
+          selectedDayIndex={selectedDayIndex}
+          onSwapDays={handleSwapDays}
+          onAssignSlot={handleAssignSlot}
+          onResetSchedule={handleResetSchedule}
+          hasOverrides={hasScheduleOverride}
+        />
+
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none fixed bottom-20 left-1/2 z-40 w-max max-w-[90vw] -translate-x-1/2 rounded-full border border-sa/40 bg-surface-raised/95 px-4 py-2 text-center text-[12px] font-semibold text-ink shadow-xl backdrop-blur-md"
+          >
+            {toast}
           </div>
-        </div>
-      )}
-
-      <main className="px-3 pt-3">
-        {state.activeTab === 'today' && (
-          <TodayPlanView
-            weekPlan={currentWeekPlan}
-            selectedDayIndex={selectedDayIndex}
-            todayIndex={todayIndex}
-            dateKey={selectedDayDateKey}
-            dayPlan={dayPlan}
-            schedule={schedule}
-            workoutLog={state.workoutLogs[selectedDayDateKey]}
-            physioChecks={state.physioChecks?.[selectedDayDateKey]}
-            exerciseOverrides={state.exerciseOverrides}
-            gtgItems={state.gtgItems}
-            gtgLogs={todayGtgLogs}
-            onSelectDay={setSelectedDayIndex}
-            onOpenSwapper={() => setSwapperOpen(true)}
-            onOpenTimer={() => setTimerOpen(true)}
-            onJumpToGtG={() => handleSelectTab('gtg')}
-            onToggleSet={handleToggleSet}
-            onTogglePhysio={handleTogglePhysio}
-            onLogGtGMicroSet={handleLogGtGMicroSet}
-            onOpenExercise={(exerciseId, prescription = null, accent) =>
-              setModalTarget({ exerciseId, prescription, accent })
-            }
-            onStartHoldTimer={handleStartHoldTimer}
-            onResetWeekSchedule={handleResetSchedule}
-            hasScheduleOverride={hasScheduleOverride}
-          />
         )}
-
-        {state.activeTab === 'gtg' && (
-          <GtGHubView
-            dateKey={todayDateKey}
-            items={state.gtgItems}
-            logs={todayGtgLogs}
-            evaluations={state.profile.evaluations}
-            onLogMicroSet={handleLogGtGMicroSet}
-            onUndoLastMicroSet={handleUndoLastGtGMicroSet}
-            onToggleItemEnabled={handleToggleGtGEnabled}
-            onMoveItem={handleMoveGtGItem}
-            onRemoveItem={handleRemoveGtGItem}
-            onAddItem={handleAddGtGItem}
-            onOpenExercise={(exerciseId) =>
-              setModalTarget({ exerciseId, prescription: null, accent: 'gtg' })
-            }
-            onStartHoldTimer={handleStartHoldTimer}
-          />
-        )}
-
-        {state.activeTab === 'evaluate' && (
-          <EvaluateGatesView
-            profile={state.profile}
-            activePhase={activePhase}
-            gateChecks={state.gateChecks ?? {}}
-            onUpdateBenchmarks={handleUpdateBenchmarks}
-            onUpdateEvaluation={handleUpdateEvaluation}
-            onToggleGateCheck={handleToggleGateCheck}
-            onOpenExercise={(exerciseId) =>
-              setModalTarget({ exerciseId, prescription: null })
-            }
-          />
-        )}
-
-        {state.activeTab === 'roadmap' && (
-          <RoadmapConfigView
-            program={program}
-            profile={state.profile}
-            currentWeek={state.currentWeek}
-            selectedDayIndex={selectedDayIndex}
-            schedule={schedule}
-            gateChecks={state.gateChecks ?? {}}
-            onSelectWeek={(weekNum) => {
-              setState((prev) => ({ ...prev, currentWeek: weekNum }));
-              showToast(`Viewing Week ${weekNum}`);
-            }}
-            onChangePrimaryGoal={handleChangePrimaryGoal}
-            onChangeSecondaryGoal={handleChangeSecondaryGoal}
-            onChangeSkillRole={handleChangeSkillRole}
-            onOpenSwapper={() => setSwapperOpen(true)}
-            onJumpToTodayWithDay={(dayIdx) => {
-              setSelectedDayIndex(dayIdx);
-              handleSelectTab('today');
-            }}
-          />
-        )}
-
-        {state.activeTab === 'football' && (
-          <FootballModuleView
-            selectedTemplateId={state.footballTemplateId}
-            todayIndex={todayIndex}
-            schedule={schedule}
-            onInjectIntoDay={handleInjectFootball}
-            onOpenExercise={(exerciseId, prescription = null, accent = 'football') =>
-              setModalTarget({ exerciseId, prescription, accent })
-            }
-          />
-        )}
-      </main>
-
-      <BottomNav
-        activeTab={state.activeTab}
-        onChange={handleSelectTab}
-        gtgBadgeCount={gtgBadgeCount}
-        evalReadyCount={evalReadyCount}
-      />
-
-      {/* Persistent mounted TimerDrawer so intervals keep ticking across tabs */}
-      <TimerDrawer
-        isOpen={timerOpen}
-        onClose={() => setTimerOpen(false)}
-        sessionCapMinutes={60}
-        activeRestSignal={activeRestSignal}
-        activeHoldSignal={activeHoldSignal}
-        audioMuted={state.audioMuted}
-        onToggleMute={handleToggleAudioMuted}
-        onTimerSummaryChange={setTimerSummary}
-      />
-
-      <ExerciseModal
-        exercise={modalExercise}
-        prescription={modalTarget?.prescription}
-        onClose={() => setModalTarget(null)}
-        accent={modalTarget?.accent}
-        ladderInfo={modalLadderInfo}
-        onStartHoldTimer={
-          modalExercise?.isIsometric || modalTarget?.prescription?.isIsometric
-            ? handleStartHoldTimer
-            : undefined
-        }
-        onSwapCervicalSafe={cervicalSwapDef ? handleSwapCervicalSafe : undefined}
-        cervicalSwapName={cervicalSwapDef?.shortName}
-      />
-
-      <DaySwapperSheet
-        isOpen={swapperOpen}
-        onClose={() => setSwapperOpen(false)}
-        schedule={schedule}
-        selectedDayIndex={selectedDayIndex}
-        onSwapDays={handleSwapDays}
-        onAssignSlot={handleAssignSlot}
-        onResetSchedule={handleResetSchedule}
-        hasOverrides={hasScheduleOverride}
-      />
-
-      <SettingsModal
-        isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        intensityMode={state.profile.intensityMode}
-        onChangeIntensityMode={handleChangeIntensityMode}
-        audioMuted={state.audioMuted}
-        onToggleAudioMuted={handleToggleAudioMuted}
-        autoStartRestTimer={state.autoStartRestTimer !== false}
-        onToggleAutoStartRestTimer={() =>
-          setState((prev) => ({
-            ...prev,
-            autoStartRestTimer: !(prev.autoStartRestTimer !== false),
-          }))
-        }
-        wakeLockEnabled={Boolean(state.wakeLockEnabled)}
-        wakeLockSupported={wakeLockSupported}
-        wakeLockActive={wakeLockActive}
-        onToggleWakeLock={handleToggleWakeLock}
-        onExportJson={handleExportJson}
-        onImportJson={handleImportJson}
-        onResetDefaults={handleResetDefaults}
-        lastExportedAt={state.lastExportedAt}
-      />
-
-      {/* Minimal Toast Notification */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-20 left-1/2 z-40 w-max max-w-[90vw] -translate-x-1/2 rounded-full border border-sa/40 bg-surface-raised/95 px-4 py-2 text-center text-[12px] font-semibold text-ink shadow-xl backdrop-blur-md"
-        >
-          {toast}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

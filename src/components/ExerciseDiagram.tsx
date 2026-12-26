@@ -619,7 +619,20 @@ function FramePanel({
   const arrows = frame.arrows ?? [];
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-border-dim bg-[#0B0E14]">
+    <div className="overflow-hidden rounded-lg border border-border-dim bg-[#0B0E14]">
+      <div
+        className={`flex items-center justify-between border-b border-border-dim/80 bg-canvas/90 font-mono font-semibold uppercase tracking-wider text-ink-muted ${
+          compact ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-1 text-[10px]'
+        }`}
+      >
+        <span className="truncate">{label}</span>
+        <span
+          aria-hidden="true"
+          className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full opacity-80"
+          style={{ backgroundColor: accentHex }}
+        />
+      </div>
+
       <svg
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
         className={`block w-full ${compact ? 'h-auto max-h-[104px]' : 'h-auto'}`}
@@ -678,14 +691,6 @@ function FramePanel({
         {renderSkeleton(frame, accentHex)}
         {renderArrows(frame.arrows, markerPrefix, accentHex)}
       </svg>
-
-      <span
-        className={`pointer-events-none absolute left-1.5 top-1.5 rounded border border-border-dim/90 bg-canvas/90 px-1.5 py-0.5 font-mono font-semibold uppercase tracking-wider text-ink-muted ${
-          compact ? 'text-[9px]' : 'text-[10px]'
-        }`}
-      >
-        {label}
-      </span>
     </div>
   );
 }
@@ -702,7 +707,7 @@ export function ExerciseDiagram({
 
   return (
     <div
-      className={`relative grid grid-cols-2 items-center ${
+      className={`relative grid grid-cols-2 items-stretch ${
         compact ? 'gap-1.5' : 'gap-2'
       } ${className}`}
     >
@@ -717,7 +722,9 @@ export function ExerciseDiagram({
 
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-[11px] font-bold text-ink-muted shadow-sm"
+        className={`pointer-events-none absolute left-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-[11px] font-bold text-ink-muted shadow-sm ${
+          compact ? 'top-[calc(50%+8px)]' : 'top-[calc(50%+11px)]'
+        }`}
       >
         →
       </span>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -7,12 +7,10 @@ import {
   EyeOff,
   Plus,
   RotateCcw,
-  Timer,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
-import { getExerciseById } from '../data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
 import { calculatePrilepin } from '../engine/prilepin';
 import type {
@@ -21,7 +19,7 @@ import type {
   GtGSkillItem,
   SkillId,
 } from '../types/training';
-import { formatElapsedAgo } from '../utils/dateUtils';
+import { tickHaptic } from '../utils/haptics';
 
 export interface GtGHubViewProps {
   dateKey: string;
@@ -41,7 +39,6 @@ export interface GtGHubViewProps {
     targetValue: number
   ) => void;
   onOpenExercise: (exerciseId: string) => void;
-  onStartHoldTimer: (targetSec: number, label: string) => void;
 }
 
 export function GtGHubView({
@@ -55,16 +52,9 @@ export function GtGHubView({
   onRemoveItem,
   onAddItem,
   onOpenExercise,
-  onStartHoldTimer,
 }: GtGHubViewProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSkillId, setPickerSkillId] = useState<SkillId>('front_lever');
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const totalDone = logs.length;
   const totalTarget = items
@@ -74,40 +64,38 @@ export function GtGHubView({
   const selectedLadder = SKILL_LADDERS[pickerSkillId];
 
   return (
-    <div className="space-y-3 pb-24">
-      {/* Physiology Header */}
+    <div className="space-y-3.5">
+      {/* Sub-max Habit Header */}
       <section className="rounded-2xl border border-gtg/35 bg-surface p-3.5">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-md border border-gtg/45 bg-gtg/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-gtg">
-                <Zap className="h-3 w-3" strokeWidth={2.2} />
-                RPE ≤ 6 · Never to Failure
-              </span>
-              <span className="rounded-md border border-border-dim bg-canvas/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-muted">
-                50–60% Sub-Max Volume
-              </span>
-            </div>
+            <span className="inline-flex items-center gap-1 rounded-md border border-gtg/45 bg-gtg/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wider text-gtg">
+              <Zap className="h-3 w-3" strokeWidth={2.2} />
+              50–60% max · RPE ≤ 6 · Stop fresh
+            </span>
             <h1 className="mt-2 text-[17px] font-bold tracking-tight text-ink">
-              Grease the Groove Hub
+              Grease the Groove
             </h1>
             <p className="mt-0.5 text-[12px] leading-snug text-ink-muted">
-              High-frequency neural practice spaced across the day. End every set fresh.
+              High-frequency neural practice spaced through the day. Zero grind.
             </p>
           </div>
-          <div className="shrink-0 rounded-xl border border-border-dim bg-canvas/80 px-2.5 py-2 text-center">
-            <div className="font-mono text-[17px] font-bold leading-none text-gtg tabular-nums">
+          <div className="shrink-0 rounded-xl border border-border-dim bg-canvas/80 px-3 py-2 text-center">
+            <div className="font-mono text-[16px] font-bold leading-none text-gtg tabular-nums">
               {totalDone}/{totalTarget}
             </div>
             <div className="mt-1 font-mono text-[9.5px] uppercase tracking-wider text-ink-dim">
-              Today
+              Done
             </div>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={() => setPickerOpen((prev) => !prev)}
+          onClick={() => {
+            tickHaptic(12);
+            setPickerOpen((prev) => !prev);
+          }}
           className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-gtg/45 bg-gtg/12 px-4 text-[12.5px] font-bold text-gtg transition hover:bg-gtg/18 active:scale-[0.98]"
         >
           {pickerOpen ? (
@@ -118,17 +106,17 @@ export function GtGHubView({
           ) : (
             <>
               <Plus className="h-4 w-4" strokeWidth={2.2} />
-              <span>Add Skill from Ladders</span>
+              <span>Add GtG Skill</span>
             </>
           )}
         </button>
       </section>
 
-      {/* Inline Add Skill Picker */}
+      {/* Inline Add GtG Skill Picker */}
       {pickerOpen && (
-        <section className="rounded-2xl border border-gtg/40 bg-surface p-3">
+        <section className="rounded-2xl border border-gtg/40 bg-surface p-3.5">
           <h2 className="mb-2 font-mono text-[10px] font-bold uppercase tracking-wider text-gtg">
-            Pick a Skill Ladder
+            Pick from Skill Ladders
           </h2>
           <div className="mb-3 flex flex-wrap gap-1.5">
             {SKILL_LADDER_ORDER.map((skillId) => {
@@ -138,7 +126,10 @@ export function GtGHubView({
                 <button
                   key={skillId}
                   type="button"
-                  onClick={() => setPickerSkillId(skillId)}
+                  onClick={() => {
+                    tickHaptic(12);
+                    setPickerSkillId(skillId);
+                  }}
                   className={`min-h-[38px] rounded-lg border px-2.5 text-[11.5px] font-semibold transition active:scale-[0.97] ${
                     active
                       ? 'border-gtg bg-gtg/18 text-gtg'
@@ -151,7 +142,7 @@ export function GtGHubView({
             })}
           </div>
 
-          <div className="max-h-[260px] space-y-1.5 overflow-y-auto pr-0.5">
+          <div className="max-h-[260px] space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
             {selectedLadder.rungs.map((rung) => {
               const alreadyAdded = items.some((i) => i.exerciseId === rung.exerciseId);
               const evalData = evaluations[pickerSkillId];
@@ -173,6 +164,7 @@ export function GtGHubView({
                   key={rung.exerciseId}
                   type="button"
                   onClick={() => {
+                    tickHaptic(12);
                     onAddItem(
                       pickerSkillId,
                       rung.exerciseId,
@@ -199,8 +191,8 @@ export function GtGHubView({
                       )}
                     </div>
                     <div className="font-mono text-[10.5px] text-gtg tabular-nums">
-                      GtG: {prilepin.sets} × {prilepin.perSetTarget}
-                      {rung.isIsometric ? 's' : ' reps'}
+                      {prilepin.sets} × {prilepin.perSetTarget}
+                      {rung.isIsometric ? 's' : ' reps'} · {prilepin.restCue}
                     </div>
                   </div>
                   <Plus className="h-4 w-4 shrink-0 text-gtg" strokeWidth={2.2} />
@@ -211,31 +203,23 @@ export function GtGHubView({
         </section>
       )}
 
-      {/* GtG Cards */}
+      {/* Habit Cards */}
       {items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border-dim bg-surface/50 p-6 text-center">
-          <p className="text-[13px] font-semibold text-ink-muted">No GtG skills added yet.</p>
+          <p className="text-[13px] font-semibold text-ink-muted">No GtG skills active.</p>
           <p className="mt-1 text-[12px] text-ink-dim">
-            Tap &ldquo;Add Skill from Ladders&rdquo; above to build your daily micro-dose list.
+            Tap &ldquo;Add GtG Skill&rdquo; above to build your sub-max daily board.
           </p>
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {items.map((item, idx) => {
-            const ex = getExerciseById(item.exerciseId);
             const evalData = evaluations[item.skillId];
-            const itemLogs = logs.filter((entry) => entry.itemId === item.id);
-            const doneCount = itemLogs.length;
-            const lastTs =
-              itemLogs.length > 0
-                ? Math.max(...itemLogs.map((entry) => entry.timestampMs))
-                : null;
-
-            const elapsedMin =
-              lastTs === null ? null : Math.max(0, Math.floor((nowMs - lastTs) / 60_000));
-            const remainingMin =
-              elapsedMin === null ? 0 : Math.max(0, item.minSpacingMinutes - elapsedMin);
-            const isReady = lastTs === null || remainingMin === 0;
+            const doneCount = logs.filter((entry) => entry.itemId === item.id).length;
+            const pct =
+              item.dailyTargetSets > 0
+                ? Math.min(100, Math.round((doneCount / item.dailyTargetSets) * 100))
+                : 0;
 
             const ladderRung = SKILL_LADDERS[item.skillId]?.rungs.find(
               (r) => r.exerciseId === item.exerciseId
@@ -262,10 +246,6 @@ export function GtGHubView({
                     ? `${item.targetHoldSec ?? 6}s sub-max hold`
                     : `${item.targetReps ?? 1} crisp rep${(item.targetReps ?? 1) === 1 ? '' : 's'}`;
 
-            const timerTargetSec = prilepin?.isIsometric
-              ? prilepin.perSetTarget
-              : item.targetHoldSec ?? 10;
-
             return (
               <article
                 key={item.id}
@@ -275,61 +255,65 @@ export function GtGHubView({
                     : 'border-border-dim/60 bg-surface/40 opacity-65'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenExercise(item.exerciseId)}
-                    className="min-w-0 flex-1 text-left"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded border border-gtg/40 bg-gtg/12 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-gtg">
-                        {SKILL_LADDERS[item.skillId]?.shortName ?? item.skillId}
-                      </span>
-                      <span
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase ${
-                          isReady
-                            ? 'border-done/45 bg-done/12 text-done'
-                            : 'border-deload/45 bg-deload/12 text-deload'
-                        }`}
-                      >
-                        {isReady ? 'Ready' : `Wait ${remainingMin}m`}
-                      </span>
-                    </div>
-                    <h2 className="mt-1.5 text-[15px] font-bold leading-snug text-ink hover:text-gtg">
-                      {item.label}
-                    </h2>
-                    <p className="mt-0.5 font-mono text-[11.5px] font-semibold text-gtg tabular-nums">
-                      Target: {recommendedText} · {item.minSpacingMinutes}m spacing
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenExercise(item.exerciseId)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenExercise(item.exerciseId);
+                    }
+                  }}
+                  className="cursor-pointer"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded border border-gtg/40 bg-gtg/12 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-gtg">
+                      {SKILL_LADDERS[item.skillId]?.shortName ?? item.skillId}
+                    </span>
+                    <span className="rounded border border-border-dim bg-canvas/85 px-1.5 py-0.5 font-mono text-[9.5px] font-medium text-ink-muted">
+                      {item.spacingHint}
+                    </span>
+                  </div>
+                  <h2 className="mt-1.5 text-[15px] font-bold leading-snug text-ink hover:text-gtg">
+                    {item.label}
+                  </h2>
+                  <p className="mt-0.5 font-mono text-[11.5px] font-semibold text-gtg tabular-nums">
+                    {recommendedText}
+                  </p>
+                  {item.cue && (
+                    <p className="mt-1 text-[11.5px] leading-snug text-ink-muted">
+                      {item.cue}
                     </p>
-                  </button>
-
-                  {(item.isIsometric || item.targetHoldSec) && (
-                    <button
-                      type="button"
-                      onClick={() => onStartHoldTimer(timerTargetSec, ex?.shortName ?? item.label)}
-                      className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-gtg/40 bg-gtg/12 px-2.5 text-[11px] font-bold text-gtg transition hover:bg-gtg/20 active:scale-[0.96]"
-                    >
-                      <Timer className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-                      <span className="tabular-nums">{timerTargetSec}s</span>
-                    </button>
                   )}
                 </div>
 
-                {item.cue && (
-                  <p className="mt-1.5 text-[11.5px] leading-snug text-ink-muted">{item.cue}</p>
-                )}
-
-                <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-ink-dim">
-                  <span className="font-mono tabular-nums">
-                    Last set: {formatElapsedAgo(lastTs, nowMs)}
-                  </span>
-                  <span className="font-mono font-bold text-ink-muted tabular-nums">
-                    {doneCount}/{item.dailyTargetSets} sets
-                  </span>
+                {/* Daily Progress Bar */}
+                <div className="mt-3">
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-semibold text-ink-muted tabular-nums">
+                      {doneCount} / {item.dailyTargetSets} micro-sets
+                    </span>
+                    <span
+                      className={`font-mono font-bold tabular-nums ${
+                        pct === 100 ? 'text-done' : 'text-gtg'
+                      }`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-raised">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-200 ${
+                        pct === 100 ? 'bg-done' : 'bg-gtg'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
                 </div>
 
-                {/* Micro-set pills */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {/* Big Thumb-Friendly Set Bubbles */}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
                   {Array.from({ length: item.dailyTargetSets }).map((_, setIdx) => {
                     const filled = setIdx < doneCount;
                     return (
@@ -337,12 +321,15 @@ export function GtGHubView({
                         key={setIdx}
                         type="button"
                         disabled={filled || !item.enabled}
-                        onClick={() => onLogMicroSet(item)}
+                        onClick={() => {
+                          tickHaptic(12);
+                          onLogMicroSet(item);
+                        }}
                         aria-label={`${item.label} micro-set ${setIdx + 1}${filled ? ' completed' : ' tap to log'}`}
                         className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl border font-mono text-[13px] font-bold tabular-nums transition active:scale-[0.94] disabled:active:scale-100 ${
                           filled
                             ? 'border-done/60 bg-done/18 text-done'
-                            : 'border-gtg/35 bg-canvas/80 text-ink-muted hover:border-gtg hover:text-gtg'
+                            : 'border-gtg/40 bg-canvas/85 text-ink-muted hover:border-gtg hover:text-gtg'
                         }`}
                       >
                         {filled ? (
@@ -356,7 +343,10 @@ export function GtGHubView({
                   {doneCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => onUndoLastMicroSet(item.id)}
+                      onClick={() => {
+                        tickHaptic(12);
+                        onUndoLastMicroSet(item.id);
+                      }}
                       aria-label={`Undo last logged set for ${item.label}`}
                       className="flex h-11 items-center gap-1 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-[11px] font-semibold text-ink-muted transition hover:text-ink active:scale-[0.95]"
                     >
@@ -372,18 +362,24 @@ export function GtGHubView({
                     <button
                       type="button"
                       disabled={idx === 0}
-                      onClick={() => onMoveItem(item.id, 'up')}
+                      onClick={() => {
+                        tickHaptic(12);
+                        onMoveItem(item.id, 'up');
+                      }}
                       aria-label={`Move ${item.label} up`}
-                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/70 text-ink-muted transition hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-border-dim bg-canvas/75 text-ink-muted transition hover:text-ink active:scale-[0.95] disabled:opacity-35"
                     >
                       <ArrowUp className="h-4 w-4" strokeWidth={2} />
                     </button>
                     <button
                       type="button"
                       disabled={idx === items.length - 1}
-                      onClick={() => onMoveItem(item.id, 'down')}
+                      onClick={() => {
+                        tickHaptic(12);
+                        onMoveItem(item.id, 'down');
+                      }}
                       aria-label={`Move ${item.label} down`}
-                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/70 text-ink-muted transition hover:text-ink active:scale-[0.95] disabled:opacity-35"
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-border-dim bg-canvas/75 text-ink-muted transition hover:text-ink active:scale-[0.95] disabled:opacity-35"
                     >
                       <ArrowDown className="h-4 w-4" strokeWidth={2} />
                     </button>
@@ -392,30 +388,36 @@ export function GtGHubView({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => onToggleItemEnabled(item.id)}
-                      className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-[11.5px] font-semibold transition active:scale-[0.96] ${
+                      onClick={() => {
+                        tickHaptic(12);
+                        onToggleItemEnabled(item.id);
+                      }}
+                      className={`flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-[11.5px] font-semibold transition active:scale-[0.96] ${
                         item.enabled
-                          ? 'border-border-dim bg-canvas/70 text-ink-muted hover:text-ink'
+                          ? 'border-border-dim bg-canvas/75 text-ink-muted hover:text-ink'
                           : 'border-gtg/45 bg-gtg/12 text-gtg'
                       }`}
                     >
                       {item.enabled ? (
                         <>
                           <EyeOff className="h-3.5 w-3.5" strokeWidth={2} />
-                          <span>Disable</span>
+                          <span>Pause</span>
                         </>
                       ) : (
                         <>
                           <Eye className="h-3.5 w-3.5" strokeWidth={2} />
-                          <span>Enable</span>
+                          <span>Resume</span>
                         </>
                       )}
                     </button>
                     <button
                       type="button"
-                      onClick={() => onRemoveItem(item.id)}
+                      onClick={() => {
+                        tickHaptic(12);
+                        onRemoveItem(item.id);
+                      }}
                       aria-label={`Remove ${item.label}`}
-                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/70 text-ink-dim transition hover:border-ba/50 hover:text-ba active:scale-[0.95]"
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-border-dim bg-canvas/75 text-ink-dim transition hover:border-ba/50 hover:text-ba active:scale-[0.95]"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={2} />
                     </button>

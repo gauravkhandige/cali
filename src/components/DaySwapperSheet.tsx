@@ -136,11 +136,11 @@ export function DaySwapperSheet({
       aria-label="Swap or reassign training days"
     >
       <div
-        className="pb-safe max-h-[88dvh] w-full max-w-[460px] overflow-y-auto rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
+        className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        {/* Grab handle */}
-        <div className="sticky top-0 z-10 border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
+        {/* Pinned sheet header */}
+        <div className="shrink-0 rounded-t-2xl border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -162,7 +162,7 @@ export function DaySwapperSheet({
           </div>
         </div>
 
-        <div className="space-y-4 p-4">
+        <div className="pb-safe min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
           {/* 7-day selector + 1-tap swap */}
           <div className="space-y-1.5">
             {DAY_INDICES.map((dayIdx) => {

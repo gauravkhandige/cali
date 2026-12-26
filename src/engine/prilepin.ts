@@ -72,14 +72,14 @@ export function calculatePrilepin(
               ? 4
               : 5;
       const totalVolume = sets * perSetTarget;
-      const restSec =
+      const restCue =
         intensityZone === 'grease_the_groove'
-          ? 3600
+          ? 'Space 60m+ apart'
           : intensityZone === 'power'
-            ? 165
+            ? 'Rest 3m+'
             : intensityZone === 'endurance'
-              ? 90
-              : 150;
+              ? 'Rest 90s–2m'
+              : 'Rest 2–3m';
       const targetPct =
         intensityZone === 'grease_the_groove' || intensityZone === 'power'
           ? 0.55
@@ -97,13 +97,17 @@ export function calculatePrilepin(
         perSetTarget,
         totalVolume,
         targetPct,
-        restSec,
+        restCue,
         label: `${sets} × ${perSetTarget}s${suffix}`,
       };
     }
 
     if (intensityZone === 'grease_the_groove') {
-      const perSetTarget = clamp(Math.round(safeMax * 0.55), 3, Math.max(3, Math.floor(safeMax * 0.65) || 3));
+      const perSetTarget = clamp(
+        Math.round(safeMax * 0.55),
+        3,
+        Math.max(3, Math.floor(safeMax * 0.65) || 3)
+      );
       const sets = perSetTarget >= 15 ? 4 : perSetTarget >= 6 ? 5 : 6;
       const totalVolume = sets * perSetTarget;
       return {
@@ -114,7 +118,7 @@ export function calculatePrilepin(
         perSetTarget,
         totalVolume,
         targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-        restSec: 3600,
+        restCue: 'Space 60m+ apart',
         label: `${sets} × ${perSetTarget}s (GtG · RPE ≤ 6)`,
       };
     }
@@ -131,7 +135,7 @@ export function calculatePrilepin(
         perSetTarget,
         totalVolume,
         targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-        restSec: 165,
+        restCue: 'Rest 3m+',
         label: `${sets} × ${perSetTarget}s`,
       };
     }
@@ -148,7 +152,7 @@ export function calculatePrilepin(
         perSetTarget,
         totalVolume,
         targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-        restSec: 90,
+        restCue: 'Rest 90s–2m',
         label: `${sets} × ${perSetTarget}s`,
       };
     }
@@ -165,7 +169,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume,
       targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-      restSec: perSetTarget >= 12 || safeMax <= 15 ? 150 : 120,
+      restCue: perSetTarget >= 12 || safeMax <= 15 ? 'Rest 2–3m' : 'Rest 2m',
       label: `${sets} × ${perSetTarget}s`,
     };
   }
@@ -186,14 +190,14 @@ export function calculatePrilepin(
           : intensityZone === 'power'
             ? 2
             : 3;
-    const restSec =
+    const restCue =
       intensityZone === 'grease_the_groove'
-        ? 3600
+        ? 'Space 60m+ apart'
         : intensityZone === 'power'
-          ? 180
+          ? 'Rest 3m+'
           : intensityZone === 'endurance'
-            ? 75
-            : 150;
+            ? 'Rest 90s–2m'
+            : 'Rest 2–3m';
     const targetPct =
       intensityZone === 'grease_the_groove'
         ? 0.55
@@ -213,7 +217,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume: sets * perSetTarget,
       targetPct,
-      restSec,
+      restCue,
       label: `${sets} × ${perSetTarget}${suffix}`,
     };
   }
@@ -231,7 +235,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume,
       targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-      restSec: 3600,
+      restCue: 'Space 60m+ apart',
       label: `${sets} × ${perSetTarget} (GtG · RPE ≤ 6)`,
     };
   }
@@ -248,7 +252,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume,
       targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-      restSec: 180,
+      restCue: 'Rest 3m+',
       label: `${sets} × ${perSetTarget}`,
     };
   }
@@ -265,7 +269,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume,
       targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-      restSec: 75,
+      restCue: 'Rest 90s–2m',
       label: `${sets} × ${perSetTarget}`,
     };
   }
@@ -282,7 +286,7 @@ export function calculatePrilepin(
     perSetTarget,
     totalVolume,
     targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-    restSec: 150,
+    restCue: 'Rest 2–3m',
     label: `${sets} × ${perSetTarget}`,
   };
 }
@@ -382,7 +386,8 @@ export function evaluateReadiness(
 
   if (rungData.isIsometric) {
     const target = Math.max(1, rungData.targetHoldSec ?? 15);
-    const hasMeasurement = typeof maxHoldSec === 'number' && Number.isFinite(maxHoldSec);
+    const hasMeasurement =
+      typeof maxHoldSec === 'number' && Number.isFinite(maxHoldSec);
     const actual = hasMeasurement ? Math.max(0, maxHoldSec) : 0;
     const progressPct = clamp(Math.round((actual / target) * 100), 0, 100);
     const readyToGraduate = hasMeasurement && actual >= target;

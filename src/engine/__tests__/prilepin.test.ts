@@ -6,7 +6,7 @@ describe('calculatePrilepin', () => {
   describe('isometric strength mode', () => {
     const holds = [8, 10, 12, 15, 20, 30, 45];
 
-    it.each(holds)('computes 60–70%% hold target for %is max hold', (maxHold) => {
+    it.each(holds)('computes 60–70%% hold target and static restCue for %is max hold', (maxHold) => {
       const res = calculatePrilepin(maxHold, true, 'strength');
       expect(res.isIsometric).toBe(true);
       expect(res.intensityZone).toBe('strength');
@@ -14,6 +14,8 @@ describe('calculatePrilepin', () => {
       expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
       expect(res.sets).toBeGreaterThanOrEqual(3);
       expect(res.sets).toBeLessThanOrEqual(6);
+      expect(res.restCue.trim().length).toBeGreaterThan(0);
+      expect('restSec' in res).toBe(false);
 
       const ratio = res.perSetTarget / maxHold;
       expect(ratio).toBeGreaterThanOrEqual(0.6);
@@ -49,7 +51,7 @@ describe('calculatePrilepin', () => {
 
   describe('isometric grease_the_groove mode', () => {
     it.each([8, 10, 12, 15, 20, 30, 45])(
-      'computes 50–60%% sub-max holds and 4–6 sets for %is max hold',
+      'computes 50–60%% sub-max holds, 4–6 sets, and spacing restCue for %is max hold',
       (maxHold) => {
         const res = calculatePrilepin(maxHold, true, 'grease_the_groove');
         expect(res.isIsometric).toBe(true);
@@ -57,7 +59,8 @@ describe('calculatePrilepin', () => {
         expect(res.sets).toBeGreaterThanOrEqual(4);
         expect(res.sets).toBeLessThanOrEqual(6);
         expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
-        expect(res.restSec).toBe(3600);
+        expect(res.restCue).toContain('60m+');
+        expect('restSec' in res).toBe(false);
         expect(res.label).toContain('GtG');
 
         const ratio = res.perSetTarget / maxHold;
@@ -76,6 +79,7 @@ describe('calculatePrilepin', () => {
       expect(power.totalVolume).toBe(power.sets * power.perSetTarget);
       expect(power.totalVolume).toBeGreaterThanOrEqual(28);
       expect(power.totalVolume).toBeLessThanOrEqual(44);
+      expect(power.restCue.trim().length).toBeGreaterThan(0);
     });
 
     it('supports endurance mode with higher hold and total volume than strength', () => {
@@ -86,6 +90,7 @@ describe('calculatePrilepin', () => {
       expect(endurance.totalVolume).toBe(endurance.sets * endurance.perSetTarget);
       expect(endurance.totalVolume).toBeGreaterThanOrEqual(65);
       expect(endurance.totalVolume).toBeLessThanOrEqual(105);
+      expect(endurance.restCue.trim().length).toBeGreaterThan(0);
     });
   });
 
@@ -98,6 +103,7 @@ describe('calculatePrilepin', () => {
       expect(res.sets).toBeLessThanOrEqual(5);
       expect(res.perSetTarget).toBe(7);
       expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
+      expect(res.restCue.trim().length).toBeGreaterThan(0);
       expect(res.label).toBe(`${res.sets} × ${res.perSetTarget}`);
     });
 
@@ -110,7 +116,7 @@ describe('calculatePrilepin', () => {
         expect(res.perSetTarget).toBeGreaterThanOrEqual(1);
         expect(res.sets).toBeGreaterThanOrEqual(4);
         expect(res.sets).toBeLessThanOrEqual(6);
-        expect(res.restSec).toBe(3600);
+        expect(res.restCue).toContain('60m+');
         expect(res.label).toContain('GtG');
       }
 
@@ -127,11 +133,13 @@ describe('calculatePrilepin', () => {
       expect(power.sets).toBeGreaterThanOrEqual(4);
       expect(power.sets).toBeLessThanOrEqual(5);
       expect(power.totalVolume).toBe(power.sets * power.perSetTarget);
+      expect(power.restCue.trim().length).toBeGreaterThan(0);
 
       expect(endurance.perSetTarget).toBe(9);
       expect(endurance.sets).toBeGreaterThanOrEqual(3);
       expect(endurance.sets).toBeLessThanOrEqual(4);
       expect(endurance.totalVolume).toBe(endurance.sets * endurance.perSetTarget);
+      expect(endurance.restCue.trim().length).toBeGreaterThan(0);
     });
   });
 
@@ -139,7 +147,7 @@ describe('calculatePrilepin', () => {
     const zones = ['strength', 'power', 'endurance', 'grease_the_groove'] as const;
     const badValues = [0, -1, -20, Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
 
-    it('returns safe positive fallback prescriptions for all isometric zones', () => {
+    it('returns safe positive fallback prescriptions and restCue for all isometric zones', () => {
       for (const zone of zones) {
         for (const bad of badValues) {
           const res = calculatePrilepin(bad, true, zone);
@@ -150,13 +158,14 @@ describe('calculatePrilepin', () => {
           expect(res.perSetTarget).toBeGreaterThan(0);
           expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
           expect(res.targetPct).toBeGreaterThan(0);
-          expect(res.restSec).toBeGreaterThan(0);
+          expect(res.restCue.trim().length).toBeGreaterThan(0);
+          expect('restSec' in res).toBe(false);
           expect(res.label.length).toBeGreaterThan(0);
         }
       }
     });
 
-    it('returns safe positive fallback prescriptions for all dynamic zones', () => {
+    it('returns safe positive fallback prescriptions and restCue for all dynamic zones', () => {
       for (const zone of zones) {
         for (const bad of badValues) {
           const res = calculatePrilepin(bad, false, zone);
@@ -167,7 +176,8 @@ describe('calculatePrilepin', () => {
           expect(res.perSetTarget).toBeGreaterThan(0);
           expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
           expect(res.targetPct).toBeGreaterThan(0);
-          expect(res.restSec).toBeGreaterThan(0);
+          expect(res.restCue.trim().length).toBeGreaterThan(0);
+          expect('restSec' in res).toBe(false);
           expect(res.label.length).toBeGreaterThan(0);
         }
       }
@@ -294,7 +304,6 @@ describe('isGateMet', () => {
 
 describe('evaluateReadiness', () => {
   it('evaluates isometric ladder rungs accurately', () => {
-    // front_lever rung 2 (Adv Tuck FL) targets 15s -> next rung One-Leg Front Lever
     const unmeasured = evaluateReadiness('front_lever', 2);
     expect(unmeasured.readyToGraduate).toBe(false);
     expect(unmeasured.progressPct).toBe(0);
@@ -311,7 +320,6 @@ describe('evaluateReadiness', () => {
   });
 
   it('evaluates dynamic ladder rungs accurately', () => {
-    // hspu rung 1 (Elevated Pike Push-Up) targets 8 reps -> next rung Wall HSPU Eccentric
     const partial = evaluateReadiness('hspu', 1, undefined, 4);
     expect(partial.readyToGraduate).toBe(false);
     expect(partial.progressPct).toBe(50);
@@ -330,7 +338,7 @@ describe('evaluateReadiness', () => {
     expect(peak.nextTargetLabel).toBe('Mastered (Peak Rung)');
 
     const lowClamp = evaluateReadiness('front_lever', -3, 12);
-    expect(lowClamp.progressPct).toBe(48); // rung 0 targets 25s -> 12/25 = 48%
+    expect(lowClamp.progressPct).toBe(48);
 
     const highClamp = evaluateReadiness('hspu', 99, undefined, 3);
     expect(highClamp.readyToGraduate).toBe(true);

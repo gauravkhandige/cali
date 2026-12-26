@@ -1,4 +1,4 @@
-import { Activity, Dumbbell, Milestone, Target, Zap } from 'lucide-react';
+import { CalendarRange, Dumbbell, Target, Zap } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TabId } from '../types/training';
 
@@ -20,8 +20,8 @@ interface NavTabItem {
 
 const NAV_TABS: NavTabItem[] = [
   {
-    id: 'today',
-    label: 'Today',
+    id: 'workout',
+    label: 'Workout',
     Icon: Dumbbell,
     activeTextClass: 'text-sa',
     activeBarClass: 'bg-sa',
@@ -36,28 +36,20 @@ const NAV_TABS: NavTabItem[] = [
     activeBgClass: 'bg-gtg/8',
   },
   {
+    id: 'program',
+    label: 'Program',
+    Icon: CalendarRange,
+    activeTextClass: 'text-football',
+    activeBarClass: 'bg-football',
+    activeBgClass: 'bg-football/8',
+  },
+  {
     id: 'evaluate',
     label: 'Evaluate',
     Icon: Target,
     activeTextClass: 'text-ba',
     activeBarClass: 'bg-ba',
     activeBgClass: 'bg-ba/8',
-  },
-  {
-    id: 'roadmap',
-    label: 'Roadmap',
-    Icon: Milestone,
-    activeTextClass: 'text-deload',
-    activeBarClass: 'bg-deload',
-    activeBgClass: 'bg-deload/8',
-  },
-  {
-    id: 'football',
-    label: 'Football',
-    Icon: Activity,
-    activeTextClass: 'text-football',
-    activeBarClass: 'bg-football',
-    activeBgClass: 'bg-football/8',
   },
 ];
 
@@ -70,9 +62,9 @@ export function BottomNav({
   return (
     <nav
       aria-label="Primary navigation"
-      className="pb-safe fixed bottom-0 left-1/2 z-30 w-full max-w-[460px] -translate-x-1/2 border-t border-border-dim bg-canvas/95 backdrop-blur-md"
+      className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-border-dim bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
     >
-      <div className="grid grid-cols-5">
+      <div className="grid grid-cols-4">
         {NAV_TABS.map(({ id, label, Icon, activeTextClass, activeBarClass, activeBgClass }) => {
           const isActive = activeTab === id;
           const badge =
@@ -84,18 +76,18 @@ export function BottomNav({
               type="button"
               onClick={() => onChange(id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
+              className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
                 isActive ? `${activeTextClass} ${activeBgClass}` : 'text-ink-dim hover:text-ink-muted'
               }`}
             >
               <span
                 aria-hidden="true"
-                className={`absolute left-3 right-3 top-0 h-[2px] rounded-b-full transition-opacity ${activeBarClass} ${
+                className={`absolute left-4 right-4 top-0 h-[2px] rounded-b-full transition-opacity ${activeBarClass} ${
                   isActive ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <span className="relative">
-                <Icon className="h-[19px] w-[19px]" strokeWidth={isActive ? 2.3 : 1.85} />
+                <Icon className="h-[20px] w-[20px]" strokeWidth={isActive ? 2.3 : 1.85} />
                 {badge > 0 && (
                   <span
                     className={`absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold leading-none text-canvas tabular-nums ${
@@ -107,7 +99,7 @@ export function BottomNav({
                 )}
               </span>
               <span
-                className={`text-[10px] leading-none tracking-tight ${
+                className={`text-[11px] leading-none tracking-tight ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}
               >

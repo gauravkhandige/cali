@@ -62,9 +62,7 @@ describe('storage', () => {
     base.activeTab = 'gtg';
     base.selectedDayIndex = 3;
     base.footballTemplateId = 'football_b';
-    base.audioMuted = true;
-    base.wakeLockEnabled = true;
-    base.autoStartRestTimer = false;
+    base.gtgItems[0].spacingHint = 'Space 75m+ · fresh CNS';
     base.dayScheduleOverride = { 0: 'football_a' };
     base.exerciseOverrides = { w1_sa_a_A1: 'fl_tuck' };
     base.gateChecks = { gate_p1_press_hs: true };
@@ -113,15 +111,63 @@ describe('storage', () => {
     expect(imported.state.activeTab).toBe('gtg');
     expect(imported.state.selectedDayIndex).toBe(3);
     expect(imported.state.footballTemplateId).toBe('football_b');
-    expect(imported.state.audioMuted).toBe(true);
-    expect(imported.state.wakeLockEnabled).toBe(true);
-    expect(imported.state.autoStartRestTimer).toBe(false);
+    expect(imported.state.gtgItems[0].spacingHint).toBe('Space 75m+ · fresh CNS');
     expect(imported.state.dayScheduleOverride).toEqual({ 0: 'football_a' });
     expect(imported.state.exerciseOverrides).toEqual({ w1_sa_a_A1: 'fl_tuck' });
     expect(imported.state.gateChecks).toEqual({ gate_p1_press_hs: true });
     expect(imported.state.physioChecks).toEqual({ '2026-12-26': { ph_1: true, ph_2: false } });
     expect(imported.state.workoutLogs['2026-12-26']?.notes).toBe('Crisp lines');
     expect(imported.state.gtgLogs['2026-12-26']?.[0]?.holdSec).toBe(6);
+
+    expect('audioMuted' in imported.state).toBe(false);
+    expect('wakeLockEnabled' in imported.state).toBe(false);
+    expect('autoStartRestTimer' in imported.state).toBe(false);
+  });
+
+  it('migrates legacy 5-tab IDs, minSpacingMinutes -> spacingHint, and strips removed timer fields', () => {
+    const base = createDefaultState('2026-12-26');
+    const tabMigrations: Array<[string, string]> = [
+      ['today', 'workout'],
+      ['roadmap', 'program'],
+      ['football', 'program'],
+      ['gtg', 'gtg'],
+      ['evaluate', 'evaluate'],
+    ];
+
+    for (const [legacyTab, expectedTab] of tabMigrations) {
+      const legacyPayload = {
+        ...base,
+        activeTab: legacyTab,
+        audioMuted: true,
+        wakeLockEnabled: true,
+        autoStartRestTimer: true,
+        gtgItems: [
+          {
+            id: 'gtg_legacy',
+            skillId: 'planche',
+            exerciseId: 'pl_tuck',
+            label: 'Legacy Tuck Planche',
+            isIsometric: true,
+            dailyTargetSets: 5,
+            targetHoldSec: 6,
+            minSpacingMinutes: 75,
+            maxRpe: 6,
+            enabled: true,
+          },
+        ],
+      };
+
+      const res = importStateJson(JSON.stringify(legacyPayload));
+      expect(res.ok, `migration for ${legacyTab}`).toBe(true);
+      if (!res.ok) continue;
+
+      expect(res.state.activeTab).toBe(expectedTab);
+      expect(res.state.gtgItems[0].spacingHint).toBe('Space 75m+ · fresh CNS');
+      expect('minSpacingMinutes' in res.state.gtgItems[0]).toBe(false);
+      expect('audioMuted' in res.state).toBe(false);
+      expect('wakeLockEnabled' in res.state).toBe(false);
+      expect('autoStartRestTimer' in res.state).toBe(false);
+    }
   });
 
   it('rejects empty strings, invalid JSON syntax, and non-object JSON payloads', () => {
@@ -179,7 +225,7 @@ describe('storage', () => {
       profile: {
         ...valid.profile,
         primaryGoal: 'hspu',
-        secondaryGoal: 'hspu', // duplicates primaryGoal
+        secondaryGoal: 'hspu',
       },
     };
 
@@ -188,7 +234,7 @@ describe('storage', () => {
     if (!res.ok) return;
 
     expect(res.state.currentWeek).toBe(24);
-    expect(res.state.activeTab).toBe('today');
+    expect(res.state.activeTab).toBe('workout');
     expect(res.state.gtgItems.length).toBeGreaterThan(0);
     expect(res.state.dayScheduleOverride).toEqual({ 0: 'football_a' });
     expect(res.state.exerciseOverrides).toEqual({ w1_sa_a_A1: 'fl_tuck' });
@@ -196,30 +242,28 @@ describe('storage', () => {
     expect(res.state.profile.secondaryGoal).toBe('press_hs');
   });
 
-  it('returns valid default state with schemaVersion === 1 safely in Node (no localStorage)', () => {
+  it('returns valid default state with schemaVersion === 1 and activeTab === workout safely in Node', () => {
     delete (globalThis as { localStorage?: unknown }).localStorage;
 
     const loaded = loadState();
     expect(loaded.schemaVersion).toBe(SCHEMA_VERSION);
     expect(loaded.schemaVersion).toBe(1);
     expect(loaded.currentWeek).toBe(1);
-    expect(loaded.activeTab).toBe('today');
+    expect(loaded.activeTab).toBe('workout');
     expect(loaded.gtgItems.length).toBeGreaterThan(0);
 
-    // No-op safe helpers in Node
     expect(() => saveState(loaded)).not.toThrow();
     expect(() => downloadJsonFile('backup.json', '{}')).not.toThrow();
     const reset = resetState();
     expect(reset.schemaVersion).toBe(1);
+    expect(reset.activeTab).toBe('workout');
   });
 
   it('loads, saves, resets, and recovers gracefully with localStorage', () => {
     const { store } = installMockLocalStorage();
 
-    // Empty storage -> default state
     expect(loadState().schemaVersion).toBe(1);
 
-    // Save + load round-trip under STORAGE_KEY
     const custom = createDefaultState('2026-12-26');
     custom.currentWeek = 12;
     custom.profile.primaryGoal = 'planche';
@@ -230,15 +274,12 @@ describe('storage', () => {
     expect(loaded.currentWeek).toBe(12);
     expect(loaded.profile.primaryGoal).toBe('planche');
 
-    // Corrupt JSON -> falls back to default state
     store.set(STORAGE_KEY, '{corrupt');
     expect(loadState().currentWeek).toBe(1);
 
-    // Invalid schema -> falls back to default state
     store.set(STORAGE_KEY, JSON.stringify({ schemaVersion: 1, profile: {} }));
     expect(loadState().currentWeek).toBe(1);
 
-    // Reset overwrites storage with fresh default state
     const fresh = resetState();
     expect(fresh.currentWeek).toBe(1);
     expect(loadState().currentWeek).toBe(1);

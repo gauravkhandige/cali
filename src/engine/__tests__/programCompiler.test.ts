@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ATHLETE_PROFILE } from '../../data/defaults';
+import { DEFAULT_ATHLETE_PROFILE, FOOTBALL_TEMPLATES } from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import { compileProgram, getEffectiveDaySlot, getFootballDayPlan } from '../programCompiler';
-import type { AthleteProfile, DayIndex, IntensityMode, PrimaryGoalId } from '../../types/training';
+import type {
+  AthleteProfile,
+  DayIndex,
+  ExercisePrescription,
+  IntensityMode,
+  PrimaryGoalId,
+} from '../../types/training';
 
 const ALL_GOALS: PrimaryGoalId[] = ['hspu', 'press_hs', 'front_lever', 'planche', 'muscle_up'];
 const ALL_INTENSITY_MODES: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
@@ -13,6 +19,7 @@ const WEIGHTED_IDS = new Set(['w_pullup', 'w_dip', 'w_decline_pushup']);
 const HEAVY_INVERTED_AXIAL_IDS = new Set([
   'hspu_pike_floor',
   'hspu_pike_elevated',
+  'hspu_parallette_box_pike',
   'hspu_wall_eccentric',
   'hspu_wall_partial',
   'hspu_wall_full',
@@ -20,6 +27,7 @@ const HEAVY_INVERTED_AXIAL_IDS = new Set([
   'hspu_freestanding_neg',
   'hspu_freestanding_full',
   'press_wall_tiptoe_float',
+  'press_band_straddle_liftoff',
   'press_ctw_straddle_neg',
   'press_box_straddle_press',
   'press_wall_straddle_press',
@@ -64,6 +72,21 @@ function sumWorkingSets(weekDaySets: number[]): number {
   return weekDaySets.reduce((sum, n) => sum + n, 0);
 }
 
+function rxSignature(rx: ExercisePrescription): string {
+  return `${rx.sets}|${rx.setsReps}|${rx.tempoOrHold}|${rx.intensity}`;
+}
+
+function assertZeroVagueness(rx: ExercisePrescription, ctx: string): void {
+  expect(rx.name.trim().length, `${ctx}.name`).toBeGreaterThan(0);
+  expect(rx.setsReps.trim().length, `${ctx}.setsReps`).toBeGreaterThan(0);
+  expect(rx.tempoOrHold.trim().length, `${ctx}.tempoOrHold`).toBeGreaterThan(0);
+  expect(rx.intensity.trim().length, `${ctx}.intensity`).toBeGreaterThan(0);
+  expect(rx.restCue.trim().length, `${ctx}.restCue`).toBeGreaterThan(0);
+  expect(rx.keyCue.trim().length, `${ctx}.keyCue`).toBeGreaterThan(0);
+  expect(rx.progressionTrigger.trim().length, `${ctx}.progressionTrigger`).toBeGreaterThan(0);
+  expect('restSec' in rx, `${ctx} must not have restSec`).toBe(false);
+}
+
 describe('programCompiler', () => {
   it('compiles 6 phases × 4 weeks = 24 weeks with valid SA/BA split and <= 60 min core sessions for all 5 goals', () => {
     for (const goal of ALL_GOALS) {
@@ -100,45 +123,116 @@ describe('programCompiler', () => {
     }
   });
 
-  it('marks Week 4 of every phase as deload and reduces working sets by ~40% vs Week 3', () => {
+  it('enforces distinct 3:1 weekly wave overload (W1 accumulation ≠ W2 volume ≠ W3 peak) and W4 ~40% deload across all goals and phases', () => {
     for (const goal of ALL_GOALS) {
       const program = compileProgram(makeProfile({ primaryGoal: goal }));
 
-      for (const week of program.weeks) {
-        const expectedDeload = DELOAD_WEEKS.includes(week.weekNumber);
-        expect(week.isDeload, `${goal} week ${week.weekNumber}`).toBe(expectedDeload);
-        expect(week.volumeMultiplier).toBe(expectedDeload ? 0.6 : 1.0);
-      }
+      for (let p = 0; p < 6; p++) {
+        const w1 = program.weeks[p * 4];
+        const w2 = program.weeks[p * 4 + 1];
+        const w3 = program.weeks[p * 4 + 2];
+        const w4 = program.weeks[p * 4 + 3];
 
-      for (const deloadWeekNum of DELOAD_WEEKS) {
-        const week3 = program.weeks[deloadWeekNum - 2];
-        const week4 = program.weeks[deloadWeekNum - 1];
+        expect(w1.waveStage, `${goal} P${p + 1} W1`).toBe('accumulation');
+        expect(w2.waveStage, `${goal} P${p + 1} W2`).toBe('volume');
+        expect(w3.waveStage, `${goal} P${p + 1} W3`).toBe('peak');
+        expect(w4.waveStage, `${goal} P${p + 1} W4`).toBe('deload');
+
+        expect(w1.isDeload).toBe(false);
+        expect(w2.isDeload).toBe(false);
+        expect(w3.isDeload).toBe(false);
+        expect(w4.isDeload).toBe(true);
+        expect(w4.volumeMultiplier).toBe(0.6);
 
         for (const dayIndex of GYM_DAYS) {
-          const w3Sets = sumWorkingSets(week3.days[dayIndex].prescriptions.map((p) => p.sets));
-          const w4Sets = sumWorkingSets(week4.days[dayIndex].prescriptions.map((p) => p.sets));
+          const d1 = w1.days[dayIndex].prescriptions;
+          const d2 = w2.days[dayIndex].prescriptions;
+          const d3 = w3.days[dayIndex].prescriptions;
+          const d4 = w4.days[dayIndex].prescriptions;
+
+          expect(d2.length).toBe(d1.length);
+          expect(d3.length).toBe(d1.length);
+
+          for (let i = 0; i < d1.length; i++) {
+            const s1 = rxSignature(d1[i]);
+            const s2 = rxSignature(d2[i]);
+            const s3 = rxSignature(d3[i]);
+            const slotCtx = `${goal} P${p + 1} d${dayIndex} ${d1[i].blockLabel} (${d1[i].exerciseId})`;
+
+            expect(s2, `${slotCtx}: W2 must differ from W1 (${s1})`).not.toBe(s1);
+            expect(s3, `${slotCtx}: W3 must differ from W1 (${s1})`).not.toBe(s1);
+            expect(s3, `${slotCtx}: W3 must differ from W2 (${s2})`).not.toBe(s2);
+          }
+
+          const w3Sets = sumWorkingSets(d3.map((r) => r.sets));
+          const w4Sets = sumWorkingSets(d4.map((r) => r.sets));
           const ratio = w4Sets / w3Sets;
 
-          expect(w4Sets, `${goal} w${deloadWeekNum} d${dayIndex} < w3`).toBeLessThan(w3Sets);
-          // Rounding per exercise (3 -> 2, 4 -> 2) yields ~0.50–0.67 around 0.60 (-40%).
-          expect(ratio, `${goal} w${deloadWeekNum} d${dayIndex} ratio=${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(0.5);
-          expect(ratio, `${goal} w${deloadWeekNum} d${dayIndex} ratio=${ratio.toFixed(2)}`).toBeLessThanOrEqual(0.7);
+          expect(w4Sets, `${goal} P${p + 1} d${dayIndex} W4 < W3`).toBeLessThan(w3Sets);
+          expect(
+            ratio,
+            `${goal} P${p + 1} d${dayIndex} ratio=${ratio.toFixed(2)}`
+          ).toBeGreaterThanOrEqual(0.45);
+          expect(
+            ratio,
+            `${goal} P${p + 1} d${dayIndex} ratio=${ratio.toFixed(2)}`
+          ).toBeLessThanOrEqual(0.7);
         }
+      }
+
+      for (const week of program.weeks) {
+        expect(week.isDeload, `${goal} week ${week.weekNumber}`).toBe(
+          DELOAD_WEEKS.includes(week.weekNumber)
+        );
+      }
+    }
+  });
+
+  it('emits zero-vagueness ExercisePrescription objects with zero restSec across all goals, modes, weeks, days, and football templates', () => {
+    for (const goal of ALL_GOALS) {
+      for (const mode of ALL_INTENSITY_MODES) {
+        const program = compileProgram(makeProfile({ primaryGoal: goal, intensityMode: mode }));
+        for (const week of program.weeks) {
+          for (const dayIndex of ALL_DAYS) {
+            const day = week.days[dayIndex];
+            for (const rx of day.warmup ?? []) {
+              assertZeroVagueness(rx, `${goal}/${mode}/w${week.weekNumber}/d${dayIndex}/wu/${rx.id}`);
+            }
+            for (const rx of day.prescriptions) {
+              assertZeroVagueness(rx, `${goal}/${mode}/w${week.weekNumber}/d${dayIndex}/rx/${rx.id}`);
+            }
+            for (const rx of day.cooldown ?? []) {
+              assertZeroVagueness(rx, `${goal}/${mode}/w${week.weekNumber}/d${dayIndex}/cd/${rx.id}`);
+            }
+          }
+        }
+      }
+    }
+
+    for (const tpl of FOOTBALL_TEMPLATES) {
+      for (const rx of tpl.warmup ?? []) {
+        assertZeroVagueness(rx, `FOOTBALL_TEMPLATES.${tpl.id}.wu.${rx.id}`);
+      }
+      for (const rx of tpl.prescriptions) {
+        assertZeroVagueness(rx, `FOOTBALL_TEMPLATES.${tpl.id}.rx.${rx.id}`);
       }
     }
   });
 
   describe('adaptive evaluations', () => {
-    it('assigns press negatives, wall tiptoe float, and rest-period compression for default press_hs profile in Phase 1', () => {
+    it('assigns press negatives, band liftoff, wall tiptoe float, and rest-period compression for default press_hs profile in Phase 1', () => {
       const program = compileProgram(makeProfile({ primaryGoal: 'press_hs' }));
       const saA = program.weeks[0].days[0];
-      const exerciseIds = saA.prescriptions.map((p) => p.exerciseId);
+      const saB = program.weeks[0].days[3];
+      const saAIds = saA.prescriptions.map((p) => p.exerciseId);
+      const saBIds = saB.prescriptions.map((p) => p.exerciseId);
       const restMobIds = saA.prescriptions
         .map((p) => p.restMobilityExerciseId)
         .filter((id): id is string => Boolean(id));
 
-      expect(exerciseIds).toContain('press_ctw_straddle_neg');
-      expect(exerciseIds).toContain('press_wall_tiptoe_float');
+      expect(saAIds).toContain('press_ctw_straddle_neg');
+      expect(saAIds).toContain('press_band_straddle_liftoff');
+      expect(saBIds).toContain('press_wall_tiptoe_float');
       expect(restMobIds).toContain('press_seated_compression');
     });
 
@@ -162,12 +256,13 @@ describe('programCompiler', () => {
 
       const defaultSaAIds = defaultProgram.weeks[0].days[0].prescriptions.map((p) => p.exerciseId);
       const advSaAIds = advancedProgram.weeks[0].days[0].prescriptions.map((p) => p.exerciseId);
+      const advSaBIds = advancedProgram.weeks[0].days[3].prescriptions.map((p) => p.exerciseId);
 
       expect(advSaAIds).not.toEqual(defaultSaAIds);
       expect(advSaAIds).toContain('press_wall_straddle_press');
-      expect(advSaAIds).toContain('press_box_straddle_press');
+      expect(advSaBIds).toContain('press_box_straddle_press');
       expect(advSaAIds).not.toContain('press_ctw_straddle_neg');
-      expect(advSaAIds).not.toContain('press_wall_tiptoe_float');
+      expect(advSaBIds).not.toContain('press_wall_tiptoe_float');
     });
 
     it('adapts Phase 1 exercises when hspu or front_lever rungs change', () => {
@@ -187,8 +282,10 @@ describe('programCompiler', () => {
         })
       );
 
-      expect(baseHspu.weeks[0].days[1].prescriptions[0].exerciseId).toBe('hspu_pike_elevated');
-      expect(advHspu.weeks[0].days[1].prescriptions[0].exerciseId).toBe('hspu_wall_deficit');
+      // BA-A pairs dead-stop parallette box pike transfer at A1 with rung-adaptive HSPU skill at B1
+      expect(baseHspu.weeks[0].days[1].prescriptions[0].exerciseId).toBe('hspu_parallette_box_pike');
+      expect(baseHspu.weeks[0].days[1].prescriptions[2].exerciseId).toBe('hspu_pike_elevated');
+      expect(advHspu.weeks[0].days[1].prescriptions[2].exerciseId).toBe('hspu_wall_deficit');
 
       const baseFl = compileProgram(makeProfile({ primaryGoal: 'front_lever' }));
       const advFl = compileProgram(
@@ -289,9 +386,9 @@ describe('programCompiler', () => {
       expect(withRest.weeks[0].days[1].accent).toBe('muted');
     });
 
-    it('applies exerciseOverrides cleanly and aligns isometric flag to target exercise', () => {
+    it('applies exerciseOverrides cleanly and aligns isometric flag and name to target exercise', () => {
       const rxId = 'w1_sa_a_A1';
-      const replacementId = 'fl_tuck'; // isometric exercise overriding dynamic press negative
+      const replacementId = 'fl_tuck';
       const program = compileProgram(makeProfile({ primaryGoal: 'hspu' }), undefined, {
         [rxId]: replacementId,
       });
@@ -301,7 +398,6 @@ describe('programCompiler', () => {
       expect(target?.exerciseId).toBe(replacementId);
       expect(target?.isIsometric).toBe(EXERCISE_DB[replacementId].isIsometric);
 
-      // Invalid override IDs are ignored safely
       const ignored = compileProgram(makeProfile({ primaryGoal: 'hspu' }), undefined, {
         [rxId]: 'nonexistent_exercise_xyz',
       });

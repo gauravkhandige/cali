@@ -23,7 +23,7 @@ export type IntensityMode = 'full' | 'moderate' | 'cervical_safe';
 
 export type DayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-export type TabId = 'today' | 'gtg' | 'evaluate' | 'roadmap' | 'football';
+export type TabId = 'workout' | 'gtg' | 'program' | 'evaluate';
 
 export type ExerciseCategory =
   | 'sa_push'
@@ -113,6 +113,12 @@ export interface ExerciseDef {
   isIsometric: boolean;
   equipment: EquipmentTag[];
   defaultCue: string;
+  keyCue: string;
+  progressionTrigger: string;
+  defaultTempoOrHold: string;
+  defaultIntensity: string;
+  methodologyTag?: string;
+  bandHint?: string;
   setupCues: string[];
   executionCues: string[];
   formCues: string[];
@@ -202,23 +208,27 @@ export interface AthleteProfile {
   updatedAt: string;
 }
 
-export interface Prescription {
+export interface ExercisePrescription {
   id: string;
   blockLabel: string;
   exerciseId: string;
+  name: string;
   sets: number;
-  targetText: string;
+  setsReps: string;
+  tempoOrHold: string;
+  intensity: string;
+  restCue: string;
+  keyCue: string;
+  progressionTrigger: string;
   isIsometric: boolean;
   targetHoldSec?: number;
   targetReps?: number;
-  restSec: number;
-  tempo?: string;
-  rpeTarget?: string;
-  pairGroup?: string;
+  pairGroup?: 'A' | 'B' | 'C';
   restMobilityNote?: string;
   restMobilityExerciseId?: string;
   skillId?: SkillId;
   rung?: number;
+  bandAssistance?: string;
 }
 
 export type DaySlotType =
@@ -239,9 +249,9 @@ export interface WorkoutDayPlan {
   accent: 'sa' | 'ba' | 'football' | 'gtg' | 'deload' | 'muted';
   estimatedMinutes: number;
   focusSkills?: SkillId[];
-  warmup?: Prescription[];
-  prescriptions: Prescription[];
-  cooldown?: Prescription[];
+  warmup?: ExercisePrescription[];
+  prescriptions: ExercisePrescription[];
+  cooldown?: ExercisePrescription[];
   notes?: string;
 }
 
@@ -261,6 +271,8 @@ export interface WeekPlan {
   weekNumber: number;
   label: string;
   phaseNumber: number;
+  waveStage: 'accumulation' | 'volume' | 'peak' | 'deload';
+  waveTitle: string;
   isDeload: boolean;
   volumeMultiplier: number;
   intensityNote?: string;
@@ -298,7 +310,7 @@ export interface GtGSkillItem {
   dailyTargetSets: number;
   targetHoldSec?: number;
   targetReps?: number;
-  minSpacingMinutes: number;
+  spacingHint: string;
   maxRpe: number;
   cue?: string;
   enabled: boolean;
@@ -346,14 +358,11 @@ export interface PersistedState {
   gtgItems: GtGSkillItem[];
   gtgLogs: Record<string, GtGLogEntry[]>;
   footballTemplateId: string;
-  audioMuted: boolean;
   lastOpenedDateKey: string;
   dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>;
   exerciseOverrides?: Record<string, string>;
   gateChecks?: Record<string, boolean>;
   physioChecks?: Record<string, Record<string, boolean>>;
-  wakeLockEnabled?: boolean;
-  autoStartRestTimer?: boolean;
   lastExportedAt?: string;
   updatedAt: string;
 }
@@ -366,7 +375,7 @@ export interface PrilepinResult {
   perSetTarget: number;
   totalVolume: number;
   targetPct: number;
-  restSec: number;
+  restCue: string;
   label: string;
 }
 
@@ -378,7 +387,7 @@ export interface FootballTemplate {
   slotType: 'football_match' | 'football_a' | 'football_b';
   durationMinutes: number;
   intensity: 'low' | 'moderate' | 'high';
-  warmup?: Prescription[];
-  prescriptions: Prescription[];
+  warmup?: ExercisePrescription[];
+  prescriptions: ExercisePrescription[];
   notes?: string;
 }

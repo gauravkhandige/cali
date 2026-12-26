@@ -8,14 +8,14 @@ import {
   ExternalLink,
   RotateCcw,
   ShieldCheck,
-  Timer,
+  Target,
   X,
 } from 'lucide-react';
 import type {
   EquipmentTag,
   ExerciseCategory,
   ExerciseDef,
-  Prescription,
+  ExercisePrescription,
 } from '../types/training';
 import { ExerciseDiagram, type DiagramAccent } from './ExerciseDiagram';
 
@@ -33,11 +33,10 @@ export interface ExerciseLadderInfo {
 
 export interface ExerciseModalProps {
   exercise: ExerciseDef | null;
-  prescription?: Prescription | null;
+  prescription?: ExercisePrescription | null;
   onClose: () => void;
   accent?: DiagramAccent;
   ladderInfo?: ExerciseLadderInfo;
-  onStartHoldTimer?: (targetSec: number, label: string) => void;
   onSwapCervicalSafe?: () => void;
   cervicalSwapName?: string;
 }
@@ -82,17 +81,17 @@ const ACCENT_BADGE_CLASS: Record<DiagramAccent, string> = {
   amber: 'border-deload/40 bg-deload/12 text-deload',
 };
 
-const ACCENT_PRIMARY_BTN_CLASS: Record<DiagramAccent, string> = {
-  sa: 'bg-sa text-canvas',
-  cyan: 'bg-sa text-canvas',
-  ba: 'bg-ba text-canvas',
-  orange: 'bg-ba text-canvas',
-  football: 'bg-football text-canvas',
-  emerald: 'bg-football text-canvas',
-  gtg: 'bg-gtg text-canvas',
-  purple: 'bg-gtg text-canvas',
-  deload: 'bg-deload text-canvas',
-  amber: 'bg-deload text-canvas',
+const ACCENT_TEXT_CLASS: Record<DiagramAccent, string> = {
+  sa: 'text-sa',
+  cyan: 'text-sa',
+  ba: 'text-ba',
+  orange: 'text-ba',
+  football: 'text-football',
+  emerald: 'text-football',
+  gtg: 'text-gtg',
+  purple: 'text-gtg',
+  deload: 'text-deload',
+  amber: 'text-deload',
 };
 
 function inferAccent(category: ExerciseCategory): DiagramAccent {
@@ -115,23 +114,12 @@ function inferAccent(category: ExerciseCategory): DiagramAccent {
   }
 }
 
-function formatRestDuration(seconds: number): string {
-  if (seconds >= 60 && seconds % 60 === 0) {
-    return `${seconds / 60}m`;
-  }
-  if (seconds >= 60) {
-    return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  }
-  return `${seconds}s`;
-}
-
 export function ExerciseModal({
   exercise,
   prescription = null,
   onClose,
   accent,
   ladderInfo,
-  onStartHoldTimer,
   onSwapCervicalSafe,
   cervicalSwapName,
 }: ExerciseModalProps) {
@@ -168,13 +156,15 @@ export function ExerciseModal({
 
   const resolvedAccent = accent ?? inferAccent(exercise.category);
   const badgeClass = ACCENT_BADGE_CLASS[resolvedAccent];
-  const primaryBtnClass = ACCENT_PRIMARY_BTN_CLASS[resolvedAccent];
+  const accentTextClass = ACCENT_TEXT_CLASS[resolvedAccent];
   const isIso = exercise.isIsometric || Boolean(prescription?.isIsometric);
-  const holdTargetSec = prescription?.targetHoldSec ?? 15;
   const youtubeUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
     exercise.youtubeQuery
   )}`;
 
+  const keyCueText = prescription?.keyCue ?? exercise.keyCue;
+  const triggerText = prescription?.progressionTrigger ?? exercise.progressionTrigger;
+  const bandText = prescription?.bandAssistance ?? exercise.bandHint;
   const hasNeckSection = Boolean(exercise.neckSafetyCue || onSwapCervicalSafe);
 
   return (
@@ -186,11 +176,11 @@ export function ExerciseModal({
       aria-label={`${exercise.name} details`}
     >
       <div
-        className="pb-safe max-h-[90dvh] w-full max-w-[460px] overflow-y-auto rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
+        className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
-        {/* Sticky sheet header */}
-        <div className="sticky top-0 z-20 border-b border-border-dim bg-surface/95 px-4 pb-3 pt-2.5 backdrop-blur-md">
+        {/* Pinned modal header */}
+        <div className="shrink-0 border-b border-border-dim bg-surface px-4 pb-3 pt-2.5 rounded-t-2xl">
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -212,16 +202,22 @@ export function ExerciseModal({
           </div>
         </div>
 
-        <div className="space-y-4 p-4">
-          {/* Category, modality, and equipment badges */}
+        {/* Scrollable sheet body */}
+        <div className="pb-safe min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+          {/* Badges */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span
               className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
             >
               {CATEGORY_LABELS[exercise.category]}
             </span>
+            {exercise.methodologyTag && (
+              <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 text-[10.5px] font-semibold text-ink">
+                {exercise.methodologyTag}
+              </span>
+            )}
             <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
-              {isIso ? 'Isometric Hold' : 'Dynamic Reps'}
+              {isIso ? 'Isometric' : 'Dynamic'}
             </span>
             {exercise.equipment.map((eq) => (
               <span
@@ -236,42 +232,50 @@ export function ExerciseModal({
           {/* 2-frame biomechanical diagram */}
           <ExerciseDiagram spec={exercise.diagram} accent={resolvedAccent} />
 
-          {/* Prescription readout strip */}
-          {prescription && (
-            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-dim bg-canvas/70 p-2.5">
-              <div className="min-w-0">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-ink-dim">
-                  Prescription
-                </div>
-                <div className="mt-0.5 truncate font-mono text-[13px] font-bold text-ink tabular-nums">
-                  {/^\d+\s*[×x]\s*/i.test(prescription.targetText.trim())
-                    ? prescription.targetText.trim()
-                    : `${prescription.sets} × ${prescription.targetText.trim()}`}
-                </div>
-              </div>
-              <div className="min-w-0 border-l border-border-dim pl-2.5">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-ink-dim">
-                  Rest
-                </div>
-                <div className="mt-0.5 font-mono text-[13px] font-bold text-ink tabular-nums">
-                  {formatRestDuration(prescription.restSec)}
-                </div>
-              </div>
-              <div className="min-w-0 border-l border-border-dim pl-2.5">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-ink-dim">
-                  {prescription.tempo ? 'Tempo' : prescription.rpeTarget ? 'RPE' : 'Block'}
-                </div>
-                <div className="mt-0.5 truncate font-mono text-[13px] font-bold text-ink tabular-nums">
-                  {prescription.tempo ??
-                    (prescription.rpeTarget
-                      ? prescription.rpeTarget.replace(/^RPE\s*/i, '')
-                      : prescription.blockLabel)}
-                </div>
-              </div>
+          {/* High-contrast 4-field prescription grid */}
+          {prescription ? (
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
+              <SpecCell label="Sets / Target" value={prescription.setsReps} emphasize />
+              <SpecCell label="Tempo / Hold" value={prescription.tempoOrHold} />
+              <SpecCell label="Intensity" value={prescription.intensity} />
+              <SpecCell label="Rest Cue" value={prescription.restCue} />
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
+              <SpecCell label="Tempo / Hold" value={exercise.defaultTempoOrHold} emphasize />
+              <SpecCell label="Intensity" value={exercise.defaultIntensity} />
             </div>
           )}
 
-          {/* 1-tap Ladder Rung Override */}
+          {bandText && (
+            <div className="rounded-xl border border-border-dim bg-canvas/70 px-3 py-2 text-[12px] text-ink-muted">
+              <span className="mr-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+                Band Progression:
+              </span>
+              <span className="text-ink">{bandText}</span>
+            </div>
+          )}
+
+          {/* Key Cue + Progression Trigger box */}
+          <section className="space-y-2 rounded-xl border border-border-dim bg-canvas/80 p-3">
+            <div>
+              <div
+                className={`mb-0.5 font-mono text-[10px] font-bold uppercase tracking-wider ${accentTextClass}`}
+              >
+                Key Cue
+              </div>
+              <p className="text-[13px] font-semibold leading-snug text-ink">{keyCueText}</p>
+            </div>
+            <div className="border-t border-border-dim pt-2">
+              <div className="mb-0.5 flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-done">
+                <Target className="h-3 w-3 shrink-0" strokeWidth={2.3} />
+                <span>Progression Trigger</span>
+              </div>
+              <p className="text-[12.5px] leading-snug text-ink-muted">{triggerText}</p>
+            </div>
+          </section>
+
+          {/* 1-Tap Difficulty Adjuster */}
           {ladderInfo && (
             <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -325,30 +329,6 @@ export function ExerciseModal({
             </section>
           )}
 
-          {/* Action buttons */}
-          <div className="flex flex-col gap-2 sm:flex-row">
-            {isIso && onStartHoldTimer && (
-              <button
-                type="button"
-                onClick={() => onStartHoldTimer(holdTargetSec, exercise.shortName)}
-                className={`flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl px-4 text-[13px] font-bold transition active:scale-[0.98] ${primaryBtnClass}`}
-              >
-                <Timer className="h-4 w-4 shrink-0" strokeWidth={2.2} />
-                <span className="tabular-nums">Start {holdTargetSec}s Hold Timer</span>
-              </button>
-            )}
-
-            <a
-              href={youtubeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-border-dim bg-surface-raised px-4 text-[13px] font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98]"
-            >
-              <ExternalLink className="h-4 w-4 shrink-0 text-ink-muted" strokeWidth={2} />
-              <span>Watch Form on YouTube</span>
-            </a>
-          </div>
-
           {/* Setup / Execution / Form cues */}
           <div className="space-y-2.5">
             {exercise.setupCues.length > 0 && (
@@ -362,7 +342,7 @@ export function ExerciseModal({
             )}
           </div>
 
-          {/* Concise collapsible neck alignment cue + optional 1-tap swap */}
+          {/* Concise collapsible cervical / joint alignment cue + 1-tap swap */}
           {hasNeckSection && (
             <div className="rounded-xl border border-gtg/30 bg-gtg/6">
               {exercise.neckSafetyCue && (
@@ -374,7 +354,7 @@ export function ExerciseModal({
                 >
                   <span className="flex items-center gap-2 text-[12px] font-semibold text-gtg">
                     <ShieldCheck className="h-4 w-4 shrink-0" strokeWidth={2} />
-                    <span>Neck alignment cue</span>
+                    <span>Cervical / joint alignment cue</span>
                   </span>
                   {neckCueOpen ? (
                     <ChevronUp className="h-4 w-4 shrink-0 text-gtg/80" />
@@ -417,18 +397,49 @@ export function ExerciseModal({
               )}
             </div>
           )}
+
+          {/* Watch Form on YouTube */}
+          <a
+            href={youtubeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-border-dim bg-surface-raised px-4 text-[13px] font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98]"
+          >
+            <ExternalLink className="h-4 w-4 shrink-0 text-ink-muted" strokeWidth={2} />
+            <span>Watch Form on YouTube</span>
+          </a>
         </div>
       </div>
     </div>
   );
 }
 
-interface CueSectionProps {
-  title: string;
-  items: string[];
+function SpecCell({
+  label,
+  value,
+  emphasize = false,
+}: {
+  label: string;
+  value: string;
+  emphasize?: boolean;
+}) {
+  return (
+    <div className="bg-canvas/85 px-3 py-2">
+      <div className="text-[10px] font-medium uppercase tracking-wider text-ink-dim">
+        {label}
+      </div>
+      <div
+        className={`mt-0.5 font-mono text-[12.5px] leading-snug tabular-nums ${
+          emphasize ? 'font-bold text-ink' : 'font-semibold text-ink-muted'
+        }`}
+      >
+        {value}
+      </div>
+    </div>
+  );
 }
 
-function CueSection({ title, items }: CueSectionProps) {
+function CueSection({ title, items }: { title: string; items: string[] }) {
   return (
     <section className="rounded-xl border border-border-dim bg-canvas/60 p-3">
       <h3 className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">

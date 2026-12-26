@@ -19,7 +19,13 @@ Calisthenics OS is a local-first, Android-first Progressive Web App (PWA) for St
 - `npx vitest run` (or `npm test`) — Run unit tests once.
 - `npm run test:watch` — Run Vitest in watch mode.
 
-## OLED Dark UI & Mobile-First Rules
+## Interaction & Architecture Rules
+- **Zero timers / zero audio / zero Wake Lock**: No `TimerDrawer`, no Web Audio synthesizer, no stopwatches, no Screen Wake Lock. Use static text rest cues (`Pair w/ A2 · 90s alt`, `Rest 3m`) and light haptic feedback `tickHaptic(12)` from `src/utils/haptics.ts`.
+- **4-Tab Layout**: `Workout` | `GtG` | `Program` | `Evaluate` (`TabId = 'workout' | 'gtg' | 'program' | 'evaluate'`). Football lower-body modules and Weekly Split live inside `Program`; JSON Backup lives inside `Evaluate`.
+- **Elite Programming Schema (`ExercisePrescription`)**: Every prescribed exercise must define `name`, `setsReps`, `tempoOrHold`, `intensity`, `restCue`, `keyCue`, and `progressionTrigger` (no `restSec` timer fields).
+- **3:1 Weekly Wave Progression**: Every 4-week phase runs `W1` Accumulation Base → `W2` Volume/Density Step → `W3` Overreach/Intensity Peak → `W4` Neural Deload (~40% set cut & Gate test).
+
+## OLED Dark UI, Scrolling & Mobile-First Rules
 - **Palette** (defined via `@theme` in `src/index.css`):
   - Background / canvas: `#090B0E` (`--color-canvas`)
   - Card / surface: `#13171E` (`--color-surface`)
@@ -31,7 +37,11 @@ Calisthenics OS is a local-first, Android-first Progressive Web App (PWA) for St
   - GtG / Physio accent: `#A855F7` purple (`--color-gtg`)
   - Deload accent: `#EAB308` amber (`--color-deload`)
   - Done / Complete accent: `#22C55E` green (`--color-done`)
-- **Viewport**: 360px–430px Android-first layout using `min-h-[100dvh]`, `viewport-fit=cover`, safe-area inset classes (`pt-safe`, `pb-safe`), tap-highlight removal, and zero horizontal overflow (`overflow-x: hidden`).
+- **Native Document Scrolling**:
+  - **DO NOT** put `h-screen`, `h-[100dvh]`, `max-h-screen`, `overflow-hidden`, or `overflow-x-hidden` on `html`, `body`, `#root`, or the App shell.
+  - Use `min-h-[100dvh]`, `max-w-[430px]`, `overflow-x: clip` (on `html, body` only, never on `#root`), and `pb-28` main padding so content scrolls natively past the fixed bottom nav.
+  - Lock scroll only while a modal is open via `document.body.style.overflow = 'hidden'` with cleanup on close/unmount, and size modal sheets with `max-h-[85dvh] overflow-y-auto overscroll-contain`.
+- **Viewport**: 360px–430px Android-first layout using `viewport-fit=cover`, safe-area inset classes (`pt-safe`, `pb-safe`), and tap-highlight removal.
 - **Clarity**: Zero medical banners or disclaimer clutter on main workout cards. Keep cervical-safety guidance concise inside exercise details/swaps (`neckSafetyCue`, `cervicalSafeSwapId`).
 - **Offline Fonts**: Use system font stacks only (no remote Google Fonts requests).
 
