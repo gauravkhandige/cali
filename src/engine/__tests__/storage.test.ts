@@ -1,0 +1,246 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { createDefaultState } from '../../data/defaults';
+import { SCHEMA_VERSION, STORAGE_KEY } from '../../types/training';
+import {
+  downloadJsonFile,
+  exportStateJson,
+  importStateJson,
+  loadState,
+  resetState,
+  saveState,
+} from '../../utils/storage';
+
+const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+function installMockLocalStorage(initial?: Record<string, string>) {
+  const store = new Map<string, string>(Object.entries(initial ?? {}));
+  const mock: Storage = {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: mock,
+    configurable: true,
+    writable: true,
+  });
+  return { mock, store };
+}
+
+afterEach(() => {
+  if (originalLocalStorageDescriptor) {
+    Object.defineProperty(globalThis, 'localStorage', originalLocalStorageDescriptor);
+  } else {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  }
+});
+
+describe('storage', () => {
+  it('round-trips PersistedState cleanly through exportStateJson and importStateJson', () => {
+    const base = createDefaultState('2026-12-26');
+    base.profile.name = 'Alex';
+    base.profile.primaryGoal = 'press_hs';
+    base.profile.secondaryGoal = 'front_lever';
+    base.profile.intensityMode = 'moderate';
+    base.profile.benchmarks.canStraddlePressLift = true;
+    base.currentWeek = 7;
+    base.activeTab = 'gtg';
+    base.selectedDayIndex = 3;
+    base.footballTemplateId = 'football_b';
+    base.audioMuted = true;
+    base.wakeLockEnabled = true;
+    base.autoStartRestTimer = false;
+    base.dayScheduleOverride = { 0: 'football_a' };
+    base.exerciseOverrides = { w1_sa_a_A1: 'fl_tuck' };
+    base.gateChecks = { gate_p1_press_hs: true };
+    base.physioChecks = { '2026-12-26': { ph_1: true, ph_2: false } };
+    base.workoutLogs = {
+      '2026-12-26': {
+        dateKey: '2026-12-26',
+        slotType: 'sa_a',
+        completed: true,
+        sets: {},
+        notes: 'Crisp lines',
+        updatedAtMs: 1766750000000,
+      },
+    };
+    base.gtgLogs = {
+      '2026-12-26': [
+        {
+          id: 'g1',
+          itemId: 'gtg_pl_tuck',
+          exerciseId: 'pl_tuck',
+          dateKey: '2026-12-26',
+          timestampMs: 1766750000000,
+          holdSec: 6,
+          rpe: 6,
+          clean: true,
+        },
+      ],
+    };
+
+    const json = exportStateJson(base);
+    const parsed = JSON.parse(json) as { schemaVersion: number; lastExportedAt?: string };
+    expect(parsed.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(typeof parsed.lastExportedAt).toBe('string');
+
+    const imported = importStateJson(json);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+
+    expect(imported.state.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(imported.state.profile.name).toBe('Alex');
+    expect(imported.state.profile.primaryGoal).toBe('press_hs');
+    expect(imported.state.profile.secondaryGoal).toBe('front_lever');
+    expect(imported.state.profile.intensityMode).toBe('moderate');
+    expect(imported.state.profile.benchmarks.canStraddlePressLift).toBe(true);
+    expect(imported.state.currentWeek).toBe(7);
+    expect(imported.state.activeTab).toBe('gtg');
+    expect(imported.state.selectedDayIndex).toBe(3);
+    expect(imported.state.footballTemplateId).toBe('football_b');
+    expect(imported.state.audioMuted).toBe(true);
+    expect(imported.state.wakeLockEnabled).toBe(true);
+    expect(imported.state.autoStartRestTimer).toBe(false);
+    expect(imported.state.dayScheduleOverride).toEqual({ 0: 'football_a' });
+    expect(imported.state.exerciseOverrides).toEqual({ w1_sa_a_A1: 'fl_tuck' });
+    expect(imported.state.gateChecks).toEqual({ gate_p1_press_hs: true });
+    expect(imported.state.physioChecks).toEqual({ '2026-12-26': { ph_1: true, ph_2: false } });
+    expect(imported.state.workoutLogs['2026-12-26']?.notes).toBe('Crisp lines');
+    expect(imported.state.gtgLogs['2026-12-26']?.[0]?.holdSec).toBe(6);
+  });
+
+  it('rejects empty strings, invalid JSON syntax, and non-object JSON payloads', () => {
+    expect(importStateJson('').ok).toBe(false);
+    expect(importStateJson('   ').ok).toBe(false);
+    expect(importStateJson('{bad json').ok).toBe(false);
+    expect(importStateJson('[]').ok).toBe(false);
+    expect(importStateJson('null').ok).toBe(false);
+    expect(importStateJson('"hello"').ok).toBe(false);
+    expect(importStateJson('42').ok).toBe(false);
+  });
+
+  it('rejects payloads with invalid or missing schema fields', () => {
+    const valid = createDefaultState('2026-12-26');
+
+    expect(importStateJson(JSON.stringify({ ...valid, schemaVersion: undefined })).ok).toBe(false);
+    expect(importStateJson(JSON.stringify({ ...valid, schemaVersion: '1' })).ok).toBe(false);
+    expect(importStateJson(JSON.stringify({ ...valid, profile: null })).ok).toBe(false);
+    expect(
+      importStateJson(
+        JSON.stringify({
+          ...valid,
+          profile: { ...valid.profile, primaryGoal: 'invalid_goal' },
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      importStateJson(
+        JSON.stringify({
+          ...valid,
+          profile: { ...valid.profile, intensityMode: 'beast_mode' },
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      importStateJson(
+        JSON.stringify({
+          ...valid,
+          profile: { ...valid.profile, goals: [] },
+        })
+      ).ok
+    ).toBe(false);
+  });
+
+  it('sanitizes out-of-range optional fields cleanly during import', () => {
+    const valid = createDefaultState('2026-12-26');
+    const dirty = {
+      ...valid,
+      currentWeek: 99,
+      activeTab: 'bogus_tab',
+      gtgItems: [],
+      dayScheduleOverride: { 0: 'football_a', 9: 'rest', 1: 'invalid_slot' },
+      exerciseOverrides: { w1_sa_a_A1: 'fl_tuck', bad: 123 },
+      gateChecks: { g1: true, g2: 'yes' },
+      profile: {
+        ...valid.profile,
+        primaryGoal: 'hspu',
+        secondaryGoal: 'hspu', // duplicates primaryGoal
+      },
+    };
+
+    const res = importStateJson(JSON.stringify(dirty));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.state.currentWeek).toBe(24);
+    expect(res.state.activeTab).toBe('today');
+    expect(res.state.gtgItems.length).toBeGreaterThan(0);
+    expect(res.state.dayScheduleOverride).toEqual({ 0: 'football_a' });
+    expect(res.state.exerciseOverrides).toEqual({ w1_sa_a_A1: 'fl_tuck' });
+    expect(res.state.gateChecks).toEqual({ g1: true });
+    expect(res.state.profile.secondaryGoal).toBe('press_hs');
+  });
+
+  it('returns valid default state with schemaVersion === 1 safely in Node (no localStorage)', () => {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+
+    const loaded = loadState();
+    expect(loaded.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(loaded.schemaVersion).toBe(1);
+    expect(loaded.currentWeek).toBe(1);
+    expect(loaded.activeTab).toBe('today');
+    expect(loaded.gtgItems.length).toBeGreaterThan(0);
+
+    // No-op safe helpers in Node
+    expect(() => saveState(loaded)).not.toThrow();
+    expect(() => downloadJsonFile('backup.json', '{}')).not.toThrow();
+    const reset = resetState();
+    expect(reset.schemaVersion).toBe(1);
+  });
+
+  it('loads, saves, resets, and recovers gracefully with localStorage', () => {
+    const { store } = installMockLocalStorage();
+
+    // Empty storage -> default state
+    expect(loadState().schemaVersion).toBe(1);
+
+    // Save + load round-trip under STORAGE_KEY
+    const custom = createDefaultState('2026-12-26');
+    custom.currentWeek = 12;
+    custom.profile.primaryGoal = 'planche';
+    saveState(custom);
+    expect(store.has(STORAGE_KEY)).toBe(true);
+
+    const loaded = loadState();
+    expect(loaded.currentWeek).toBe(12);
+    expect(loaded.profile.primaryGoal).toBe('planche');
+
+    // Corrupt JSON -> falls back to default state
+    store.set(STORAGE_KEY, '{corrupt');
+    expect(loadState().currentWeek).toBe(1);
+
+    // Invalid schema -> falls back to default state
+    store.set(STORAGE_KEY, JSON.stringify({ schemaVersion: 1, profile: {} }));
+    expect(loadState().currentWeek).toBe(1);
+
+    // Reset overwrites storage with fresh default state
+    const fresh = resetState();
+    expect(fresh.currentWeek).toBe(1);
+    expect(loadState().currentWeek).toBe(1);
+  });
+});
