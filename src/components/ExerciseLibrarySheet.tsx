@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Search, X } from 'lucide-react';
+import { Bookmark, ChevronRight, Search, X } from 'lucide-react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { EquipmentTag, ExerciseCategory, ExerciseDef } from '../types/training';
 
@@ -9,6 +9,7 @@ export interface ExerciseLibrarySheetProps {
   exercises: ExerciseDef[];
   onSelectExercise: (id: string) => void;
   enabledEquipment?: EquipmentTag[];
+  pinnedExerciseIds?: string[];
 }
 
 type CategoryFilter =
@@ -88,12 +89,15 @@ export function ExerciseLibrarySheet({
   exercises,
   onSelectExercise,
   enabledEquipment,
+  pinnedExerciseIds,
 }: ExerciseLibrarySheetProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [equipment, setEquipment] = useState<EquipmentTag | null>(null);
   const [showRings, setShowRings] = useState(false);
+  const [pinnedOnly, setPinnedOnly] = useState(false);
 
+  const pinnedSet = useMemo(() => new Set(pinnedExerciseIds ?? []), [pinnedExerciseIds]);
   const ringsEnabled = Boolean(enabledEquipment?.includes('rings'));
   const ringsVisible = ringsEnabled || showRings;
 
@@ -148,9 +152,17 @@ export function ExerciseLibrarySheet({
     return exercises.filter((ex) => !ex.equipment.includes('rings'));
   }, [exercises, ringsVisible]);
 
+  const pinnedAvailableCount = useMemo(
+    () => availableExercises.reduce((acc, ex) => acc + (pinnedSet.has(ex.id) ? 1 : 0), 0),
+    [availableExercises, pinnedSet]
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return availableExercises.filter((ex) => {
+      if (pinnedOnly && !pinnedSet.has(ex.id)) {
+        return false;
+      }
       if (category !== 'all' && ex.category !== category) {
         return false;
       }
@@ -168,7 +180,7 @@ export function ExerciseLibrarySheet({
         ex.id.toLowerCase().includes(q)
       );
     });
-  }, [availableExercises, query, category, equipment]);
+  }, [availableExercises, pinnedOnly, pinnedSet, query, category, equipment]);
 
   if (!isOpen) {
     return null;
@@ -238,7 +250,41 @@ export function ExerciseLibrarySheet({
 
           {/* Category filter chips */}
           <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5">
-            {CATEGORY_CHIPS.map((chip) => {
+            <button
+              type="button"
+              onClick={() => setCategory('all')}
+              aria-pressed={category === 'all'}
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
+                category === 'all'
+                  ? 'border-sa/60 bg-sa/15 text-sa'
+                  : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setPinnedOnly((prev) => !prev)}
+              aria-pressed={pinnedOnly}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
+                pinnedOnly
+                  ? 'border-deload/60 bg-deload/15 text-deload'
+                  : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
+              }`}
+            >
+              <Bookmark
+                className={`h-3.5 w-3.5 shrink-0 ${pinnedOnly ? 'fill-deload' : ''}`}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span>Pinned</span>
+              {pinnedAvailableCount > 0 && (
+                <span className="font-mono text-xs tabular-nums opacity-85">
+                  {pinnedAvailableCount}
+                </span>
+              )}
+            </button>
+            {CATEGORY_CHIPS.filter((chip) => chip.id !== 'all').map((chip) => {
               const active = category === chip.id;
               return (
                 <button
@@ -307,9 +353,15 @@ export function ExerciseLibrarySheet({
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {filtered.length === 0 ? (
             <div className="rounded-xl border border-border-dim bg-canvas/70 px-4 py-8 text-center">
-              <p className="text-[13px] font-semibold text-ink">No matching exercises</p>
+              <p className="text-[13px] font-semibold text-ink">
+                {pinnedOnly && pinnedSet.size === 0
+                  ? 'No pinned exercises yet'
+                  : 'No matching exercises'}
+              </p>
               <p className="mt-1 text-xs text-ink-dim">
-                Try clearing search or toggling off a filter chip.
+                {pinnedOnly && pinnedSet.size === 0
+                  ? 'Open any exercise and tap the bookmark icon to pin it.'
+                  : 'Try clearing search or toggling off a filter chip.'}
               </p>
               <button
                 type="button"
@@ -317,6 +369,7 @@ export function ExerciseLibrarySheet({
                   setQuery('');
                   setCategory('all');
                   setEquipment(null);
+                  setPinnedOnly(false);
                 }}
                 className="mt-3 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-xs font-semibold text-sa active:scale-[0.97]"
               >
@@ -324,52 +377,68 @@ export function ExerciseLibrarySheet({
               </button>
             </div>
           ) : (
-            filtered.map((ex) => (
-              <button
-                key={ex.id}
-                type="button"
-                onClick={() => onSelectExercise(ex.id)}
-                className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-border-dim bg-canvas/75 p-3 text-left transition hover:border-sa/45 active:scale-[0.99]"
-              >
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-[13.5px] font-bold leading-snug text-ink">
-                      {ex.name}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span
-                      className={`rounded border px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide ${CATEGORY_BADGE_CLASS[ex.category]}`}
-                    >
-                      {CATEGORY_SHORT_LABEL[ex.category]}
-                    </span>
-                    {ex.methodologyTag && (
-                      <span className="rounded border border-border-dim bg-surface-raised px-1.5 py-0.5 text-xs font-semibold text-ink-muted">
-                        {ex.methodologyTag}
+            filtered.map((ex) => {
+              const isPinned = pinnedSet.has(ex.id);
+              return (
+                <button
+                  key={ex.id}
+                  type="button"
+                  onClick={() => onSelectExercise(ex.id)}
+                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-border-dim bg-canvas/75 p-3 text-left transition hover:border-sa/45 active:scale-[0.99]"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      {isPinned && (
+                        <span
+                          className="inline-flex h-2 w-2 shrink-0 rounded-full bg-deload"
+                          role="img"
+                          aria-label="Pinned"
+                          title="Pinned"
+                        />
+                      )}
+                      <span className="min-w-0 truncate text-[13.5px] font-bold leading-snug text-ink">
+                        {ex.name}
                       </span>
-                    )}
-                    {ex.equipment.slice(0, 3).map((eq) => (
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
                       <span
-                        key={eq}
-                        className="rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-xs uppercase text-ink-dim"
+                        className={`rounded border px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide ${CATEGORY_BADGE_CLASS[ex.category]}`}
                       >
-                        {eq}
+                        {CATEGORY_SHORT_LABEL[ex.category]}
                       </span>
-                    ))}
+                      {ex.methodologyTag && (
+                        <span className="rounded border border-border-dim bg-surface-raised px-1.5 py-0.5 text-xs font-semibold text-ink-muted">
+                          {ex.methodologyTag}
+                        </span>
+                      )}
+                      {ex.gripTag === 'false_grip' && (
+                        <span className="rounded border border-sa/30 bg-sa/10 px-1.5 py-0.5 text-xs font-semibold text-sa">
+                          False Grip
+                        </span>
+                      )}
+                      {ex.equipment.slice(0, 3).map((eq) => (
+                        <span
+                          key={eq}
+                          className="rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-xs uppercase text-ink-dim"
+                        >
+                          {eq}
+                        </span>
+                      ))}
+                    </div>
+
+                    <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
+                      {ex.keyCue}
+                    </p>
                   </div>
 
-                  <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
-                    {ex.keyCue}
-                  </p>
-                </div>
-
-                <ChevronRight
-                  className="h-4 w-4 shrink-0 text-ink-dim"
-                  strokeWidth={2}
-                />
-              </button>
-            ))
+                  <ChevronRight
+                    className="h-4 w-4 shrink-0 text-ink-dim"
+                    strokeWidth={2}
+                  />
+                </button>
+              );
+            })
           )}
         </div>
       </div>

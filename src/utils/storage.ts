@@ -3,7 +3,9 @@ import { EXERCISE_DB } from '../data/exerciseDb';
 import {
   SCHEMA_VERSION,
   STORAGE_KEY,
+  type BackupPreview,
   type BandLevel,
+  type CompiledProgram,
   type DayIndex,
   type DaySlotType,
   type DayWorkoutLog,
@@ -18,9 +20,15 @@ import {
   type SetLogEntry,
   type SkillEvaluation,
   type SkillId,
+  type SkillPrEntry,
   type TabId,
 } from '../types/training';
-import { getLocalDateKey } from './dateUtils';
+import { DAY_NAMES_SHORT, getLocalDateKey } from './dateUtils';
+
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_EVALUATION_HISTORY = 500;
+const MAX_PINNED_EXERCISES = 100;
+const VALID_HS_WOBBLES = new Set<'low' | 'med' | 'high'>(['low', 'med', 'high']);
 
 const VALID_PRIMARY_GOALS = new Set<PrimaryGoalId>([
   'hspu',
@@ -289,7 +297,95 @@ function sanitizeEvaluations(
           ? v.evaluatedAt
           : out[skillId]?.evaluatedAt ?? fallbackDateKey,
       notes: typeof v.notes === 'string' ? v.notes : out[skillId]?.notes,
+      dateUnlocked:
+        typeof v.dateUnlocked === 'string' && DATE_KEY_RE.test(v.dateUnlocked)
+          ? v.dateUnlocked
+          : out[skillId]?.dateUnlocked,
+      wristComfort:
+        typeof v.wristComfort === 'number' &&
+        Number.isFinite(v.wristComfort) &&
+        v.wristComfort >= 1 &&
+        v.wristComfort <= 5
+          ? Math.round(v.wristComfort)
+          : out[skillId]?.wristComfort,
+      hsWobble:
+        typeof v.hsWobble === 'string' &&
+        VALID_HS_WOBBLES.has(v.hsWobble as 'low' | 'med' | 'high')
+          ? (v.hsWobble as 'low' | 'med' | 'high')
+          : out[skillId]?.hsWobble,
     };
+  }
+  return out;
+}
+
+function sanitizeEvaluationHistory(raw: unknown): SkillPrEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: SkillPrEntry[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    if (
+      typeof item.id !== 'string' ||
+      item.id.trim().length === 0 ||
+      typeof item.skillId !== 'string' ||
+      !VALID_SKILLS.has(item.skillId as SkillId) ||
+      typeof item.rung !== 'number' ||
+      !Number.isFinite(item.rung) ||
+      typeof item.dateKey !== 'string' ||
+      !DATE_KEY_RE.test(item.dateKey)
+    ) {
+      continue;
+    }
+    valid.push({
+      id: item.id,
+      skillId: item.skillId as SkillId,
+      rung: Math.min(7, Math.max(0, Math.round(item.rung))),
+      maxHoldSec:
+        typeof item.maxHoldSec === 'number' &&
+        Number.isFinite(item.maxHoldSec) &&
+        item.maxHoldSec >= 0
+          ? item.maxHoldSec
+          : undefined,
+      maxReps:
+        typeof item.maxReps === 'number' &&
+        Number.isFinite(item.maxReps) &&
+        item.maxReps >= 0
+          ? item.maxReps
+          : undefined,
+      dateKey: item.dateKey,
+      isPR: Boolean(item.isPR),
+    });
+  }
+  return valid.length > MAX_EVALUATION_HISTORY
+    ? valid.slice(-MAX_EVALUATION_HISTORY)
+    : valid;
+}
+
+function sanitizePinnedExerciseIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || !EXERCISE_DB[trimmed] || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= MAX_PINNED_EXERCISES) break;
+  }
+  return out;
+}
+
+function sanitizeTempDayOverrides(raw: unknown): Record<string, DaySlotType> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, DaySlotType> = {};
+  for (const [dateKey, slot] of Object.entries(raw)) {
+    if (
+      DATE_KEY_RE.test(dateKey) &&
+      typeof slot === 'string' &&
+      VALID_DAY_SLOTS.has(slot as DaySlotType)
+    ) {
+      out[dateKey] = slot as DaySlotType;
+    }
   }
   return out;
 }
@@ -713,9 +809,12 @@ function normalizePersistedState(
     physioChecks: sanitizePhysioChecks(raw.physioChecks),
     gtgFullOverrideDates: sanitizeStringArray(
       raw.gtgFullOverrideDates,
-      /^\d{4}-\d{2}-\d{2}$/
+      DATE_KEY_RE
     ),
     ignoredInterferenceIds: sanitizeStringArray(raw.ignoredInterferenceIds),
+    evaluationHistory: sanitizeEvaluationHistory(raw.evaluationHistory),
+    pinnedExerciseIds: sanitizePinnedExerciseIds(raw.pinnedExerciseIds),
+    tempDayOverrides: sanitizeTempDayOverrides(raw.tempDayOverrides),
     lastExportedAt:
       typeof raw.lastExportedAt === 'string' ? raw.lastExportedAt : undefined,
     updatedAt:
@@ -748,7 +847,8 @@ export function loadState(): PersistedState {
 }
 
 /**
- * Saves persisted state to localStorage safely, ignoring quota/privacy errors.
+ * Saves persisted state to localStorage safely with byte-for-byte read-back
+ * verification (silently ignoring quota/privacy/mock mismatches).
  */
 export function saveState(state: PersistedState): void {
   if (!hasLocalStorage()) {
@@ -761,7 +861,17 @@ export function saveState(state: PersistedState): void {
       schemaVersion: SCHEMA_VERSION,
       updatedAt: new Date().toISOString(),
     };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    const serialized = JSON.stringify(payload);
+    localStorage.setItem(STORAGE_KEY, serialized);
+    const readBack = localStorage.getItem(STORAGE_KEY);
+    if (readBack !== null && readBack !== serialized) {
+      const isDev =
+        typeof import.meta !== 'undefined' &&
+        Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+      if (isDev && typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[storage] localStorage byte-for-byte read-back mismatch');
+      }
+    }
   } catch {
     // Ignore storage quota or restricted-context failures gracefully.
   }
@@ -801,6 +911,189 @@ export function importStateJson(
 }
 
 /**
+ * Validates a backup JSON string and returns summary row counts BEFORE
+ * overwriting localStorage.
+ */
+export function inspectBackupJson(
+  json: string
+): { ok: true; preview: BackupPreview; state: PersistedState } | { ok: false; error: string } {
+  const result = importStateJson(json);
+  if (!result.ok) {
+    return result;
+  }
+  const { state } = result;
+  const gtgEntries = Object.values(state.gtgLogs).reduce(
+    (sum, list) => sum + list.length,
+    0
+  );
+  const preview: BackupPreview = {
+    schemaVersion: state.schemaVersion,
+    skillsEvaluated: Object.keys(state.profile.evaluations).length,
+    workoutLogs: Object.keys(state.workoutLogs).length,
+    gtgEntries,
+    prEntries: state.evaluationHistory?.length ?? 0,
+    updatedAt: state.updatedAt,
+  };
+  return { ok: true, preview, state };
+}
+
+function escapeCsvCell(
+  value: string | number | boolean | undefined | null
+): string {
+  if (value === undefined || value === null) return '';
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Exports workoutLogs and evaluationHistory as RFC-4180 CSV with escaped quotes.
+ */
+export function exportLogsCsv(state: PersistedState): string {
+  const headers = [
+    'record_type',
+    'date',
+    'id',
+    'skill_or_slot',
+    'detail',
+    'sets_or_rung',
+    'reps_or_hold',
+    'feedback_or_pr',
+    'notes',
+  ];
+  const rows: string[] = [headers.join(',')];
+
+  const sortedWorkouts = Object.values(state.workoutLogs).sort((a, b) =>
+    a.dateKey.localeCompare(b.dateKey)
+  );
+  for (const log of sortedWorkouts) {
+    const doneSets = Object.values(log.sets).reduce(
+      (sum, list) => sum + list.filter((s) => s.completed).length,
+      0
+    );
+    const logId = log.weekNumber
+      ? `w${log.weekNumber}_${log.slotType}`
+      : log.slotType;
+    rows.push(
+      [
+        'workout',
+        log.dateKey,
+        logId,
+        log.slotType,
+        log.completed ? 'completed' : 'in_progress',
+        doneSets,
+        log.sessionFeel ?? '',
+        log.sessionFeedback ?? '',
+        log.notes ?? '',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  const sortedPrs = [...(state.evaluationHistory ?? [])].sort((a, b) =>
+    a.dateKey.localeCompare(b.dateKey)
+  );
+  for (const entry of sortedPrs) {
+    const metric =
+      entry.maxHoldSec !== undefined
+        ? `${entry.maxHoldSec}s`
+        : entry.maxReps !== undefined
+          ? `${entry.maxReps} ${entry.maxReps === 1 ? 'rep' : 'reps'}`
+          : '';
+    rows.push(
+      [
+        'skill_pr',
+        entry.dateKey,
+        entry.id,
+        entry.skillId,
+        entry.isPR ? 'PR' : 'check',
+        `R${entry.rung}`,
+        metric,
+        entry.isPR ? 'true' : 'false',
+        '',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  return rows.join('\r\n');
+}
+
+/**
+ * Exports a clean printable/shareable Markdown summary of goals, 6 phases, and the current week.
+ */
+export function exportProgramMarkdown(
+  program: CompiledProgram,
+  state: PersistedState
+): string {
+  const lines: string[] = [
+    '# Calisthenics OS — 24-Week Program',
+    '',
+    '## Goals & Profile',
+    `- **Primary Goal:** ${program.primaryGoal}`,
+    `- **Secondary Goal:** ${program.secondaryGoal ?? 'None'}`,
+    `- **Intensity Mode:** ${program.intensityMode}`,
+    `- **Current Week:** Week ${state.currentWeek} / ${program.totalWeeks}`,
+    `- **Equipment:** ${state.profile.equipmentAvailable.join(', ') || 'floor'}`,
+    '',
+    '## 6-Phase Roadmap',
+  ];
+
+  for (const phase of program.phases) {
+    lines.push(
+      `### ${phase.title} (W${phase.weekStart}–W${phase.weekEnd})`,
+      `_${phase.subtitle}_`,
+      '',
+      phase.focusSummary
+    );
+    if (phase.graduationGates.length > 0) {
+      lines.push('', '**Graduation Gates:**');
+      for (const gate of phase.graduationGates) {
+        const checked = state.gateChecks?.[gate.id] || gate.met ? '[x]' : '[ ]';
+        lines.push(`- ${checked} ${gate.criterion}`);
+      }
+    }
+    lines.push('');
+  }
+
+  const currentWeekPlan =
+    program.weeks.find((w) => w.weekNumber === state.currentWeek) ??
+    program.weeks[0];
+  if (currentWeekPlan) {
+    lines.push(
+      `## Current Week — ${currentWeekPlan.label}`,
+      `${currentWeekPlan.waveTitle}${currentWeekPlan.intensityNote ? ` · ${currentWeekPlan.intensityNote}` : ''}`,
+      ''
+    );
+
+    const dayOrder: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
+    for (const dayIndex of dayOrder) {
+      const day = currentWeekPlan.days[dayIndex];
+      if (!day) continue;
+      lines.push(
+        `### ${DAY_NAMES_SHORT[dayIndex]} · ${day.title} (${day.estimatedMinutes}m)`
+      );
+      if (day.prescriptions.length === 0) {
+        lines.push('- Rest / recovery');
+      } else {
+        for (const rx of day.prescriptions) {
+          lines.push(
+            `- **${rx.blockLabel} ${rx.name}** — ${rx.setsReps} | ${rx.tempoOrHold} | ${rx.intensity} | ${rx.restCue}`
+          );
+        }
+      }
+      lines.push('');
+    }
+  }
+
+  return lines.join('\n').trimEnd();
+}
+
+/**
  * Resets local persistence to a clean default state and returns it.
  */
 export function resetState(): PersistedState {
@@ -810,9 +1103,13 @@ export function resetState(): PersistedState {
 }
 
 /**
- * Triggers a browser JSON download safely (no-op in non-DOM environments).
+ * Triggers a browser text download safely (no-op in non-DOM environments).
  */
-export function downloadJsonFile(filename: string, content: string): void {
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mimeType: string
+): void {
   if (
     typeof document === 'undefined' ||
     typeof Blob === 'undefined' ||
@@ -822,7 +1119,7 @@ export function downloadJsonFile(filename: string, content: string): void {
     return;
   }
 
-  const blob = new Blob([content], { type: 'application/json' });
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -832,4 +1129,11 @@ export function downloadJsonFile(filename: string, content: string): void {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/**
+ * Triggers a browser JSON download safely (no-op in non-DOM environments).
+ */
+export function downloadJsonFile(filename: string, content: string): void {
+  downloadTextFile(filename, content, 'application/json');
 }

@@ -1,4 +1,10 @@
-import type { HeatmapDay, SkillId, WavePoint, WeeklyLoadMap } from '../types/training';
+import type {
+  ClimbPoint,
+  HeatmapDay,
+  SkillId,
+  WavePoint,
+  WeeklyLoadMap,
+} from '../types/training';
 
 /* -------------------------------------------------------------------------- */
 /* 1. WaveProgressionChart (24-week 3:1 sawtooth pure-SVG chart)              */
@@ -598,6 +604,233 @@ export function WeeklyTendonLoadMap({ load }: WeeklyTendonLoadMapProps) {
             Total weekly sets: {load.totalSets}
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 5. SkillClimbChart (Monotonic stepped pure-SVG progression line)           */
+/* -------------------------------------------------------------------------- */
+
+export interface SkillClimbChartProps {
+  points: ClimbPoint[];
+  skillName: string;
+  maxRung?: number;
+  color?: string;
+}
+
+export function SkillClimbChart({
+  points,
+  skillName,
+  maxRung = 7,
+  color = '#38BDF8',
+}: SkillClimbChartProps) {
+  if (points.length <= 1) {
+    const single = points[0];
+    return (
+      <div className="space-y-2 rounded-xl border border-border-dim bg-canvas/70 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+            {skillName} Climb
+          </span>
+          {single && (
+            <span
+              className="font-mono text-xs font-semibold tabular-nums"
+              style={{ color }}
+            >
+              R{single.rung}
+            </span>
+          )}
+        </div>
+        <div className="flex min-h-[88px] items-center justify-center rounded-lg border border-dashed border-border-dim bg-surface/50 px-4 py-5 text-center">
+          <p className="text-xs leading-relaxed text-ink-muted">
+            Log evaluations to trace your monotonic skill climb.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const W = 320;
+  const H = 130;
+  const padL = 28;
+  const padR = 14;
+  const padT = 12;
+  const padB = 12;
+  const chartW = W - padL - padR;
+  const chartH = H - padT - padB;
+  const baselineY = padT + chartH;
+
+  let runningMax = 0;
+  const monotonic = points.map((pt) => {
+    const clampedRung = Math.max(0, pt.rung);
+    if (clampedRung > runningMax) {
+      runningMax = clampedRung;
+    }
+    return {
+      ...pt,
+      plotRung: runningMax,
+    };
+  });
+
+  const safeMaxRung = Math.max(1, maxRung, runningMax);
+  const yForRung = (rung: number) =>
+    padT + chartH - (Math.min(safeMaxRung, Math.max(0, rung)) / safeMaxRung) * chartH;
+  const xForIndex = (idx: number) =>
+    padL + (idx / (monotonic.length - 1)) * chartW;
+
+  const coords = monotonic.map((pt, idx) => ({
+    ...pt,
+    x: xForIndex(idx),
+    y: yForRung(pt.plotRung),
+  }));
+
+  const stepLinePath = coords
+    .map((pt, idx) =>
+      idx === 0
+        ? `M ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`
+        : `H ${pt.x.toFixed(1)} V ${pt.y.toFixed(1)}`
+    )
+    .join(' ');
+
+  const areaPath = `${stepLinePath} V ${baselineY.toFixed(1)} H ${coords[0].x.toFixed(1)} Z`;
+
+  const rungTicks: number[] = [];
+  const tickStep = safeMaxRung <= 8 ? 1 : Math.ceil(safeMaxRung / 7);
+  for (let r = 0; r <= safeMaxRung; r += tickStep) {
+    rungTicks.push(r);
+  }
+  if (rungTicks[rungTicks.length - 1] !== safeMaxRung) {
+    rungTicks.push(safeMaxRung);
+  }
+
+  const firstDate = monotonic[0].dateKey;
+  const lastDate = monotonic[monotonic.length - 1].dateKey;
+  const lastPoint = coords[coords.length - 1];
+
+  return (
+    <div className="space-y-2 rounded-xl border border-border-dim bg-canvas/70 p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+          {skillName} Climb
+        </span>
+        <span
+          className="shrink-0 font-mono text-xs font-bold tabular-nums"
+          style={{ color }}
+        >
+          R{runningMax}/{safeMaxRung}
+        </span>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="block h-auto w-full"
+        role="img"
+        aria-label={`${skillName} monotonic skill climb from rung ${monotonic[0].plotRung} to rung ${runningMax}`}
+      >
+        {/* Horizontal rung ticks R0..R7 */}
+        {rungTicks.map((r) => {
+          const y = yForRung(r);
+          return (
+            <g key={`rung-${r}`}>
+              <line
+                x1={padL}
+                y1={y}
+                x2={W - padR}
+                y2={y}
+                stroke="#1E2530"
+                strokeWidth={r === 0 ? '1' : '0.8'}
+                strokeDasharray={r === 0 ? undefined : '2.5 2.5'}
+              />
+              <text
+                x={padL - 5}
+                y={y + 3}
+                fill="#94A3B8"
+                fontSize="9"
+                textAnchor="end"
+                fontFamily="ui-monospace, SFMono-Regular, monospace"
+              >
+                R{r}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Subtle area wash under monotonic climb */}
+        <path d={areaPath} fill={color} fillOpacity="0.10" />
+
+        {/* Crisp stepped monotonic line */}
+        <path
+          d={stepLinePath}
+          fill="none"
+          stroke={color}
+          strokeWidth="2.2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+
+        {/* Milestone dots: hollow/accent for started, solid emerald for met */}
+        {coords.map((pt, idx) => (
+          <g key={`${pt.dateKey}-${pt.rung}-${idx}`}>
+            {idx === coords.length - 1 && pt.met && (
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r={6.5}
+                fill="#22C55E"
+                fillOpacity="0.22"
+              />
+            )}
+            <circle
+              cx={pt.x}
+              cy={pt.y}
+              r={pt.met ? 4 : 3.5}
+              fill={pt.met ? '#22C55E' : '#090B0E'}
+              stroke={pt.met ? '#090B0E' : color}
+              strokeWidth={pt.met ? 1.2 : 2}
+            >
+              <title>
+                {`${pt.dateKey}: R${pt.rung} — ${pt.label}${pt.met ? ' (met)' : ' (started)'}`}
+              </title>
+            </circle>
+          </g>
+        ))}
+
+        {/* Highlight vertical guide on latest evaluation */}
+        <line
+          x1={lastPoint.x}
+          y1={lastPoint.y}
+          x2={lastPoint.x}
+          y2={baselineY}
+          stroke={lastPoint.met ? '#22C55E' : color}
+          strokeOpacity="0.25"
+          strokeWidth="1"
+          strokeDasharray="2 2"
+        />
+      </svg>
+
+      {/* Date range footer + legend */}
+      <div className="flex items-center justify-between gap-2 text-xs text-ink-dim">
+        <span className="font-mono tabular-nums">{firstDate}</span>
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1">
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 rounded-full border-2 bg-canvas"
+              style={{ borderColor: color }}
+            />
+            <span>Started</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 rounded-full bg-done"
+            />
+            <span>Met</span>
+          </span>
+        </div>
+        <span className="font-mono tabular-nums">{lastDate}</span>
       </div>
     </div>
   );

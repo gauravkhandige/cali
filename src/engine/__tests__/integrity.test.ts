@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  CURATED_TRACKS,
   DEFAULT_ATHLETE_PROFILE,
   DEFAULT_GTG_ITEMS,
   FOOTBALL_TEMPLATES,
@@ -14,11 +15,15 @@ import { compileProgram } from '../programCompiler';
 import type {
   AthleteProfile,
   DayIndex,
+  DaySlotType,
   DiagramFrame,
+  EquipmentTag,
   ExerciseDef,
+  GoalRole,
   IntensityMode,
   Point,
   PrimaryGoalId,
+  SkillId,
 } from '../../types/training';
 
 const ROOT_DIR = resolve(process.cwd());
@@ -529,6 +534,120 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
       expect(getScrollLockCount()).toBe(0);
       expect(mockDoc.documentElement.style.overflow).toBe('visible');
       expect(mockDoc.body.style.overflow).toBe('');
+    });
+  });
+
+  describe('Wave 1/2 curated tracks and exercise metadata', () => {
+    it('defines 6 valid CURATED_TRACKS presets with valid goals, roles, equipment, and schedule overrides', () => {
+      const validPrimaryGoals = new Set<PrimaryGoalId>([
+        'hspu',
+        'press_hs',
+        'front_lever',
+        'planche',
+        'muscle_up',
+      ]);
+      const validSkills = new Set<SkillId>(SKILL_LADDER_ORDER);
+      const validRoles = new Set<GoalRole>(['primary', 'secondary', 'maintenance', 'gtg', 'off']);
+      const validEquipment = new Set<EquipmentTag>([
+        'floor',
+        'wall',
+        'bar',
+        'rings',
+        'parallettes',
+        'box',
+        'bench',
+        'band',
+        'dumbbell',
+        'none',
+      ]);
+      const validDaySlots = new Set<DaySlotType>([
+        'sa_a',
+        'ba_a',
+        'sa_b',
+        'ba_b',
+        'football_match',
+        'football_a',
+        'football_b',
+        'rest',
+      ]);
+
+      expect(CURATED_TRACKS).toHaveLength(6);
+      const ids = new Set<string>();
+      for (const track of CURATED_TRACKS) {
+        expect(ids.has(track.id), `duplicate track id ${track.id}`).toBe(false);
+        ids.add(track.id);
+        expect(track.name.trim().length).toBeGreaterThan(0);
+        expect(track.shortLabel.trim().length).toBeGreaterThan(0);
+        expect(track.description.trim().length).toBeGreaterThan(0);
+        expect(validPrimaryGoals.has(track.primaryGoal)).toBe(true);
+        if (track.secondaryGoal !== null) {
+          expect(validPrimaryGoals.has(track.secondaryGoal)).toBe(true);
+          expect(track.secondaryGoal).not.toBe(track.primaryGoal);
+          expect(track.roles[track.secondaryGoal]).toBe('secondary');
+        }
+        expect(track.roles[track.primaryGoal]).toBe('primary');
+
+        for (const [skillId, role] of Object.entries(track.roles)) {
+          expect(validSkills.has(skillId as SkillId)).toBe(true);
+          expect(validRoles.has(role as GoalRole)).toBe(true);
+        }
+        for (const eq of track.equipmentOverride ?? []) {
+          expect(validEquipment.has(eq)).toBe(true);
+        }
+        for (const [dayKey, slot] of Object.entries(track.scheduleOverride ?? {})) {
+          const d = Number(dayKey);
+          expect(Number.isInteger(d) && d >= 0 && d <= 6).toBe(true);
+          expect(validDaySlots.has(slot as DaySlotType)).toBe(true);
+        }
+      }
+
+      const pressBalance = CURATED_TRACKS.find((t) => t.id === 'press_hs_balance');
+      expect(pressBalance?.secondaryGoal).toBeNull();
+      expect(pressBalance?.roles.handstand).toBe('secondary');
+    });
+
+    it('uses only valid contraindications tags and marks mu_slow_false_grip as false_grip', () => {
+      const validContraindications = new Set([
+        'wrists',
+        'elbows',
+        'shoulders',
+        'neck_c5c7',
+        'lower_back',
+        'hamstrings',
+        'knees',
+      ]);
+      const validGripTags = new Set([
+        'false_grip',
+        'pronated',
+        'supinated',
+        'neutral',
+        'floor_palms',
+        'parallettes',
+      ]);
+
+      let taggedCount = 0;
+      for (const [id, ex] of Object.entries(EXERCISE_DB)) {
+        if (ex.contraindications !== undefined) {
+          taggedCount++;
+          expect(ex.contraindications.length, `${id} contraindications empty`).toBeGreaterThan(0);
+          expect(
+            new Set(ex.contraindications).size,
+            `${id} duplicate contraindications`
+          ).toBe(ex.contraindications.length);
+          for (const tag of ex.contraindications) {
+            expect(
+              validContraindications.has(tag),
+              `${id} invalid contraindication tag "${tag}"`
+            ).toBe(true);
+          }
+        }
+        if (ex.gripTag !== undefined) {
+          expect(validGripTags.has(ex.gripTag), `${id} invalid gripTag "${ex.gripTag}"`).toBe(true);
+        }
+      }
+
+      expect(taggedCount).toBe(74);
+      expect(EXERCISE_DB.mu_slow_false_grip.gripTag).toBe('false_grip');
     });
   });
 });

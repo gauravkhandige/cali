@@ -1,10 +1,16 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultState } from '../../data/defaults';
-import { SCHEMA_VERSION, STORAGE_KEY } from '../../types/training';
+import { EXERCISE_DB } from '../../data/exerciseDb';
+import { compileProgram } from '../programCompiler';
+import { SCHEMA_VERSION, STORAGE_KEY, type DaySlotType, type SkillPrEntry } from '../../types/training';
 import {
   downloadJsonFile,
+  downloadTextFile,
+  exportLogsCsv,
+  exportProgramMarkdown,
   exportStateJson,
   importStateJson,
+  inspectBackupJson,
   loadState,
   resetState,
   saveState,
@@ -436,5 +442,188 @@ describe('storage', () => {
     const fresh = resetState();
     expect(fresh.currentWeek).toBe(1);
     expect(loadState().currentWeek).toBe(1);
+  });
+
+  it('sanitizes and caps evaluationHistory (500), pinnedExerciseIds (100), tempDayOverrides, and SkillEvaluation fields', () => {
+    const valid = createDefaultState('2026-12-27');
+    const history: SkillPrEntry[] = Array.from({ length: 520 }, (_, i) => ({
+      id: `pr_${i}`,
+      skillId: 'planche',
+      rung: i === 519 ? 99 : 2,
+      maxHoldSec: 5 + (i % 10),
+      dateKey: `2026-12-${String((i % 28) + 1).padStart(2, '0')}`,
+      isPR: i % 5 === 0,
+    }));
+
+    const allExerciseIds = Object.keys(EXERCISE_DB);
+    expect(allExerciseIds.length).toBeGreaterThanOrEqual(112);
+
+    const dirty = {
+      ...valid,
+      evaluationHistory: [
+        { id: '', skillId: 'planche', rung: 2, dateKey: '2026-12-01', isPR: true },
+        { id: 'bad_skill', skillId: 'invalid', rung: 2, dateKey: '2026-12-01', isPR: true },
+        { id: 'bad_date', skillId: 'planche', rung: 2, dateKey: '12-01-2026', isPR: true },
+        ...history,
+      ],
+      pinnedExerciseIds: [
+        '  fl_tuck  ',
+        'fl_tuck', // duplicate
+        'not_a_real_exercise',
+        123,
+        ...allExerciseIds,
+      ],
+      tempDayOverrides: {
+        '2026-12-27': 'ba_a' as DaySlotType,
+        'bad-date': 'sa_a',
+        '2026-12-28': 'bogus_slot',
+      },
+      profile: {
+        ...valid.profile,
+        evaluations: {
+          ...valid.profile.evaluations,
+          handstand: {
+            skillId: 'handstand',
+            currentRung: 3,
+            maxHoldSec: 12,
+            evaluatedAt: '2026-12-27',
+            dateUnlocked: '2026-12-20',
+            wristComfort: 3.6, // rounds to 4
+            hsWobble: 'med',
+          },
+          planche: {
+            skillId: 'planche',
+            currentRung: 2,
+            maxHoldSec: 10,
+            evaluatedAt: '2026-12-27',
+            dateUnlocked: '2026/12/20', // invalid format -> undefined
+            wristComfort: 9, // out of 1..5 -> undefined
+            hsWobble: 'extreme', // invalid enum -> undefined
+          },
+        },
+      },
+    };
+
+    const res = importStateJson(JSON.stringify(dirty));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    // evaluationHistory capped at 500, preserving most recent slice and clamping rung
+    expect(res.state.evaluationHistory).toHaveLength(500);
+    expect(res.state.evaluationHistory?.[0].id).toBe('pr_20');
+    expect(res.state.evaluationHistory?.[499].id).toBe('pr_519');
+    expect(res.state.evaluationHistory?.[499].rung).toBe(7);
+
+    // pinnedExerciseIds trimmed, deduped, validated, and capped at 100
+    expect(res.state.pinnedExerciseIds).toHaveLength(100);
+    expect(res.state.pinnedExerciseIds?.[0]).toBe('fl_tuck');
+    expect(new Set(res.state.pinnedExerciseIds).size).toBe(100);
+    expect(res.state.pinnedExerciseIds).not.toContain('not_a_real_exercise');
+
+    // tempDayOverrides keeps only valid YYYY-MM-DD -> DaySlotType entries
+    expect(res.state.tempDayOverrides).toEqual({ '2026-12-27': 'ba_a' });
+
+    // SkillEvaluation new fields
+    expect(res.state.profile.evaluations.handstand?.dateUnlocked).toBe('2026-12-20');
+    expect(res.state.profile.evaluations.handstand?.wristComfort).toBe(4);
+    expect(res.state.profile.evaluations.handstand?.hsWobble).toBe('med');
+    expect(res.state.profile.evaluations.planche?.dateUnlocked).toBeUndefined();
+    expect(res.state.profile.evaluations.planche?.wristComfort).toBeUndefined();
+    expect(res.state.profile.evaluations.planche?.hsWobble).toBeUndefined();
+  });
+
+  it('supports inspectBackupJson preview counts and rejects bad backups', () => {
+    const state = createDefaultState('2026-12-27');
+    state.workoutLogs['2026-12-26'] = {
+      dateKey: '2026-12-26',
+      slotType: 'sa_a',
+      completed: true,
+      sets: {},
+      updatedAtMs: 1,
+    };
+    state.gtgLogs['2026-12-26'] = [
+      { id: 'g1', itemId: 'gtg_pl', exerciseId: 'pl_tuck', dateKey: '2026-12-26', timestampMs: 1 },
+      { id: 'g2', itemId: 'gtg_hs', exerciseId: 'hs_wall_chest', dateKey: '2026-12-26', timestampMs: 2 },
+    ];
+    state.evaluationHistory = [
+      { id: 'pr1', skillId: 'hspu', rung: 2, maxReps: 6, dateKey: '2026-12-20', isPR: true },
+    ];
+
+    const inspected = inspectBackupJson(exportStateJson(state));
+    expect(inspected.ok).toBe(true);
+    if (!inspected.ok) return;
+
+    expect(inspected.preview.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(inspected.preview.skillsEvaluated).toBe(Object.keys(state.profile.evaluations).length);
+    expect(inspected.preview.workoutLogs).toBe(1);
+    expect(inspected.preview.gtgEntries).toBe(2);
+    expect(inspected.preview.prEntries).toBe(1);
+    expect(typeof inspected.preview.updatedAt).toBe('string');
+
+    expect(inspectBackupJson('{bad').ok).toBe(false);
+    expect(inspectBackupJson(JSON.stringify({ ...state, schemaVersion: 99 })).ok).toBe(false);
+  });
+
+  it('exports RFC-4180 CSV logs, Markdown program summary, and safe Node downloadTextFile', () => {
+    const state = createDefaultState('2026-12-27');
+    state.profile.primaryGoal = 'hspu';
+    state.profile.secondaryGoal = null;
+    state.currentWeek = 2;
+    state.gateChecks = { gate_p1_hspu: true };
+    state.workoutLogs['2026-12-26'] = {
+      dateKey: '2026-12-26',
+      slotType: 'sa_a',
+      completed: true,
+      weekNumber: 2,
+      sessionFeel: 'crisp',
+      sessionFeedback: 'dialed_in',
+      notes: 'Clean "stacked" line,\nno arch',
+      sets: {
+        rx1: [
+          { exerciseId: 'fl_tuck', prescriptionId: 'rx1', setIndex: 0, completed: true, timestampMs: 1 },
+          { exerciseId: 'fl_tuck', prescriptionId: 'rx1', setIndex: 1, completed: false, timestampMs: 2 },
+        ],
+      },
+      updatedAtMs: 1,
+    };
+    state.evaluationHistory = [
+      { id: 'pr1', skillId: 'front_lever', rung: 2, maxHoldSec: 14, dateKey: '2026-12-27', isPR: true },
+    ];
+
+    const csv = exportLogsCsv(state);
+    expect(csv).toContain('\r\n');
+    expect(csv.startsWith('record_type,date,id,skill_or_slot,detail,sets_or_rung,reps_or_hold,feedback_or_pr,notes\r\n')).toBe(true);
+    expect(csv).toContain('workout,2026-12-26,w2_sa_a,sa_a,completed,1,crisp,dialed_in,"Clean ""stacked"" line,\nno arch"');
+    expect(csv).toContain('skill_pr,2026-12-27,pr1,front_lever,PR,R2,14s,true,');
+
+    const program = compileProgram(state.profile);
+    const md = exportProgramMarkdown(program, state);
+    expect(md).toContain('# Calisthenics OS — 24-Week Program');
+    expect(md).toContain('- **Primary Goal:** hspu');
+    expect(md).toContain('- **Secondary Goal:** None');
+    expect(md).toContain('- **Current Week:** Week 2 / 24');
+    expect(md).toContain('## 6-Phase Roadmap');
+    expect(md).toContain('[x]');
+    expect(md).toContain('## Current Week — Week 2');
+
+    // No-op safely in Node
+    delete (globalThis as { document?: unknown }).document;
+    expect(() => downloadTextFile('logs.csv', csv, 'text/csv')).not.toThrow();
+
+    // saveState read-back handles mismatched mock getItem without throwing
+    const { store } = installMockLocalStorage();
+    const origGetItem = globalThis.localStorage.getItem.bind(globalThis.localStorage);
+    Object.defineProperty(globalThis.localStorage, 'getItem', {
+      value: (k: string) => (k === STORAGE_KEY ? 'corrupted_readback' : origGetItem(k)),
+      configurable: true,
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(() => saveState(state)).not.toThrow();
+      expect(store.has(STORAGE_KEY)).toBe(true);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

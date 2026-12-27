@@ -14,11 +14,12 @@ import {
   Milestone,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Wrench,
 } from 'lucide-react';
 import { WaveProgressionChart, WeeklyTendonLoadMap } from '../components/AnalyticsCharts';
 import type { DiagramAccent } from '../components/ExerciseDiagram';
-import { FOOTBALL_TEMPLATES } from '../data/defaults';
+import { CURATED_TRACKS, FOOTBALL_TEMPLATES } from '../data/defaults';
 import { getExerciseById } from '../data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
 import {
@@ -30,6 +31,8 @@ import { isGateMet } from '../engine/prilepin';
 import type {
   AthleteProfile,
   CompiledProgram,
+  CuratedTrack,
+  CuratedTrackId,
   DayIndex,
   DaySlotType,
   EquipmentTag,
@@ -43,6 +46,13 @@ import type {
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
 import { tickHaptic } from '../utils/haptics';
 
+export interface NextCycleRecommendation {
+  title: string;
+  detail: string;
+  suggestedTrackId: CuratedTrackId;
+  suggestedPrimaryGoal: PrimaryGoalId;
+}
+
 export interface ProgramViewProps {
   program: CompiledProgram;
   profile: AthleteProfile;
@@ -53,6 +63,8 @@ export interface ProgramViewProps {
   gateChecks: Record<string, boolean>;
   ignoredInterferenceIds: string[];
   libraryCount: number;
+  nextCycleRecommendation?: NextCycleRecommendation;
+  onApplyCuratedTrack?: (track: CuratedTrack) => void;
   onSelectWeek: (weekNumber: number) => void;
   onOpenWeekInWorkout: (weekNumber: number) => void;
   onChangePrimaryGoal: (goal: PrimaryGoalId) => void;
@@ -143,6 +155,32 @@ const WAVE_STYLE: Record<
   deload: { short: 'Deload', badgeClass: 'border-deload/50 bg-deload/15 text-deload' },
 };
 
+function isCuratedTrackActive(
+  track: CuratedTrack,
+  profile: AthleteProfile,
+  schedule: Record<DayIndex, DaySlotType>
+): boolean {
+  if (track.equipmentOverride) {
+    const hasExactEq =
+      profile.equipmentAvailable.length === track.equipmentOverride.length &&
+      track.equipmentOverride.every((e) => profile.equipmentAvailable.includes(e));
+    if (!hasExactEq) return false;
+  }
+  if (track.scheduleOverride) {
+    const matchesSchedule = Object.entries(track.scheduleOverride).every(
+      ([d, slot]) => schedule[Number(d) as DayIndex] === slot
+    );
+    if (!matchesSchedule) return false;
+  }
+  if (
+    profile.primaryGoal !== track.primaryGoal ||
+    (profile.secondaryGoal ?? null) !== (track.secondaryGoal ?? null)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function ProgramView({
   program,
   profile,
@@ -153,6 +191,8 @@ export function ProgramView({
   gateChecks,
   ignoredInterferenceIds,
   libraryCount,
+  nextCycleRecommendation,
+  onApplyCuratedTrack,
   onSelectWeek,
   onOpenWeekInWorkout,
   onChangePrimaryGoal,
@@ -174,6 +214,7 @@ export function ProgramView({
   const activePhaseNum = Math.ceil(currentWeek / 4);
   const [subTab, setSubTab] = useState<ProgramSubTab>('roadmap');
   const [goalsOpen, setGoalsOpen] = useState(false);
+  const [cycleRecOpen, setCycleRecOpen] = useState(false);
   const [expandedPhase, setExpandedPhase] = useState<number>(activePhaseNum);
   const [waveTab, setWaveTab] = useState<WaveCompareTab>('sa_a');
   const [openFootballId, setOpenFootballId] = useState<string | null>(null);
@@ -296,6 +337,179 @@ export function ProgramView({
               }}
             />
           </section>
+
+          {/* Horizontal Curated Tracks Strip (6 1-tap presets) */}
+          {onApplyCuratedTrack && (
+            <section className="rounded-xl border border-border-dim bg-surface p-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-sa" strokeWidth={2.2} />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-ink-muted font-mono">
+                    Curated Tracks
+                  </h2>
+                </div>
+                <span className="font-mono text-xs text-ink-dim">
+                  Keeps logs &amp; PRs
+                </span>
+              </div>
+
+              {(() => {
+                const activeTrack =
+                  CURATED_TRACKS.find(
+                    (t) =>
+                      (t.equipmentOverride || t.scheduleOverride) &&
+                      isCuratedTrackActive(t, profile, schedule)
+                  ) ??
+                  CURATED_TRACKS.find((t) => isCuratedTrackActive(t, profile, schedule));
+
+                return (
+                  <>
+                    <div className="flex gap-2 overflow-x-auto pb-1 overscroll-x-contain">
+                      {CURATED_TRACKS.map((track) => {
+                        const isActive = activeTrack?.id === track.id;
+                        return (
+                          <button
+                            key={track.id}
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onApplyCuratedTrack(track);
+                            }}
+                            aria-pressed={isActive}
+                            className={`flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition active:scale-[0.96] ${
+                              isActive
+                                ? 'border-sa bg-sa/18 text-sa'
+                                : 'border-border-dim bg-canvas/80 text-ink-muted hover:border-sa/40 hover:text-ink'
+                            }`}
+                          >
+                            {track.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {activeTrack && (
+                      <p className="mt-2 text-xs leading-snug text-ink-muted">
+                        <span className="font-semibold text-ink">{activeTrack.name}:</span>{' '}
+                        {activeTrack.description}
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
+            </section>
+          )}
+
+          {/* End-of-Cycle (W24) or Deload Re-Test Recommendation Card */}
+          {nextCycleRecommendation &&
+            (currentWeek === 24 || currentWeekPlan.isDeload) &&
+            (() => {
+              const suggestedTrack = CURATED_TRACKS.find(
+                (t) => t.id === nextCycleRecommendation.suggestedTrackId
+              );
+              const suggestedLabel =
+                suggestedTrack?.shortLabel ??
+                SKILL_LADDERS[nextCycleRecommendation.suggestedPrimaryGoal]?.shortName ??
+                'Next Track';
+              const isEndOfCycle = currentWeek === 24;
+              const expanded = isEndOfCycle || cycleRecOpen;
+
+              const handleSwitch = () => {
+                tickHaptic(12);
+                if (suggestedTrack && onApplyCuratedTrack) {
+                  onApplyCuratedTrack(suggestedTrack);
+                } else {
+                  onChangePrimaryGoal(nextCycleRecommendation.suggestedPrimaryGoal);
+                }
+              };
+
+              return (
+                <section
+                  className={`overflow-hidden rounded-xl border ${
+                    isEndOfCycle
+                      ? 'border-done/50 bg-done/10'
+                      : 'border-deload/45 bg-deload/[0.08]'
+                  }`}
+                >
+                  {isEndOfCycle ? (
+                    <div className="space-y-2.5 p-3.5">
+                      <div className="flex items-center gap-2">
+                        <Milestone className="h-4 w-4 shrink-0 text-done" strokeWidth={2.2} />
+                        <span className="font-mono text-xs font-bold uppercase tracking-wider text-done">
+                          W24 Cycle Complete · Re-Test
+                        </span>
+                      </div>
+                      <div>
+                        <h2 className="text-sm font-bold text-ink">
+                          {nextCycleRecommendation.title}
+                        </h2>
+                        <p className="mt-1 text-xs leading-snug text-ink-muted">
+                          {nextCycleRecommendation.detail}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSwitch}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/55 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.98]"
+                      >
+                        <span>Switch to {suggestedLabel}</span>
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tickHaptic(12);
+                          setCycleRecOpen((prev) => !prev);
+                        }}
+                        aria-expanded={expanded}
+                        className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-deload/10"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Milestone
+                            className="h-4 w-4 shrink-0 text-deload"
+                            strokeWidth={2.2}
+                          />
+                          <span className="text-xs font-bold text-deload">
+                            W{currentWeek} Deload · Re-Test &amp; Next Route
+                          </span>
+                        </div>
+                        {expanded ? (
+                          <ChevronUp className="h-4 w-4 shrink-0 text-deload" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 shrink-0 text-deload" />
+                        )}
+                      </button>
+
+                      {expanded && (
+                        <div className="space-y-2.5 border-t border-deload/30 bg-canvas/55 p-3.5">
+                          <div>
+                            <h2 className="text-sm font-bold text-ink">
+                              {nextCycleRecommendation.title}
+                            </h2>
+                            <p className="mt-1 text-xs leading-snug text-ink-muted">
+                              {nextCycleRecommendation.detail}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleSwitch}
+                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-deload/55 bg-deload/14 px-3 text-xs font-bold text-deload transition hover:bg-deload/22 active:scale-[0.98]"
+                          >
+                            <span>Switch to {suggestedLabel}</span>
+                            <ArrowRight
+                              className="h-3.5 w-3.5 shrink-0"
+                              strokeWidth={2.2}
+                            />
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              );
+            })()}
 
           {/* Compact Collapsible Goal Configurator */}
           <section className="overflow-hidden rounded-xl border border-border-dim bg-surface">

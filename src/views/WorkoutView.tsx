@@ -8,8 +8,10 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  Dumbbell,
   Flame,
   HeartPulse,
+  RotateCcw,
   Sparkles,
   Zap,
 } from 'lucide-react';
@@ -41,9 +43,13 @@ export interface WorkoutViewProps {
   physioChecks?: Record<string, boolean>;
   exerciseOverrides?: Record<string, string>;
   slotOverrides?: Record<string, string>;
+  tempDayOverrideActive?: boolean;
+  getExerciseBest?: (exerciseId: string) => string | null;
   onSelectDay: (dayIndex: DayIndex) => void;
   onOpenSwapper: () => void;
   onOpenGtG?: () => void;
+  onTrainAnyway?: (slotType: 'sa_a' | 'ba_a' | 'football_b') => void;
+  onClearTempDayOverride?: () => void;
   onToggleSet: (prescription: ExercisePrescription, setIndex: number) => void;
   onTogglePhysio: (prescriptionId: string) => void;
   onSetSessionFeel: (feel: SessionFeel) => void;
@@ -245,9 +251,13 @@ export function WorkoutView({
   physioChecks = {},
   exerciseOverrides = {},
   slotOverrides = {},
+  tempDayOverrideActive = false,
+  getExerciseBest,
   onSelectDay,
   onOpenSwapper,
   onOpenGtG,
+  onTrainAnyway,
+  onClearTempDayOverride,
   onToggleSet,
   onTogglePhysio,
   onSetSessionFeel,
@@ -258,6 +268,7 @@ export function WorkoutView({
 }: WorkoutViewProps) {
   const [warmupOpen, setWarmupOpen] = useState(false);
   const [physioOpen, setPhysioOpen] = useState(false);
+  const [trainAnywayOpen, setTrainAnywayOpen] = useState(false);
   const [upNextRxId, setUpNextRxId] = useState<string | null>(null);
   const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({});
 
@@ -382,6 +393,7 @@ export function WorkoutView({
               onClick={() => {
                 tickHaptic(12);
                 setUpNextRxId(null);
+                setTrainAnywayOpen(false);
                 onSelectDay(idx);
               }}
               aria-pressed={isSelected}
@@ -415,12 +427,26 @@ export function WorkoutView({
       </div>
 
       {/* Compact Session Summary Banner */}
-      <section className="flex items-center justify-between gap-2.5 rounded-xl border border-border-dim bg-surface px-3.5 py-2">
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[15px] font-bold leading-snug tracking-tight text-ink">
+      <section className="space-y-1.5 rounded-xl border border-border-dim bg-surface px-3.5 py-2.5">
+        <div className="flex items-start justify-between gap-2">
+          <h1 className="min-w-0 flex-1 break-words text-[15px] font-bold leading-snug tracking-tight text-ink">
             {dayPlan.title}
           </h1>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              tickHaptic(12);
+              onCopySummary();
+            }}
+            aria-label="Copy workout summary"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border-dim bg-surface-raised text-ink-muted transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+          >
+            <Copy className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span
               className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${waveInfo.className}`}
             >
@@ -432,45 +458,51 @@ export function WorkoutView({
                 : `${completedMainSets}/${totalMainSets} sets · ~${dayPlan.estimatedMinutes}m`}
             </span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              tickHaptic(12);
+              onOpenSwapper();
+            }}
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+            <span>Swap Day</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            tickHaptic(12);
-            onOpenSwapper();
-          }}
-          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
-        >
-          <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-          <span>Swap Day</span>
-        </button>
-      </section>
-
-      {/* Session Complete Celebration + Feel Tag + Share Summary */}
-      {isSessionComplete && (
-        <section className="rounded-xl border border-done/45 bg-done/10 p-3.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-done" strokeWidth={2.2} />
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-done">Session Complete</h2>
-                <p className="font-mono text-xs text-ink-muted tabular-nums">
-                  {completedMainSets}/{totalMainSets} working sets logged
-                </p>
-              </div>
-            </div>
+        {tempDayOverrideActive && onClearTempDayOverride && (
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-deload/40 bg-deload/10 px-2.5 py-1.5">
+            <span className="font-mono text-xs font-semibold text-deload">
+              1-day override active
+            </span>
             <button
               type="button"
               onClick={() => {
                 tickHaptic(12);
-                onCopySummary();
+                onClearTempDayOverride();
               }}
-              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-done/45 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.96]"
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-deload/50 bg-canvas/85 px-2.5 text-xs font-bold text-deload transition hover:bg-deload/15 active:scale-[0.96]"
             >
-              <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-              <span>Copy</span>
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+              <span>Clear one-day override</span>
             </button>
+          </div>
+        )}
+      </section>
+
+      {/* Session Complete Celebration + Feel Tag */}
+      {isSessionComplete && (
+        <section className="rounded-xl border border-done/45 bg-done/10 p-3.5">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-5 w-5 shrink-0 text-done" strokeWidth={2.2} />
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-done">Session Complete</h2>
+              <p className="font-mono text-xs text-ink-muted tabular-nums">
+                {completedMainSets}/{totalMainSets} working sets logged
+              </p>
+            </div>
           </div>
 
           <div className="mt-2.5 flex items-center gap-1.5">
@@ -646,6 +678,71 @@ export function WorkoutView({
               </button>
             )}
           </div>
+
+          {onTrainAnyway && (
+            <div className="mt-2.5 border-t border-border-dim/80 pt-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  setTrainAnywayOpen((prev) => !prev);
+                }}
+                aria-expanded={trainAnywayOpen}
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-sa/40 bg-sa/10 px-3 text-xs font-bold text-sa transition hover:bg-sa/18 active:scale-[0.98]"
+              >
+                <Dumbbell className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Train Anyway</span>
+                {trainAnywayOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                )}
+              </button>
+
+              {trainAnywayOpen && (
+                <div className="mt-2 space-y-1.5">
+                  <p className="font-mono text-xs text-ink-muted">
+                    One-day override only — recurring split stays unchanged.
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        setTrainAnywayOpen(false);
+                        onTrainAnyway('sa_a');
+                      }}
+                      className="flex min-h-[44px] items-center justify-center rounded-xl border border-sa/45 bg-sa/14 px-2 text-xs font-bold text-sa transition hover:bg-sa/22 active:scale-[0.96]"
+                    >
+                      SA-A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        setTrainAnywayOpen(false);
+                        onTrainAnyway('ba_a');
+                      }}
+                      className="flex min-h-[44px] items-center justify-center rounded-xl border border-ba/45 bg-ba/14 px-2 text-xs font-bold text-ba transition hover:bg-ba/22 active:scale-[0.96]"
+                    >
+                      BA-A
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        setTrainAnywayOpen(false);
+                        onTrainAnyway('football_b');
+                      }}
+                      className="flex min-h-[44px] items-center justify-center rounded-xl border border-football/45 bg-football/14 px-1 text-center text-xs font-bold leading-tight text-football transition hover:bg-football/22 active:scale-[0.96]"
+                    >
+                      Football B (25m)
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 
@@ -782,6 +879,15 @@ export function WorkoutView({
                           <span className="rounded-md border border-border-dim bg-canvas/85 px-2 py-0.5 text-ink-dim">
                             {rx.restCue}
                           </span>
+                          {(() => {
+                            const bestLabel = getExerciseBest?.(rx.exerciseId);
+                            if (!bestLabel) return null;
+                            return (
+                              <span className="rounded-md border border-done/35 bg-done/10 px-2 py-0.5 text-done">
+                                {bestLabel}
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         {/* Layer 3: One-line form cue + muted Next advancement rule */}
@@ -853,18 +959,25 @@ export function WorkoutView({
                               tickHaptic(12);
                               onOpenExercise(rx.restMobilityExerciseId!, null, 'gtg');
                             }}
-                            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-gtg/30 bg-gtg/8 px-3 py-2 text-left text-xs font-medium text-gtg transition hover:bg-gtg/14 active:scale-[0.98]"
+                            className="flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl border border-gtg/30 bg-gtg/8 px-3 py-2 text-left text-xs font-medium text-gtg transition hover:bg-gtg/14 active:scale-[0.98]"
                           >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                              <span className="truncate leading-snug">
-                                {mobilityParts.title}
+                            <span className="flex min-w-0 flex-1 flex-col gap-1">
+                              <span className="flex items-start gap-1.5 leading-snug text-gtg">
+                                <Sparkles
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                                  strokeWidth={2}
+                                />
+                                <span className="break-words font-semibold">
+                                  {mobilityParts.title}
+                                </span>
                               </span>
+                              {mobilityParts.cue && (
+                                <span className="ml-5 inline-flex w-fit rounded-md border border-gtg/35 bg-canvas/70 px-1.5 py-0.5 font-mono text-xs font-semibold leading-none text-gtg">
+                                  {mobilityParts.cue}
+                                </span>
+                              )}
                             </span>
-                            <span className="flex shrink-0 items-center gap-1 font-mono text-xs font-semibold text-gtg/90">
-                              {mobilityParts.cue && <span>{mobilityParts.cue}</span>}
-                              <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                            </span>
+                            <ChevronRight className="h-4 w-4 shrink-0 text-gtg/80" />
                           </button>
                         )}
                       </article>

@@ -10,25 +10,36 @@ import {
   ChevronUp,
   Download,
   Eye,
+  FileSpreadsheet,
+  FileText,
   Gauge,
   HardDrive,
   Lock,
   RotateCcw,
   Smartphone,
   Target,
+  Trophy,
   Upload,
 } from 'lucide-react';
-import { ConsistencyHeatmap, SkillMasteryRadar } from '../components/AnalyticsCharts';
+import {
+  ConsistencyHeatmap,
+  SkillClimbChart,
+  SkillMasteryRadar,
+} from '../components/AnalyticsCharts';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
 import {
+  buildSkillClimbSeries,
   computeConsistencyHeatmap,
   computeCurrentStreak,
+  getSkillCoachingStatus,
   getSkillPrerequisites,
 } from '../engine/analytics';
 import { calculatePrilepin, evaluateReadiness } from '../engine/prilepin';
 import type {
   AthleteBenchmarks,
+  BackupPreview,
   BandLevel,
+  CoachingStatus,
   CompiledProgram,
   PersistedState,
   SkillEvaluation,
@@ -36,7 +47,13 @@ import type {
 } from '../types/training';
 import { formatShortDate, getLocalDateKey } from '../utils/dateUtils';
 import { tickHaptic } from '../utils/haptics';
-import { downloadJsonFile } from '../utils/storage';
+import {
+  downloadJsonFile,
+  downloadTextFile,
+  exportLogsCsv,
+  exportProgramMarkdown,
+  inspectBackupJson,
+} from '../utils/storage';
 
 export interface ImportOutcome {
   ok: boolean;
@@ -84,6 +101,40 @@ const RADAR_COLORS: Record<SkillId, string> = {
   back_lever: '#A855F7',
   handstand: '#EAB308',
   muscle_up: '#F97316',
+};
+
+const WRIST_COMFORT_SKILLS = new Set<SkillId>(['handstand', 'planche', 'hspu']);
+
+const HS_WOBBLE_OPTIONS: Array<{ value: 'low' | 'med' | 'high'; label: string }> = [
+  { value: 'low', label: 'Low' },
+  { value: 'med', label: 'Med' },
+  { value: 'high', label: 'High' },
+];
+
+const COACHING_STATUS_META: Record<
+  CoachingStatus,
+  { label: string; badgeClass: string }
+> = {
+  progressing: {
+    label: 'Progressing',
+    badgeClass: 'border-done/50 bg-done/15 text-done',
+  },
+  ready: {
+    label: 'Ready',
+    badgeClass: 'border-sa/50 bg-sa/15 text-sa',
+  },
+  stalled: {
+    label: 'Stalled',
+    badgeClass: 'border-deload/55 bg-deload/15 text-deload',
+  },
+  fatigued: {
+    label: 'Fatigued',
+    badgeClass: 'border-ba/55 bg-ba/15 text-ba',
+  },
+  baseline: {
+    label: 'Baseline',
+    badgeClass: 'border-border-dim bg-surface-raised text-ink-muted',
+  },
 };
 
 function parseOptionalNumber(raw: string): number | undefined {
@@ -168,6 +219,7 @@ function ToggleRow({ label, checked, tone = 'positive', onToggle }: ToggleRowPro
 export function EvaluateView({
   state,
   todayDateKey,
+  program,
   libraryCount,
   canInstall,
   onInstallApp,
@@ -198,10 +250,16 @@ export function EvaluateView({
 
   const [prilepinMaxSec, setPrilepinMaxSec] = useState<number>(initialIsoMax);
   const [focusedSkillId, setFocusedSkillId] = useState<SkillId>(profile.primaryGoal);
+  const [climbSkillId, setClimbSkillId] = useState<SkillId>(profile.primaryGoal);
   const [optionalStatsOpen, setOptionalStatsOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [pendingImport, setPendingImport] = useState<{
+    raw: string;
+    filename: string;
+    preview: BackupPreview;
+  } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -224,6 +282,11 @@ export function EvaluateView({
     [optionalStatsOpen, state, todayDateKey]
   );
 
+  const climbSeries = useMemo(
+    () => (optionalStatsOpen ? buildSkillClimbSeries(state, climbSkillId) : []),
+    [optionalStatsOpen, state, climbSkillId]
+  );
+
   const radarSkills = useMemo(
     () =>
       SKILL_LADDER_ORDER.map((skillId) => ({
@@ -241,6 +304,17 @@ export function EvaluateView({
   const focusedRungNum = focusedEval?.currentRung ?? 0;
   const focusedHasBand = BAND_PROGRESSABLE_SKILLS.has(focusedSkillId);
   const focusedBand: BandLevel = bandLevels[focusedSkillId] ?? 'none';
+  const focusedCoaching = useMemo(
+    () => getSkillCoachingStatus(focusedSkillId, state, todayDateKey),
+    [focusedSkillId, state, todayDateKey]
+  );
+  const focusedLatestPr = useMemo(() => {
+    const entries = (state.evaluationHistory ?? [])
+      .filter((e) => e.skillId === focusedSkillId && e.rung === focusedRungNum && e.isPR)
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    return entries[0] ?? null;
+  }, [state.evaluationHistory, focusedSkillId, focusedRungNum]);
+
   const focusedDomainAccent =
     focusedLadder.domain === 'sa'
       ? {
@@ -277,6 +351,30 @@ export function EvaluateView({
     }
   };
 
+  const handleExportCsv = () => {
+    try {
+      tickHaptic(12);
+      const csv = exportLogsCsv(state);
+      const filename = `calisthenics-os-logs-${getLocalDateKey()}.csv`;
+      downloadTextFile(filename, csv, 'text/csv;charset=utf-8');
+      setFeedback({ kind: 'ok', text: `Downloaded ${filename}` });
+    } catch {
+      setFeedback({ kind: 'err', text: 'Failed to export CSV logs.' });
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    try {
+      tickHaptic(12);
+      const md = exportProgramMarkdown(program, state);
+      const filename = `calisthenics-os-program-${getLocalDateKey()}.md`;
+      downloadTextFile(filename, md, 'text/markdown;charset=utf-8');
+      setFeedback({ kind: 'ok', text: `Downloaded ${filename}` });
+    } catch {
+      setFeedback({ kind: 'err', text: 'Failed to export Markdown program.' });
+    }
+  };
+
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -284,21 +382,45 @@ export function EvaluateView({
 
     try {
       const raw = await file.text();
-      const result = onImportJson(raw);
-      if (!result.ok) {
-        setFeedback({ kind: 'err', text: result.message ?? 'Invalid backup file.' });
-      } else {
-        setFeedback({
-          kind: 'ok',
-          text: result.message ?? 'Backup restored and program recompiled.',
-        });
+      const inspected = inspectBackupJson(raw);
+      if (!inspected.ok) {
+        setPendingImport(null);
+        setFeedback({ kind: 'err', text: inspected.error });
+        return;
       }
+      setFeedback(null);
+      setPendingImport({
+        raw,
+        filename: file.name,
+        preview: inspected.preview,
+      });
     } catch {
+      setPendingImport(null);
       setFeedback({
         kind: 'err',
         text: 'Could not read JSON file. Choose a valid Calisthenics OS backup.',
       });
     }
+  };
+
+  const handleConfirmImport = () => {
+    if (!pendingImport) return;
+    tickHaptic(12);
+    const result = onImportJson(pendingImport.raw);
+    setPendingImport(null);
+    if (!result.ok) {
+      setFeedback({ kind: 'err', text: result.message ?? 'Invalid backup file.' });
+    } else {
+      setFeedback({
+        kind: 'ok',
+        text: result.message ?? 'Backup restored and program recompiled.',
+      });
+    }
+  };
+
+  const handleCancelImport = () => {
+    tickHaptic(12);
+    setPendingImport(null);
   };
 
   const handleReset = () => {
@@ -309,6 +431,7 @@ export function EvaluateView({
     }
     onResetDefaults();
     setConfirmReset(false);
+    setPendingImport(null);
     setFeedback({ kind: 'ok', text: 'Reset to default baseline.' });
   };
 
@@ -600,6 +723,37 @@ export function EvaluateView({
                   {/* Active Rung Calibration Controls */}
                   {status === 'active' && prilepin && readiness && (
                     <div className="mt-3 space-y-2.5 border-t border-border-dim pt-2.5">
+                      {/* Coaching Status + PR / Unlocked metadata */}
+                      <div className="space-y-1.5 rounded-xl border border-border-dim bg-canvas/70 px-3 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none ${COACHING_STATUS_META[focusedCoaching.status].badgeClass}`}
+                            >
+                              {COACHING_STATUS_META[focusedCoaching.status].label}
+                            </span>
+                            {isIso && (
+                              <span className="rounded border border-sa/35 bg-sa/10 px-1.5 py-0.5 font-mono text-xs font-semibold leading-none text-sa tabular-nums">
+                                +{focusedCoaching.holdIncrementSec}s step
+                              </span>
+                            )}
+                          </div>
+                          {(focusedLatestPr || focusedEval?.dateUnlocked) && (
+                            <span className="inline-flex items-center gap-1 rounded border border-done/40 bg-done/12 px-1.5 py-0.5 font-mono text-xs font-bold leading-none text-done tabular-nums">
+                              <Trophy className="h-3 w-3 shrink-0" strokeWidth={2.2} />
+                              <span>
+                                {focusedLatestPr
+                                  ? `PR ${focusedLatestPr.dateKey}`
+                                  : `Unlocked ${focusedEval?.dateUnlocked}`}
+                              </span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs leading-snug text-ink-muted">
+                          {focusedCoaching.reason}
+                        </p>
+                      </div>
+
                       <div className="grid grid-cols-1 gap-2">
                         <NumberField
                           id={`eval-${focusedSkillId}-val`}
@@ -660,6 +814,114 @@ export function EvaluateView({
                           </div>
                         </div>
                       )}
+
+                      {/* Optional Wrist Comfort (1–5) for wrist-loaded skills */}
+                      {WRIST_COMFORT_SKILLS.has(focusedSkillId) && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                              Wrist 1–5
+                            </span>
+                            {focusedEval?.wristComfort !== undefined && (
+                              <span className="font-mono text-xs text-ink-muted tabular-nums">
+                                {focusedEval.wristComfort}/5
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-5 gap-1">
+                            {[1, 2, 3, 4, 5].map((score) => {
+                              const active = focusedEval?.wristComfort === score;
+                              const isLow = score <= 2;
+                              return (
+                                <button
+                                  key={score}
+                                  type="button"
+                                  onClick={() => {
+                                    tickHaptic(12);
+                                    onUpdateEvaluation(focusedSkillId, {
+                                      wristComfort: active ? undefined : score,
+                                    });
+                                  }}
+                                  aria-pressed={active}
+                                  aria-label={`Wrist comfort ${score} of 5`}
+                                  className={`min-h-[44px] rounded-lg border font-mono text-xs font-bold tabular-nums transition active:scale-[0.95] ${
+                                    active
+                                      ? isLow
+                                        ? 'border-ba/60 bg-ba/18 text-ba'
+                                        : 'border-done/60 bg-done/18 text-done'
+                                      : 'border-border-dim bg-canvas/75 text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {score}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {focusedEval?.wristComfort !== undefined &&
+                            focusedEval.wristComfort <= 2 && (
+                              <p className="rounded-lg border border-ba/45 bg-ba/10 px-2.5 py-1.5 text-xs font-medium leading-snug text-ba">
+                                Low wrist comfort — reduce floor lean or swap to parallettes.
+                              </p>
+                            )}
+                        </div>
+                      )}
+
+                      {/* Optional Handstand Wobble rating */}
+                      {focusedSkillId === 'handstand' && (
+                        <div className="space-y-1.5">
+                          <span className="block font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                            HS Wobble
+                          </span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {HS_WOBBLE_OPTIONS.map((opt) => {
+                              const active = focusedEval?.hsWobble === opt.value;
+                              return (
+                                <button
+                                  key={opt.value}
+                                  type="button"
+                                  onClick={() => {
+                                    tickHaptic(12);
+                                    onUpdateEvaluation(focusedSkillId, {
+                                      hsWobble: active ? undefined : opt.value,
+                                    });
+                                  }}
+                                  aria-pressed={active}
+                                  className={`min-h-[44px] rounded-lg border px-2 font-mono text-xs font-bold transition active:scale-[0.95] ${
+                                    active
+                                      ? opt.value === 'low'
+                                        ? 'border-done/60 bg-done/18 text-done'
+                                        : opt.value === 'med'
+                                          ? 'border-deload/60 bg-deload/18 text-deload'
+                                          : 'border-ba/60 bg-ba/18 text-ba'
+                                      : 'border-border-dim bg-canvas/75 text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Editable Evaluation Notes */}
+                      <label htmlFor={`eval-${focusedSkillId}-notes`} className="flex flex-col gap-1">
+                        <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                          Notes
+                        </span>
+                        <input
+                          id={`eval-${focusedSkillId}-notes`}
+                          type="text"
+                          value={focusedEval?.notes ?? ''}
+                          placeholder="Form cue, band tension, or joint note…"
+                          onChange={(e) =>
+                            onUpdateEvaluation(focusedSkillId, {
+                              notes: e.target.value,
+                            })
+                          }
+                          className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas px-3 text-xs font-medium text-ink placeholder:text-ink-dim/70 outline-none transition focus:border-sa"
+                        />
+                      </label>
 
                       {readiness.readyToGraduate &&
                         rung.rung < 7 &&
@@ -916,6 +1178,25 @@ export function EvaluateView({
             <Upload className="h-4 w-4 text-ink-muted" strokeWidth={2} />
             <span>Import JSON</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-football/50 active:scale-[0.98]"
+          >
+            <FileSpreadsheet className="h-4 w-4 text-football" strokeWidth={2} />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportMarkdown}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-gtg/50 active:scale-[0.98]"
+          >
+            <FileText className="h-4 w-4 text-gtg" strokeWidth={2} />
+            <span>Export MD</span>
+          </button>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -924,6 +1205,49 @@ export function EvaluateView({
             className="hidden"
           />
         </div>
+
+        {/* Restore Preview Card (shown before overwriting localStorage) */}
+        {pendingImport && (
+          <div className="space-y-2.5 rounded-xl border border-deload/50 bg-deload/[0.08] p-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs font-bold uppercase tracking-wider text-deload">
+                  Restore Preview
+                </span>
+                <span className="truncate font-mono text-xs text-ink-dim">
+                  {pendingImport.filename}
+                </span>
+              </div>
+              <p className="font-mono text-xs font-semibold leading-snug text-ink tabular-nums">
+                Schema v{pendingImport.preview.schemaVersion} ·{' '}
+                {pendingImport.preview.skillsEvaluated} skills ·{' '}
+                {pendingImport.preview.workoutLogs} logs ·{' '}
+                {pendingImport.preview.gtgEntries} GtG ·{' '}
+                {pendingImport.preview.prEntries} PRs
+              </p>
+              <p className="text-xs text-ink-muted">
+                This will replace your current local data. Review counts before confirming.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCancelImport}
+                className="flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/85 px-4 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.98]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-deload px-4 text-xs font-bold text-canvas transition hover:opacity-95 active:scale-[0.98]"
+              >
+                <Check className="h-4 w-4" strokeWidth={2.5} />
+                <span>Confirm Restore</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {feedback && (
           <div
@@ -975,7 +1299,7 @@ export function EvaluateView({
         </div>
       </section>
 
-      {/* 4. Collapsed "Optional Stats" Accordion (Heatmap + Skill Radar, default closed) */}
+      {/* 4. Collapsed "Optional Stats" Accordion (Skill Climb + Radar + Heatmap, default closed) */}
       <section className="overflow-hidden rounded-xl border border-border-dim bg-surface">
         <button
           type="button"
@@ -988,7 +1312,7 @@ export function EvaluateView({
         >
           <span className="text-sm font-bold text-ink">Optional Stats</span>
           <span className="flex items-center gap-2 text-xs text-ink-dim">
-            <span>Radar &amp; Heatmap</span>
+            <span>Climb, Radar &amp; Heatmap</span>
             {optionalStatsOpen ? (
               <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
             ) : (
@@ -1000,11 +1324,52 @@ export function EvaluateView({
         {optionalStatsOpen && (
           <div className="space-y-4 border-t border-border-dim bg-canvas/55 p-3.5">
             <div>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  Monotonic Skill Climb
+                </h3>
+                <span className="font-mono text-xs text-ink-dim">
+                  {SKILL_LADDERS[climbSkillId].shortName}
+                </span>
+              </div>
+              <div className="mb-2.5 flex gap-1.5 overflow-x-auto pb-1 overscroll-x-contain">
+                {SKILL_LADDER_ORDER.map((sid) => {
+                  const active = sid === climbSkillId;
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        setClimbSkillId(sid);
+                      }}
+                      aria-pressed={active}
+                      className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-lg border px-2.5 text-xs font-bold transition active:scale-[0.96] ${
+                        active
+                          ? 'border-sa bg-sa/16 text-sa'
+                          : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {SKILL_LADDERS[sid].shortName}
+                    </button>
+                  );
+                })}
+              </div>
+              <SkillClimbChart
+                points={climbSeries}
+                skillName={SKILL_LADDERS[climbSkillId].shortName}
+                maxRung={7}
+                color={RADAR_COLORS[climbSkillId]}
+              />
+            </div>
+
+            <div className="border-t border-border-dim pt-3.5">
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">
                 7-Skill Mastery Radar
               </h3>
               <SkillMasteryRadar skills={radarSkills} />
             </div>
+
             <div className="border-t border-border-dim pt-3.5">
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">
                 12-Week Consistency

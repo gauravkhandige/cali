@@ -2,7 +2,10 @@ import {
   DEFAULT_DAY_SCHEDULE,
   FOOTBALL_TEMPLATES,
   PM_PHYSIO_CHECKLIST,
-  WARMUP_PRIME,
+  WARMUP_BA,
+  WARMUP_DELOAD,
+  WARMUP_FOOTBALL,
+  WARMUP_SA,
 } from '../data/defaults';
 import { EXERCISE_DB } from '../data/exerciseDb';
 import { SKILL_LADDERS, getLadderRung } from '../data/skillLadders';
@@ -133,11 +136,13 @@ const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId
   sa_pulldown_straight_arm: [{ requires: 'band', swapId: 'fl_scap_depress_hang' }],
   face_pull_band: [{ requires: 'band', swapId: 'scapula_pushup' }],
   wu_rhomboid_row: [{ requires: 'band', swapId: 'scapula_pushup' }],
+  wu_rotator_cuff: [{ requires: 'band', swapId: 'scapula_pushup' }],
+  wu_scap_shrugs: [{ requires: 'bar', swapId: 'scapula_pushup' }],
   landmine_or_incline_press: [
     { requires: 'bench', swapId: 'pseudo_planche_pushup' },
     { requires: 'dumbbell', swapId: 'pseudo_planche_pushup' },
   ],
-  thoracic_extension_bench: [{ requires: 'bench', swapId: 'ph_lat_stretch' }],
+  thoracic_extension_bench: [{ requires: 'bench', swapId: 'mob_pancake_stretch' }],
   w_pullup: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
   bar_hang_hollow: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
   fb_bulgarian_split_squat: [{ requires: 'box', swapId: 'fb_iso_split_squat' }],
@@ -533,6 +538,64 @@ function cloneScopedPrescriptions(
   prefix: string
 ): ExercisePrescription[] {
   return items.map((item, idx) => ({ ...item, id: `${prefix}_${idx + 1}` }));
+}
+
+function buildGymWarmup(
+  items: ExercisePrescription[],
+  prefix: string,
+  equipmentAvailable: EquipmentTag[]
+): ExercisePrescription[] {
+  const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
+  const seen = new Set<string>();
+  const out: ExercisePrescription[] = [];
+
+  for (const item of items) {
+    const resolvedId = applyEquipmentFallback(item.exerciseId, equipmentAvailable, false);
+    if (!EXERCISE_DB[resolvedId] || !isExerciseEquipmentAvailable(resolvedId, available)) {
+      continue;
+    }
+    if (seen.has(resolvedId)) continue;
+    seen.add(resolvedId);
+
+    const idx = out.length + 1;
+    const blockLabel = `W${idx}`;
+    if (resolvedId === item.exerciseId) {
+      out.push({
+        ...item,
+        id: `${prefix}_${idx}`,
+        blockLabel,
+      });
+      continue;
+    }
+
+    const def = EXERCISE_DB[resolvedId];
+    const isIsometric = def.isIsometric;
+    const holdSec = isIsometric ? item.targetHoldSec ?? 30 : undefined;
+    const reps = !isIsometric ? item.targetReps ?? 10 : undefined;
+    out.push({
+      ...item,
+      id: `${prefix}_${idx}`,
+      blockLabel,
+      exerciseId: resolvedId,
+      name: resolveExerciseName(resolvedId),
+      isIsometric,
+      targetHoldSec: holdSec,
+      targetReps: reps,
+      setsReps: buildSetsReps(item.sets, isIsometric, holdSec, reps),
+      keyCue: resolveKeyCue(resolvedId),
+      progressionTrigger: resolveProgressionTrigger(resolvedId),
+    });
+  }
+
+  return out.map((rx, i) => ({
+    ...rx,
+    restCue:
+      i === out.length - 1 && /^Flow straight to W\d+$/i.test(rx.restCue)
+        ? 'Start Block A fresh'
+        : i < out.length - 1 && /^Flow straight to W\d+$/i.test(rx.restCue)
+          ? `Flow straight to W${i + 2}`
+          : rx.restCue,
+  }));
 }
 
 interface RawPrescriptionSpec {
@@ -1648,6 +1711,9 @@ export function getFootballDayPlan(
       (t) => t.id === templateId || t.slotType === templateId
     ) ?? FOOTBALL_TEMPLATES[0];
 
+  const includeWarmup =
+    template.slotType === 'football_a' || template.slotType === 'football_b';
+
   return {
     dayIndex,
     slotType: template.slotType,
@@ -1655,6 +1721,12 @@ export function getFootballDayPlan(
     subtitle: `${template.durationMinutes} min · ${template.shortName}`,
     accent: 'football',
     estimatedMinutes: template.durationMinutes,
+    warmup: includeWarmup
+      ? cloneScopedPrescriptions(
+          WARMUP_FOOTBALL,
+          `d${dayIndex}_${template.slotType}_wu`
+        )
+      : undefined,
     prescriptions: cloneScopedPrescriptions(
       template.prescriptions,
       `d${dayIndex}_${template.slotType}`
@@ -1838,9 +1910,10 @@ export function compileProgram(
           isDeload
         ),
         focusSkills: raw.focusSkills,
-        warmup: cloneScopedPrescriptions(
-          WARMUP_PRIME,
-          `w${weekNumber}_${slotType}_wu`
+        warmup: buildGymWarmup(
+          isDeload ? WARMUP_DELOAD : isSa ? WARMUP_SA : WARMUP_BA,
+          `w${weekNumber}_${slotType}_wu`,
+          profile.equipmentAvailable
         ),
         prescriptions,
         cooldown: cloneScopedPrescriptions(

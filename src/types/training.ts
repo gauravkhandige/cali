@@ -154,6 +154,14 @@ export interface ExerciseDef {
   youtubeQuery: string;
   cervicalSafeSwapId?: string;
   altSwapIds?: string[];
+  contraindications?: string[];
+  gripTag?:
+    | 'false_grip'
+    | 'pronated'
+    | 'supinated'
+    | 'neutral'
+    | 'floor_palms'
+    | 'parallettes';
   diagram: ExerciseDiagramSpec;
 }
 
@@ -220,6 +228,9 @@ export interface SkillEvaluation {
   bandLevel?: BandLevel;
   evaluatedAt: string;
   notes?: string;
+  dateUnlocked?: string;
+  wristComfort?: number;
+  hsWobble?: 'low' | 'med' | 'high';
 }
 
 export interface AthleteProfile {
@@ -402,6 +413,9 @@ export interface PersistedState {
   physioChecks?: Record<string, Record<string, boolean>>;
   gtgFullOverrideDates?: string[];
   ignoredInterferenceIds?: string[];
+  evaluationHistory?: SkillPrEntry[];
+  pinnedExerciseIds?: string[];
+  tempDayOverrides?: Record<string, DaySlotType>;
   lastExportedAt?: string;
   updatedAt: string;
 }
@@ -476,4 +490,58 @@ export interface SkillPrereqChip {
   kind: 'strength' | 'mobility';
   met: boolean;
   detail: string;
+}
+
+export type CoachingStatus =
+  | 'progressing'
+  | 'stalled'
+  | 'fatigued'
+  | 'ready'
+  | 'baseline';
+
+export type CuratedTrackId =
+  | 'hspu_press'
+  | 'press_hs_balance'
+  | 'front_lever_mu'
+  | 'planche_hspu'
+  | 'minimal_gear'
+  | 'in_season_football';
+
+export interface CuratedTrack {
+  id: CuratedTrackId;
+  name: string;
+  shortLabel: string;
+  description: string;
+  primaryGoal: PrimaryGoalId;
+  secondaryGoal: PrimaryGoalId | null;
+  roles: Partial<Record<SkillId, GoalRole>>;
+  equipmentOverride?: EquipmentTag[];
+  scheduleOverride?: Partial<Record<DayIndex, DaySlotType>>;
+}
+
+export interface SkillPrEntry {
+  id: string;
+  skillId: SkillId;
+  rung: number;
+  maxHoldSec?: number;
+  maxReps?: number;
+  dateKey: string;
+  isPR: boolean;
+}
+
+export interface BackupPreview {
+  schemaVersion: number;
+  skillsEvaluated: number;
+  workoutLogs: number;
+  gtgEntries: number;
+  prEntries: number;
+  updatedAt: string;
+}
+
+export interface ClimbPoint {
+  dateKey: string;
+  skillId: SkillId;
+  rung: number;
+  met: boolean;
+  label: string;
 }

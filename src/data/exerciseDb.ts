@@ -493,6 +493,8 @@ interface ExerciseInput {
   youtubeQuery: string;
   cervicalSafeSwapId?: string;
   altSwapIds?: string[];
+  contraindications?: string[];
+  gripTag?: ExerciseDef['gripTag'];
   props?: DiagramProps;
   frames: [DiagramFrame, DiagramFrame];
 }
@@ -521,6 +523,8 @@ function ex(input: ExerciseInput): ExerciseDef {
     youtubeQuery: input.youtubeQuery,
     cervicalSafeSwapId: input.cervicalSafeSwapId,
     ...(input.altSwapIds ? { altSwapIds: input.altSwapIds } : {}),
+    ...(input.contraindications ? { contraindications: input.contraindications } : {}),
+    ...(input.gripTag ? { gripTag: input.gripTag } : {}),
     diagram: {
       groundY: GROUND_Y,
       props: input.props,
@@ -641,6 +645,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep core braced and ribs tucked', 'Avoid flaring elbows out wide', 'Lock elbows fully at the top'],
     neckSafetyCue: 'Keep neutral neck looking back toward toes; tap softly, never bounce on crown.',
     youtubeQuery: 'floor pike push up proper form calisthenics tripod',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_pike_elevated", "db_overhead_press"],
     frames: [
@@ -696,6 +701,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep torso vertical as mobility allows', 'No arching through lower back', 'Squeeze quads to hold straight legs'],
     neckSafetyCue: 'Look back at box edge throughout to keep cervical spine long and unloaded.',
     youtubeQuery: 'elevated box pike push up form tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_parallette_box_pike", "hspu_pike_floor"],
     props: { box: { x: 26, y: 74, w: 30, h: 28 } },
@@ -751,6 +757,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Elbows track at 45° inside wrists', 'Avoid banana back collapsing onto wall', 'Only toes graze wall if needed'],
     neckSafetyCue: 'Use a thin pad under head and keep control all the way down—zero drop impact.',
     youtubeQuery: 'chest to wall eccentric HSPU tutorial form',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_banded", "hspu_parallette_box_pike"],
     props: {
@@ -792,6 +799,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep glutes squeezed in posterior pelvic tilt', 'Head stays ahead of wrist line', 'Maintain constant elbow tracking'],
     neckSafetyCue: 'Use a firm target pad so neck stays completely neutral at turnaround.',
     youtubeQuery: 'wall handstand push up partial range progression',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_banded", "hspu_wall_eccentric"],
     props: { wall: 'left' },
@@ -830,6 +838,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep elbows tucked 30–45°', 'Zero kip or hip arch rebound', 'Full scapular elevation at lockout'],
     neckSafetyCue: 'Stop if you feel neck compression; swap to dumbbell OHP on cervical-safe days.',
     youtubeQuery: 'strict chest to wall HSPU full ROM form',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_banded", "hspu_wall_deficit"],
     props: { wall: 'left' },
@@ -868,6 +877,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Wrists stay completely straight on handles', 'Core remains rigid through sticking point', 'Lock knees and toes together'],
     neckSafetyCue: 'Avoid dipping deeper than active shoulder flexion allows; swap to landmine press if irritated.',
     youtubeQuery: 'deficit wall HSPU parallettes strict form',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'landmine_or_incline_press',
     altSwapIds: ["hspu_wall_full", "hspu_parallette_box_pike"],
     props: { wall: 'left', parallettes: { leftX: 58 } },
@@ -923,6 +933,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['No sudden collapse at 90°', 'Legs stay glued and stacked above hips', 'Squeeze glutes throughout lowering'],
     neckSafetyCue: 'Bail cleanly sideways onto feet instead of slamming head if balance slips.',
     youtubeQuery: 'freestanding HSPU negative balance counter lean tutorial',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_wall_eccentric", "hspu_wall_deficit"],
     props: {
@@ -962,6 +973,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Maintain straight body line throughout', 'Zero arch snap during sticking point', 'Controlled tempo both ways'],
     neckSafetyCue: 'Touch crown lightly—never rest body weight on cervical spine at the bottom.',
     youtubeQuery: 'strict freestanding handstand push up tutorial',
+    contraindications: ['wrists', 'shoulders', 'elbows', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_wall_full", "hspu_wall_deficit"],
     props: {
@@ -1004,6 +1016,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Do not rock shoulders backward to cheat lift', 'Keep knees completely straight', 'Brace lower abs against cramping'],
     neckSafetyCue: 'Zero spinal inversion load; ideal cervical-safe compression builder.',
     youtubeQuery: 'seated straddle leg lift compression press handstand',
+    contraindications: ['lower_back', 'hamstrings'],
     altSwapIds: ["mob_pike_compression", "lsit_parallettes"],
     frames: [
       frame(
@@ -1060,6 +1073,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Arms stay 100% locked straight', 'Do not jump hips into the float', 'Keep gaze focused between thumbs'],
     neckSafetyCue: 'Mild inversion—stop promptly on neck pressure and swap to seated compression.',
     youtubeQuery: 'back to wall tiptoe float press handstand drill',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_band_straddle_liftoff", "press_seated_compression"],
     props: {
@@ -1124,6 +1138,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Arms stay rigidly straight', 'Avoid falling back away from wall', 'Point toes throughout descent'],
     neckSafetyCue: 'Use slow control to protect upper traps; swap to seated compression if needed.',
     youtubeQuery: 'chest to wall straddle press handstand negative',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_band_straddle_liftoff", "press_box_straddle_press"],
     props: {
@@ -1191,6 +1206,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['No bending elbows during initiation', 'No hop or knee bend takeoff', 'Keep toes pointed throughout'],
     neckSafetyCue: 'Look at fingertips; substitute seated compression during cervical-safe mode.',
     youtubeQuery: 'box elevated straddle press to handstand progression',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_wall_straddle_press", "press_ctw_straddle_neg"],
     props: {
@@ -1257,6 +1273,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Zero elbow bend', 'Lift from hips and scapular push', 'Control the descent just as slowly'],
     neckSafetyCue: 'Keep gaze between hands to avoid crunching upper neck against wall.',
     youtubeQuery: 'back to wall straddle press handstand form',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_box_straddle_press", "press_floor_straddle_press"],
     props: {
@@ -1306,6 +1323,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep straight knees and active toes', 'Slow, silent float-off with zero jump', 'Pause 1s cleanly at top handstand'],
     neckSafetyCue: 'Maintain neutral cervical line looking gently ahead of palms.',
     youtubeQuery: 'floor straddle press to handstand tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_wall_straddle_press", "press_stalder_press"],
     props: {
@@ -1355,6 +1373,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Zero leg straddle or knee bend', 'Elbows remain locked straight', 'Controlled 3–4s cadence'],
     neckSafetyCue: 'Keep gaze between hands; stop if cervical spine feels compressed.',
     youtubeQuery: 'floor pike press to handstand strict tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7', 'hamstrings'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_floor_straddle_press", "mob_pike_compression"],
     props: {
@@ -1400,6 +1419,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Maintain straight locked arms throughout', 'Keep knees completely straight in straddle', 'Hold steady 2s lockout at top'],
     neckSafetyCue: 'Keep chin softly neutral; swap to seated compression when fatigued.',
     youtubeQuery: 'stalder press to handstand parallettes tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7', 'lower_back'],
     cervicalSafeSwapId: 'press_seated_compression',
     altSwapIds: ["press_floor_straddle_press", "lsit_parallettes"],
     props: {
@@ -1468,6 +1488,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Depress shoulder blades downward away from ears', 'Tuck tailbone into slight hollow curve', 'Hold cleanly with calm nasal breaths'],
     formCues: ['Zero elbow bending', 'No neck straining upward', 'Keep lats engaged without swinging'],
     youtubeQuery: 'active scapular hang hollow body front lever prep',
+    contraindications: ['shoulders'],
     props: { barY: 18 },
     frames: [
       frame('Passive', hangDead(18, 80), [arrow(pt(66, 52), pt(66, 66), 'amber')]),
@@ -1509,6 +1530,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Pull hips up to shoulder height', 'Keep straight-arm tension pushing down on bar', 'Hold torso parallel to ground'],
     formCues: ['Elbows stay rigidly locked', 'Keep head neutral in line with spine', 'Avoid letting hips sag below shoulders'],
     youtubeQuery: 'tuck front lever form straight arms flat back',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["fl_row_tuck", "fl_scap_depress_hang"],
     props: {
       barY: 18,
@@ -1568,6 +1590,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Push knees away until thighs point straight up (90°)', 'Keep shins tucked horizontally toward bar', 'Squeeze lats relentlessly'],
     formCues: ['No lumbar rounding or hip drop', 'Arms angled backward straight', 'Breathe softly through braced abs'],
     youtubeQuery: 'advanced tuck front lever flat back tutorial',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["fl_row_adv_tuck", "fl_ice_cream_maker"],
     props: {
       barY: 18,
@@ -1627,6 +1650,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Extend front leg straight horizontally', 'Keep tucked heel pulled near glute', 'Press bar down to keep shoulders level'],
     formCues: ['No rotational dip toward extended leg', 'Straight locked elbows', 'Point toe on extended leg'],
     youtubeQuery: 'one leg front lever progression form cues',
+    contraindications: ['elbows', 'shoulders'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -1685,6 +1709,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Open BOTH hips to 180° horizontal', 'Bend knees 90° with shins vertical down', 'Hold hips level with shoulders'],
     formCues: ['Avoid sagging hips into pike', 'Keep elbows locked', 'Neutral gaze toward ceiling/bar'],
     youtubeQuery: 'half lay front lever form tutorial',
+    contraindications: ['elbows', 'shoulders', 'lower_back'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -1743,6 +1768,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Open legs into wide symmetrical straddle', 'Lower hips slowly to exact horizontal line', 'Freeze position cleanly'],
     formCues: ['Zero hip pike or sag', 'Elbows never soften', 'Neck stays relaxed and aligned'],
     youtubeQuery: 'straddle front lever form tutorial cues',
+    contraindications: ['elbows', 'shoulders', 'lower_back'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -1804,6 +1830,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Bring legs tightly together and fully straight', 'Lower smoothly until parallel to floor', 'Hold crisp horizontal tension'],
     formCues: ['Zero hip drop below shoulders', 'Pointed toes, locked knees', 'Body forms one unbroken line'],
     youtubeQuery: 'full front lever perfect form tutorial',
+    contraindications: ['elbows', 'shoulders', 'lower_back'],
     altSwapIds: ["fl_band_full", "fl_straddle"],
     props: {
       barY: 18,
@@ -1863,6 +1890,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Drive downward through straight arms like a pullover', 'Rise smoothly past horizontal without bending knees', 'Lower slowly back under full tension'],
     formCues: ['Zero hip swing or momentum kick', 'Keep elbows straight top to bottom', 'Pause 1s passing horizontal'],
     youtubeQuery: 'full front lever raises pulls strict form',
+    contraindications: ['elbows', 'shoulders', 'lower_back'],
     altSwapIds: ["fl_raise_pull", "fl_band_full"],
     props: { barY: 18 },
     frames: [
@@ -1923,6 +1951,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Zero hip pike or sag', 'Elbows remain 100% locked', 'Wrists warmed thoroughly first'],
     neckSafetyCue: 'Zero inversion; great cervical-safe straight-arm pressing progression.',
     youtubeQuery: 'planche lean proper form protraction PPT tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["scapula_pushup", "pl_tuck"],
     props: {
       annotations: [{ x: 114, y: 48, text: "~12cm lean", color: "#38BDF8" }],
@@ -1982,6 +2011,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Balance with finger pressure—not neck strain', 'Keep upper back gently rounded', 'Gradually work toward straighter arms'],
     neckSafetyCue: 'Look diagonally ahead, keeping head off floor; swap to planche lean if wrists/neck flare.',
     youtubeQuery: 'frog stand crow pose tutorial calisthenics planche',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     cervicalSafeSwapId: 'pl_planche_lean',
     frames: [
       frame(
@@ -2037,6 +2067,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lean shoulders ahead of hands', 'Lift tucked knees smoothly off floor', 'Keep hips level with shoulder line'],
     formCues: ['Zero elbow bend', 'No collapsing shoulders into ears', 'Hold gaze slightly forward'],
     youtubeQuery: 'tuck planche parallettes form tutorial protraction',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_planche_lean", "pl_tuck_press"],
     props: {
       parallettes: { leftX: 84 },
@@ -2097,6 +2128,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Unroll lower back into flat horizontal line', 'Open knees directly below hips (90°)', 'Match with deeper forward lean over hands'],
     formCues: ['Straight elbows, active forward lean', 'Back completely flat—no rounded banana', 'Toes tucked back horizontally'],
     youtubeQuery: 'advanced tuck planche flat back tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_tuck", "pl_tuck_pushup"],
     props: {
       parallettes: { leftX: 84 },
@@ -2157,6 +2189,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Extend one leg fully backward horizontally', 'Keep opposite knee tucked under hip', 'Squeeze glute on straight leg'],
     formCues: ['Do not twist pelvis sideways', 'Keep hips level with shoulders', 'Zero elbow bending'],
     youtubeQuery: 'one leg planche tutorial form tips',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_adv_tuck", "pl_straddle"],
     props: {
       parallettes: { leftX: 86 },
@@ -2219,6 +2252,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Press into deep forward planche lean', 'Straddle straight legs wide at shoulder height', 'Hold flat horizontal spine'],
     formCues: ['Avoid sagging lower back into anterior tilt', 'Elbows rigidly straight', 'Toes pointed sharply'],
     youtubeQuery: 'straddle planche tutorial proper form PPT',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_one_leg", "pl_full"],
     props: {
       parallettes: { leftX: 88 },
@@ -2284,6 +2318,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lean shoulders far ahead of handles', 'Bring straight legs tightly together parallel to floor', 'Freeze body cleanly in single straight plane'],
     formCues: ['Zero hip pike or lumbar arch', 'No elbow bending', 'Calm breathing under tension'],
     youtubeQuery: 'full planche tutorial form alignment',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_straddle", "pl_full_pushup"],
     props: {
       parallettes: { leftX: 88 },
@@ -2345,6 +2380,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Bend elbows backward keeping lean forward', 'Lower chest close to handles with hips flat', 'Press strongly back to locked Full Planche'],
     formCues: ['Zero hip drop at bottom', 'Legs remain completely glued together', 'Pause top and bottom with control'],
     youtubeQuery: 'full planche push up strict form tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_tuck_pushup", "pseudo_planche_pushup"],
     props: { parallettes: { leftX: 88 } },
     frames: [
@@ -2398,6 +2434,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Unroll legs carefully downward behind arms', 'Hold calm extended-shoulder stretch', 'Tuck tightly back out to dismount safely'],
     formCues: ['Ease into depth across weeks', 'Keep slight biceps-tendon awareness', 'Breathe slow and steady'],
     youtubeQuery: 'german hang tutorial shoulder mobility back lever prep',
+    contraindications: ['shoulders', 'elbows'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -2453,6 +2490,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Tuck knees cleanly to bar and thread through', 'Lower under control into German hang', 'Reverse smoothly back through tuck to dead hang'],
     formCues: ['Zero kicking or momentum flop', 'Keep chin tucked during inversion', 'Slow down at the bottom transition'],
     youtubeQuery: 'skin the cat strict form rings bar tutorial',
+    contraindications: ['shoulders', 'elbows'],
     altSwapIds: ["bl_german_hang", "ring_pelican_neg"],
     props: { barY: 18 },
     frames: [
@@ -2509,6 +2547,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Extend torso until horizontal facing down', 'Keep knees tucked tightly near chest', 'Hold rock-solid level back'],
     formCues: ['Avoid flaring ribs into excess arch', 'Squeeze scapulae gently protracted', 'Neutral downward gaze'],
     youtubeQuery: 'tuck back lever bar rings form tutorial',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["bl_skin_the_cat", "bl_adv_tuck"],
     props: { barY: 18 },
     frames: [
@@ -2565,6 +2604,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Slide thighs straight down to vertical (90°)', 'Keep shins tucked horizontally backward', 'Squeeze glutes flat'],
     formCues: ['Zero sway or lower-back sag', 'Keep head neutral looking slightly down', 'Straight arms throughout'],
     youtubeQuery: 'advanced tuck back lever flat back cues',
+    contraindications: ['elbows', 'shoulders'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -2620,6 +2660,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Shoot one leg dead flat horizontally', 'Keep tucked leg close to glute', 'Hold chest gently forward'],
     formCues: ['No lumbar hyperextension', 'Point toe cleanly', 'Keep elbows fully extended'],
     youtubeQuery: 'one leg back lever tutorial form',
+    contraindications: ['elbows', 'shoulders'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -2678,6 +2719,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Split legs into symmetrical wide straddle', 'Lower smoothly until completely horizontal', 'Hold quiet tension with PPT'],
     formCues: ['No arch dip in lower back', 'Locked knees and pointed toes', 'Stop before elbow tendon ache'],
     youtubeQuery: 'straddle back lever tutorial cues',
+    contraindications: ['elbows', 'shoulders'],
     props: { barY: 18 },
     frames: [
       frame(
@@ -2739,6 +2781,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Glue ankles together and point toes', 'Lower steadily until body matches ground plane', 'Maintain subtle hollow tension'],
     formCues: ['Zero banana arch', 'Straight locked elbows', 'Head aligned cleanly between arms'],
     youtubeQuery: 'full back lever clean form tutorial',
+    contraindications: ['elbows', 'shoulders', 'wrists'],
     altSwapIds: ["bl_straddle", "ring_pelican_neg"],
     props: {
       barY: 18,
@@ -2798,6 +2841,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Slowly uncurl elbows over 4–5 seconds', 'Keep hips extended as shoulders drop below bar', 'Finish under control into back lever / German hang'],
     formCues: ['Stop immediately at sharp elbow ache', 'No sudden drop into bottom hang', 'Maintain controlled grip wrap'],
     youtubeQuery: 'hefesto negative bar progression tendon safe form',
+    contraindications: ['elbows', 'shoulders', 'wrists'],
     altSwapIds: ["ring_pelican_neg", "bl_full"],
     props: { barY: 42 },
     frames: [
@@ -2852,6 +2896,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['No sagging lower back arch', 'Elbows rigidly locked', 'Keep breath steady and rhythmic'],
     neckSafetyCue: 'Mild overhead load; skip on cervical-safe days and perform dead-bug/hollow prep.',
     youtubeQuery: 'chest to wall handstand alignment hollow form',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_wall_heel_pull", "bar_hang_hollow"],
     props: {
@@ -2899,6 +2944,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Move strictly from wrists/shoulders—no kicking', 'Squeeze legs dead straight together', 'Keep gaze softly between palms'],
     neckSafetyCue: 'Keep neutral neck looking directly down; substitute hollow hang if neck is tight.',
     youtubeQuery: 'wall handstand heel pulls fingertip balance drill',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_wall_toe_pull", "hs_wall_chest"],
     props: {
@@ -2946,6 +2992,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Do not arch lower back to leave wall', 'Keep elbows locked 100%', 'Control tiny 2–5 cm floats'],
     neckSafetyCue: 'Use calm exits; skip inversion during acute cervical-safe sessions.',
     youtubeQuery: 'chest to wall toe pulls handstand balance drill',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_wall_heel_pull", "hs_kickup_drill"],
     props: {
@@ -2993,6 +3040,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Practice pirouette bail first for confidence', 'Keep shoulders stacked over wrists on catch', 'Aim for quiet effortless reps'],
     neckSafetyCue: 'Keep head between biceps, never craning straight forward.',
     youtubeQuery: 'handstand kick up consistency scissor drill',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_wall_chest", "hs_freestanding_hold"],
     props: {
@@ -3040,6 +3088,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep elbows rigidly locked', 'No wandering eyes—anchor gaze', 'Ribs softly knitted down'],
     neckSafetyCue: 'Maintain long neck looking softly between thumbs; avoid hyperextending.',
     youtubeQuery: 'freestanding handstand balance technique fingertips',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_parallettes_hold", "hs_wall_chest"],
     props: {
@@ -3086,6 +3135,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Move hips gently back as knees tuck', 'Never lose shoulder elevation', 'Breathe calmly through transitions'],
     neckSafetyCue: 'Avoid sudden neck shifts during leg folds; keep gaze fixed.',
     youtubeQuery: 'freestanding handstand shape changes tuck straddle stag',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_freestanding_hold", "hs_parallettes_hold"],
     props: {
@@ -3131,6 +3181,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep wrists completely neutral and solid', 'Zero elbow bending', 'Calm quiet holds'],
     neckSafetyCue: 'Easy on wrists; skip during cervical-safe programming.',
     youtubeQuery: 'parallettes handstand balance tutorial wrist control',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_freestanding_hold", "lsit_parallettes"],
     props: {
@@ -3196,6 +3247,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Supporting arm never bends', 'Keep hips square and level', 'Do not drop shoulder toward ear'],
     neckSafetyCue: 'High unilateral axial load—reserve for fresh full-intensity sessions only.',
     youtubeQuery: 'one arm handstand weight shifts straddle tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'bar_hang_hollow',
     altSwapIds: ["hs_shape_changes", "hs_freestanding_hold"],
     props: {
@@ -3247,6 +3299,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Sweep slightly back from bar on initiation', 'Explode hips/chest upward as fast as possible', 'Pull bar to lower chest/sternum level'],
     formCues: ['Zero wild knee-kip flailing', 'Reset to calm hang every rep', 'Keep shoulders packed safely'],
     youtubeQuery: 'explosive high chest to bar pull up muscle up progression',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["w_pullup", "mu_banded"],
     props: { barY: 18 },
     frames: [
@@ -3283,6 +3336,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower chest down touching the bar line', 'Allow hips to counter-balance slightly behind', 'Drive powerfully straight back to lockout'],
     formCues: ['No chicken-wing flared elbows', 'Depress shoulders firmly at top', 'Smooth full-range lockout'],
     youtubeQuery: 'straight bar dip muscle up form tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["ring_dip", "w_dip"],
     props: { barY: 56 },
     frames: [
@@ -3319,6 +3373,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower chest gently below bar line', 'Guide elbows backward and down smoothly for 4s', 'Arrive into controlled high hang beneath bar'],
     formCues: ['Both arms transition strictly evenly', 'No sudden drop into dead hang', 'Keep bar skimming chest'],
     youtubeQuery: 'bar muscle up slow transition negative tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_banded", "mu_straight_bar_dip"],
     props: { barY: 52 },
     frames: [
@@ -3364,6 +3419,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Explode up keeping bar close to chest', 'Snap head and chest forward over bar smoothly', 'Lock straight-bar dip cleanly at top'],
     formCues: ['Avoid asymmetric chicken-wing pull', 'Use lightest band that preserves strict form', 'Slow controlled negative down'],
     youtubeQuery: 'strict banded bar muscle up proper form',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_transition_neg", "mu_explosive_pullup"],
     props: {
       barY: 50,
@@ -3402,6 +3458,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Drive bar forcefully to lower chest', 'Simultaneously shoot shoulders forward over bar', 'Complete smooth straight-bar dip lockout'],
     formCues: ['Zero leg swing or knee hike', 'Symmetrical dual-arm transition', 'Pause 1s atop bar before descent'],
     youtubeQuery: 'strict bar muscle up no kip tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_banded", "mu_strict_reps"],
     props: { barY: 50 },
     frames: [
@@ -3437,6 +3494,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Smooth explosive pull to fast transition', 'Lock bar dip crisply overhead', 'Descend under tension and rebound cleanly'],
     formCues: ['Every rep hits dead-straight lockout', 'Zero chicken-winging', 'Minimal swing between reps'],
     youtubeQuery: 'multiple strict bar muscle up reps form',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_strict_single", "mu_weighted"],
     props: { barY: 50 },
     frames: [
@@ -3472,6 +3530,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Explode straight down through lats', 'Snap fast over transition into close support', 'Press out to locked top before lowering cleanly'],
     formCues: ['Zero pendulum swing from added load', 'Elbows track evenly back', 'Controlled lowering speed'],
     youtubeQuery: 'weighted bar muscle up strict technique',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_strict_reps", "w_pullup"],
     props: {
       barY: 50,
@@ -3510,6 +3569,8 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Pull steadily 3s to chest', 'Roll elbows back and shoulders over for 2s', 'Press straight out 3s to top support'],
     formCues: ['Pure strength—zero speed or swing', 'Smooth unbroken tempo', 'Preserve deep wrist flexion through pull'],
     youtubeQuery: 'slow false grip muscle up bar tutorial',
+    gripTag: 'false_grip',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["mu_strict_reps", "mu_weighted"],
     props: { barY: 50 },
     frames: [
@@ -3546,6 +3607,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Row chest all the way up toward bar', 'Squeeze shoulder blades hard together at top', 'Lower smoothly back to full elbow lockout'],
     formCues: ['Hips stay flat at shoulder level', 'Zero swinging kick', 'Full dead-straight bottom stretch'],
     youtubeQuery: 'tuck front lever rows strict form tutorial',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["ring_or_cable_row", "fl_row_adv_tuck"],
     props: { barY: 18 },
     frames: [
@@ -3594,6 +3656,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Pull elbows cleanly behind torso', 'Pause 1s near bar squeezing mid-back', 'Lower smoothly with locked-arm reset'],
     formCues: ['Avoid sagging hips into tuck', 'Equal pull left and right', 'Full scapular retraction top'],
     youtubeQuery: 'advanced tuck front lever rows form cues',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["w_pullup", "fl_ice_cream_maker"],
     props: { barY: 18 },
     frames: [
@@ -3642,6 +3705,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Depress shoulders first', 'Pull smoothly until chin clears bar', 'Control slow full descent every rep'],
     formCues: ['No chin jutting or kipping', 'Complete elbow extension bottom', 'Consistent tempo'],
     youtubeQuery: 'weighted pull up strict technique form',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["fl_row_adv_tuck", "mu_explosive_pullup"],
     props: {
       barY: 18,
@@ -3679,6 +3743,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Control descent over 2–3s', 'Pause briefly at comfortable bottom stretch', 'Press cleanly straight to full lockout'],
     formCues: ['Do not shrug shoulders at bottom', 'No violent rebound', 'Elbows never flare wide'],
     youtubeQuery: 'weighted dips strict form forward lean depth',
+    contraindications: ['shoulders', 'elbows'],
     altSwapIds: ["ring_dip", "mu_straight_bar_dip"],
     props: {
       barY: 58,
@@ -3732,6 +3797,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower chest cleanly to floor with 45° elbows', 'Pause lightly with zero hip sag', 'Press tall into rounded protraction top'],
     formCues: ['Keep glutes locked tight', 'Neutral head gaze just past fingers', 'Smooth controlled tempo'],
     youtubeQuery: 'weighted decline push up form scapular protraction',
+    contraindications: ['wrists', 'shoulders'],
     altSwapIds: ["ring_pushup_rto", "pseudo_planche_pushup"],
     props: { box: { x: 24, y: 76, w: 30, h: 26 } },
     frames: [
@@ -5053,6 +5119,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower rear knee straight toward floor softly', 'Hold 1s near bottom keeping tension', 'Drive cleanly back up through mid-foot'],
     formCues: ['Front knee tracks straight over toes', 'Hips stay level and square', 'Avoid bouncing rear knee off ground'],
     youtubeQuery: 'bulgarian split squat athletic form soccer strength',
+    contraindications: ['knees', 'lower_back'],
     altSwapIds: ["fb_iso_split_squat", "fb_lateral_bound"],
     props: {
       bench: { x: 38, y: 78, w: 30, h: 24 },
@@ -5112,6 +5179,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower whole plank forward smoothly 4–6s', 'Catch softly with hands when tension breaks', 'Push gently back up to kneeling reset'],
     formCues: ['Zero hip piking/hinging forward', 'Maintain straight ear-to-knee line', 'High hamstring injury-prevention ROI'],
     youtubeQuery: 'nordic hamstring curl eccentric form soccer prevention',
+    contraindications: ['hamstrings', 'knees'],
     altSwapIds: ["fb_bulgarian_split_squat"],
     frames: [
       frame(
@@ -5381,6 +5449,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lower straight body steadily over 4s to horizontal', 'Freeze parallel for 1s without sagging hips', 'Pull downward on bar to return smoothly overhead'],
     formCues: ['Zero elbow bending at sticking point', 'Keep neck aligned neutrally between biceps', 'Control momentum throughout'],
     youtubeQuery: 'front lever raise pull inverted hang to horizontal strict form',
+    contraindications: ['elbows', 'shoulders', 'lower_back'],
     altSwapIds: ["fl_full_pull", "sa_pulldown_straight_arm"],
     props: { barY: 18 },
     frames: [
@@ -5435,6 +5504,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Push bar forward/down while extending elbows to 0°', 'Freeze Adv. Tuck FL flat horizontal for 1s', 'Pull aggressively back up to chin-over-bar'],
     formCues: ['Zero hip flop below shoulder line', 'Hit true 0° lockout on every extension', 'Reset cleanly between reps'],
     youtubeQuery: 'ice cream maker front lever exercise tutorial strict form',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["fl_row_adv_tuck", "fl_raise_pull"],
     props: { barY: 18 },
     frames: [
@@ -5484,6 +5554,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Press straight arms down against bar tension', 'Lock quads, point toes, crush glutes flat (PPT)', 'Hold calm full horizontal silhouette'],
     formCues: ['Avoid sagging ribs or relying on hip sling bounce', 'Track hold strictly with level hips', 'Drop band thickness gradually across phases'],
     youtubeQuery: 'band assisted full front lever hold placement form',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["fl_half_lay", "fl_straddle"],
     props: {
       barY: 18,
@@ -5542,6 +5613,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Lean shoulders past wrists until toes lighten', 'Float tucked knees straight upward to shoulder line', 'Pause 2s motionless, lower softly to tiptoes'],
     formCues: ['Zero jump takeoff or hip kick', 'Elbows remain rigidly straight', 'Dome upper back through every rep'],
     youtubeQuery: 'planche lean to tuck planche press parallettes tutorial',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ["pl_tuck", "pl_planche_lean"],
     props: {
       parallettes: { leftX: 84 },
@@ -5600,6 +5672,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Drive straight arms upward smoothly to vertical above shoulders', 'Reach tall into gentle protraction for 2s', 'Lower under strict 3s control to full stretch'],
     formCues: ['Zero elbow bending to cheat load', 'Never arch lower back off bench', 'Prioritize straight-arm deltoid/biceps-tendon tension'],
     youtubeQuery: 'zanetti press planche dumbbell raise straight arm form',
+    contraindications: ['elbows', 'shoulders'],
     altSwapIds: ["pl_planche_lean", "scapula_pushup"],
     props: { bench: { x: 38, y: 76, w: 48, h: 26 }, dumbbell: true },
     frames: [
@@ -5656,6 +5729,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Zero jump takeoff or knee bend', 'Elbows remain rigidly straight throughout', 'Keep gaze softly between thumbs'],
     neckSafetyCue: 'Mild inversion load; substitute seated straddle compression on cervical-safe days.',
     youtubeQuery: 'band assisted straddle press handstand liftoff tutorial',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'lsit_parallettes',
     altSwapIds: ["press_wall_tiptoe_float", "press_box_straddle_press"],
     props: {
@@ -5777,6 +5851,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep wrists strictly neutral stacked over forearms', 'Avoid flaring elbows or arching lower back', 'Control every lowering phase over 3s'],
     neckSafetyCue: 'Keep neutral neck looking back at box; never drop past active shoulder depth.',
     youtubeQuery: 'parallette deficit elevated box pike push up form',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ["hspu_pike_elevated", "hspu_wall_eccentric"],
     props: { parallettes: { leftX: 94 }, box: { x: 28, y: 74, w: 30, h: 28 } },
@@ -6219,6 +6294,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Zero hip pike or lumbar break', 'Keep weight strictly off cervical spine', 'Control bottom hover cleanly'],
     neckSafetyCue: 'Weight rests strictly on upper traps/scapulae—never compress cervical spine.',
     youtubeQuery: 'dragon flag negative strict straight body bench tutorial',
+    contraindications: ['lower_back', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'hollow_body_rock',
     altSwapIds: ['hollow_body_rock', 'fl_adv_tuck'],
     props: {
@@ -6266,6 +6342,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     executionCues: ['Bend elbows backward lowering chest straight down', 'Hold 1s clear of handles keeping knees high', 'Drive back up into rounded protraction dome'],
     formCues: ['Never let toes touch floor between reps', 'Keep forward lean steady bottom-to-top', 'Controlled lowering speed'],
     youtubeQuery: 'tuck planche push up parallettes strict form',
+    contraindications: ['wrists', 'elbows', 'shoulders'],
     altSwapIds: ['pseudo_planche_pushup', 'pl_tuck_press'],
     props: {
       parallettes: { leftX: 84 },
@@ -6321,6 +6398,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Keep elbows 45° tucked inside wrists', 'Avoid snapping band off bottom', 'Maintain hollow line throughout'],
     neckSafetyCue: 'Mild inverted axial load—swap to DB OHP on cervical-safe days.',
     youtubeQuery: 'band assisted wall handstand push up setup form',
+    contraindications: ['wrists', 'shoulders', 'neck_c5c7'],
     cervicalSafeSwapId: 'db_overhead_press',
     altSwapIds: ['hspu_wall_partial', 'hspu_wall_eccentric'],
     props: {
@@ -6415,6 +6493,7 @@ export const EXERCISE_DB: Record<string, ExerciseDef> = {
     formCues: ['Never bend knees during descent', 'Use ultra-light load only (5–10% BW)', 'Stop short of sharp nerve pull'],
     neckSafetyCue: 'Zero heavy loading; tuck chin gently smoothly without forcing bottom depth.',
     youtubeQuery: 'light jefferson curl segmental spine hamstring mobility tutorial',
+    contraindications: ['lower_back', 'hamstrings', 'neck_c5c7'],
     cervicalSafeSwapId: 'mob_pike_compression',
     altSwapIds: ['mob_pike_compression', 'mob_pancake_stretch'],
     props: {

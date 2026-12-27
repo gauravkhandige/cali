@@ -1,19 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultState, DEFAULT_DAY_SCHEDULE } from '../../data/defaults';
+import {
+  CURATED_TRACKS,
+  createDefaultState,
+  DEFAULT_DAY_SCHEDULE,
+} from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import { SKILL_LADDER_ORDER } from '../../data/skillLadders';
 import {
   analyzeWeeklySchedule,
+  applyCuratedTrack,
+  buildSkillClimbSeries,
   buildWaveChartSeries,
   computeConsistencyHeatmap,
   computeCurrentStreak,
   computeWeeklyLoadMap,
   formatWorkoutSummaryText,
   getEffectiveGtgTarget,
+  getExerciseBestLabel,
   getLateralSwaps,
+  getNextCycleRecommendation,
   getSessionFeedbackSuggestion,
+  getSkillCoachingStatus,
   getSkillPrerequisites,
   graduateSkill,
+  holdIncrementSeconds,
 } from '../analytics';
 import { compileProgram } from '../programCompiler';
 import type { DayIndex, DaySlotType, IntensityMode, SessionFeedback } from '../../types/training';
@@ -328,5 +338,327 @@ describe('analytics', () => {
       }
       expect(getLateralSwaps('nonexistent_id')).toEqual([]);
     });
+
+    it('filters getLateralSwaps by equipmentAvailable (0 ring swaps when rings excluded)', () => {
+      const noRings = DEFAULT_ATHLETE_PROFILE_NO_RINGS();
+      for (const id of Object.keys(EXERCISE_DB)) {
+        const swaps = getLateralSwaps(id, noRings);
+        for (const swapId of swaps) {
+          expect(
+            EXERCISE_DB[swapId].equipment.includes('rings'),
+            `${id} leaked ring swap ${swapId}`
+          ).toBe(false);
+        }
+      }
+
+      // Direct ring exercise swap returns only non-ring swaps when rings excluded
+      const ringDipNoRings = getLateralSwaps('ring_dip', noRings);
+      expect(ringDipNoRings.every((id) => !EXERCISE_DB[id].equipment.includes('rings'))).toBe(true);
+      const ringDipWithRings = getLateralSwaps('ring_dip', [...noRings, 'rings']);
+      expect(ringDipWithRings.length).toBeGreaterThanOrEqual(ringDipNoRings.length);
+
+      // Minimal gear filter enforces floor/wall/bar only
+      const minimalGear: Array<'floor' | 'wall' | 'bar'> = ['floor', 'wall', 'bar'];
+      const allowed = new Set(['floor', 'wall', 'bar', 'none']);
+      for (const id of Object.keys(EXERCISE_DB)) {
+        for (const swapId of getLateralSwaps(id, minimalGear)) {
+          expect(
+            EXERCISE_DB[swapId].equipment.every((tag) => allowed.has(tag)),
+            `${id} leaked unavailable gear swap ${swapId}`
+          ).toBe(true);
+        }
+      }
+    });
+  });
+
+  describe('holdIncrementSeconds', () => {
+    it('clamps progression step cleanly between 1s and 5s', () => {
+      expect(holdIncrementSeconds(Number.NaN)).toBe(1);
+      expect(holdIncrementSeconds(-10)).toBe(1);
+      expect(holdIncrementSeconds(0)).toBe(1);
+      expect(holdIncrementSeconds(8)).toBe(1);
+      expect(holdIncrementSeconds(20)).toBe(2);
+      expect(holdIncrementSeconds(35)).toBe(4);
+      expect(holdIncrementSeconds(50)).toBe(5);
+      expect(holdIncrementSeconds(120)).toBe(5);
+    });
+  });
+
+  describe('getSkillCoachingStatus', () => {
+    it('covers all 5 coaching states: fatigued, stalled (history & sessions), ready, progressing, and baseline', () => {
+      const today = '2026-12-27';
+
+      // baseline (no PR, not ready, low feedback)
+      const base = createDefaultState(today);
+      base.profile.evaluations.front_lever = {
+        skillId: 'front_lever',
+        currentRung: 2,
+        maxHoldSec: 6,
+        cleanForm: true,
+        readyToGraduate: false,
+        evaluatedAt: '2026-11-01',
+      };
+      base.evaluationHistory = [];
+      const baselineRes = getSkillCoachingStatus('front_lever', base, today);
+      expect(baselineRes.status).toBe('baseline');
+      expect(baselineRes.holdIncrementSec).toBe(1);
+      expect(baselineRes.reason.length).toBeGreaterThan(0);
+
+      // progressing (PR in trailing 14d)
+      const progressing = structuredClone(base);
+      progressing.evaluationHistory = [
+        {
+          id: 'pr1',
+          skillId: 'front_lever',
+          rung: 2,
+          maxHoldSec: 8,
+          dateKey: '2026-12-20',
+          isPR: true,
+        },
+      ];
+      expect(getSkillCoachingStatus('front_lever', progressing, today).status).toBe('progressing');
+
+      // ready (readyToGraduate gate met)
+      const ready = structuredClone(base);
+      ready.profile.evaluations.front_lever = {
+        ...ready.profile.evaluations.front_lever!,
+        readyToGraduate: true,
+      };
+      expect(getSkillCoachingStatus('front_lever', ready, today).status).toBe('ready');
+
+      // stalled via 3+ flat non-PR evaluationHistory entries
+      const stalledHistory = structuredClone(base);
+      stalledHistory.evaluationHistory = [
+        { id: 'e1', skillId: 'front_lever', rung: 2, maxHoldSec: 6, dateKey: '2026-12-10', isPR: false },
+        { id: 'e2', skillId: 'front_lever', rung: 2, maxHoldSec: 6, dateKey: '2026-12-17', isPR: false },
+        { id: 'e3', skillId: 'front_lever', rung: 2, maxHoldSec: 6, dateKey: '2026-12-24', isPR: false },
+      ];
+      expect(getSkillCoachingStatus('front_lever', stalledHistory, today).status).toBe('stalled');
+
+      // stalled via 3+ completed skill sessions after latest PR
+      const stalledSessions = structuredClone(progressing);
+      for (const dateKey of ['2026-12-22', '2026-12-24', '2026-12-26']) {
+        stalledSessions.workoutLogs[dateKey] = {
+          dateKey,
+          slotType: 'sa_a',
+          completed: true,
+          sets: {
+            rx1: [
+              {
+                exerciseId: 'fl_tuck',
+                prescriptionId: 'rx1',
+                setIndex: 0,
+                completed: true,
+                timestampMs: 1,
+              },
+            ],
+          },
+          updatedAtMs: 1,
+        };
+      }
+      expect(getSkillCoachingStatus('front_lever', stalledSessions, today).status).toBe('stalled');
+
+      // fatigued takes precedence when 2+ of last 3 feedback logs are too_hard/tight
+      const fatigued = structuredClone(ready);
+      fatigued.workoutLogs = {
+        '2026-12-24': {
+          dateKey: '2026-12-24',
+          slotType: 'sa_a',
+          completed: true,
+          sessionFeedback: 'too_hard',
+          sets: {},
+          updatedAtMs: 1,
+        },
+        '2026-12-25': {
+          dateKey: '2026-12-25',
+          slotType: 'ba_a',
+          completed: true,
+          sessionFeedback: 'dialed_in',
+          sets: {},
+          updatedAtMs: 2,
+        },
+        '2026-12-26': {
+          dateKey: '2026-12-26',
+          slotType: 'sa_b',
+          completed: true,
+          sessionFeedback: 'tight',
+          sets: {},
+          updatedAtMs: 3,
+        },
+      };
+      expect(getSkillCoachingStatus('front_lever', fatigued, today).status).toBe('fatigued');
+    });
+  });
+
+  describe('buildSkillClimbSeries', () => {
+    it('returns monotonic high-water rungs, merges same-day entries, and handles empty state', () => {
+      const empty = createDefaultState('2026-12-27');
+      delete empty.profile.evaluations.planche;
+      empty.evaluationHistory = [];
+      expect(buildSkillClimbSeries(empty, 'planche')).toEqual([]);
+
+      const state = createDefaultState('2026-12-27');
+      state.profile.evaluations.planche = {
+        skillId: 'planche',
+        currentRung: 2, // temporary regression below earlier rung 3
+        maxHoldSec: 10,
+        evaluatedAt: '2026-12-20',
+      };
+      state.evaluationHistory = [
+        { id: 'h1', skillId: 'planche', rung: 1, maxHoldSec: 8, dateKey: '2026-12-01', isPR: true },
+        { id: 'h2', skillId: 'planche', rung: 3, maxHoldSec: 6, dateKey: '2026-12-10', isPR: true },
+        { id: 'h3', skillId: 'planche', rung: 2, maxHoldSec: 12, dateKey: '2026-12-10', isPR: false },
+        { id: 'h4', skillId: 'front_lever', rung: 5, maxHoldSec: 10, dateKey: '2026-12-12', isPR: true },
+      ];
+
+      const series = buildSkillClimbSeries(state, 'planche');
+      expect(series).toHaveLength(3);
+      expect(series.map((p) => p.dateKey)).toEqual(['2026-12-01', '2026-12-10', '2026-12-20']);
+      expect(series.map((p) => p.rung)).toEqual([1, 3, 3]);
+      expect(series[0].met).toBe(true);
+      expect(series[1].met).toBe(true);
+      for (let i = 1; i < series.length; i++) {
+        expect(series[i].rung).toBeGreaterThanOrEqual(series[i - 1].rung);
+      }
+    });
+  });
+
+  describe('getExerciseBestLabel', () => {
+    it('isolates skill PRs strictly by rung and maps weighted/benchmark fallbacks', () => {
+      const state = createDefaultState('2026-12-27');
+      state.profile.evaluations.front_lever = {
+        skillId: 'front_lever',
+        currentRung: 2,
+        maxHoldSec: 12,
+        evaluatedAt: '2026-12-27',
+      };
+      state.evaluationHistory = [
+        { id: 'fl_r2', skillId: 'front_lever', rung: 2, maxHoldSec: 15, dateKey: '2026-12-20', isPR: true },
+      ];
+
+      // Same rung (fl_adv_tuck is R2) gets PR; neighboring rungs (fl_tuck R1, fl_one_leg R3) must NOT leak R2 PR
+      expect(EXERCISE_DB.fl_tuck.rung).toBe(1);
+      expect(EXERCISE_DB.fl_adv_tuck.rung).toBe(2);
+      expect(EXERCISE_DB.fl_one_leg.rung).toBe(3);
+      expect(getExerciseBestLabel('fl_adv_tuck', state)).toBe('Best: 15s');
+      expect(getExerciseBestLabel('fl_tuck', state)).toBeNull();
+      expect(getExerciseBestLabel('fl_one_leg', state)).toBeNull();
+
+      // Weighted direct benchmark mappings
+      expect(getExerciseBestLabel('w_pullup', state)).toBe('Best: +15kg × 6');
+      expect(getExerciseBestLabel('w_dip', state)).toBe('Best: +15kg × 6');
+      expect(getExerciseBestLabel('w_decline_pushup', state)).toBe('Best: +20kg');
+
+      // Exercise-specific fallback (maxReps takes precedence; falls back to catch rate when unlogged) and nonexistent ID
+      expect(getExerciseBestLabel('hs_kickup_drill', state)).toBe('Best: 4 reps');
+      const noRepsState = structuredClone(state);
+      delete noRepsState.profile.evaluations.handstand?.maxReps;
+      expect(getExerciseBestLabel('hs_kickup_drill', noRepsState)).toBe('Best: 75% catch');
+      expect(getExerciseBestLabel('nonexistent_id', state)).toBeNull();
+    });
+  });
+
+  describe('getNextCycleRecommendation', () => {
+    it('returns valid next-cycle recommendations across all 5 primary goals and appends minimal-gear note', () => {
+      const goals: Array<'hspu' | 'press_hs' | 'front_lever' | 'planche' | 'muscle_up'> = [
+        'hspu',
+        'press_hs',
+        'front_lever',
+        'planche',
+        'muscle_up',
+      ];
+      const trackIds = new Set(CURATED_TRACKS.map((t) => t.id));
+
+      for (const goal of goals) {
+        const state = createDefaultState('2026-12-27');
+        state.profile.primaryGoal = goal;
+        const rec = getNextCycleRecommendation(state);
+        expect(rec.title.trim().length).toBeGreaterThan(0);
+        expect(rec.detail.trim().length).toBeGreaterThan(0);
+        expect(trackIds.has(rec.suggestedTrackId)).toBe(true);
+        expect(goals).toContain(rec.suggestedPrimaryGoal);
+      }
+
+      const hspuLowPress = createDefaultState('2026-12-27');
+      hspuLowPress.profile.primaryGoal = 'hspu';
+      hspuLowPress.profile.evaluations.press_hs = {
+        skillId: 'press_hs',
+        currentRung: 1,
+        evaluatedAt: '2026-12-27',
+      };
+      expect(getNextCycleRecommendation(hspuLowPress).suggestedTrackId).toBe('press_hs_balance');
+
+      const hspuHighPressPlanche = createDefaultState('2026-12-27');
+      hspuHighPressPlanche.profile.primaryGoal = 'hspu';
+      hspuHighPressPlanche.profile.evaluations.press_hs = {
+        skillId: 'press_hs',
+        currentRung: 5,
+        evaluatedAt: '2026-12-27',
+      };
+      hspuHighPressPlanche.profile.evaluations.planche = {
+        skillId: 'planche',
+        currentRung: 5,
+        evaluatedAt: '2026-12-27',
+      };
+      hspuHighPressPlanche.profile.equipmentAvailable = ['floor', 'wall', 'bar'];
+      const rec = getNextCycleRecommendation(hspuHighPressPlanche);
+      expect(rec.suggestedTrackId).toBe('front_lever_mu');
+      expect(rec.detail).toContain('floor/wall/bar');
+    });
+  });
+
+  describe('applyCuratedTrack', () => {
+    it('applies curated tracks non-destructively, preserving logs, PRs, pins, and explicit secondaryGoal: null', () => {
+      const state = createDefaultState('2026-12-27');
+      state.workoutLogs['2026-12-26'] = {
+        dateKey: '2026-12-26',
+        slotType: 'sa_a',
+        completed: true,
+        sets: {},
+        updatedAtMs: 1,
+      };
+      state.gtgLogs['2026-12-26'] = [
+        { id: 'g1', itemId: 'gtg_pl', exerciseId: 'pl_tuck', dateKey: '2026-12-26', timestampMs: 1 },
+      ];
+      state.evaluationHistory = [
+        { id: 'pr1', skillId: 'hspu', rung: 2, maxReps: 6, dateKey: '2026-12-20', isPR: true },
+      ];
+      state.pinnedExerciseIds = ['fl_tuck', 'w_pullup'];
+      state.tempDayOverrides = { '2026-12-27': 'ba_a' };
+
+      const pressBalance = CURATED_TRACKS.find((t) => t.id === 'press_hs_balance')!;
+      const updated = applyCuratedTrack(state, pressBalance);
+
+      // Original state unmutated
+      expect(state.profile.primaryGoal).toBe('hspu');
+      expect(state.profile.secondaryGoal).toBe('press_hs');
+
+      // Track applied with explicit null secondaryGoal preserved
+      expect(updated.profile.primaryGoal).toBe('press_hs');
+      expect(updated.profile.secondaryGoal).toBeNull();
+      expect(updated.profile.goals.press_hs.role).toBe('primary');
+      expect(updated.profile.goals.handstand.role).toBe('secondary');
+
+      // Logs, PRs, evaluations, pins, and tempDayOverrides preserved
+      expect(updated.workoutLogs).toBe(state.workoutLogs);
+      expect(updated.gtgLogs).toBe(state.gtgLogs);
+      expect(updated.profile.evaluations).toBe(state.profile.evaluations);
+      expect(updated.evaluationHistory).toBe(state.evaluationHistory);
+      expect(updated.pinnedExerciseIds).toBe(state.pinnedExerciseIds);
+      expect(updated.tempDayOverrides).toBe(state.tempDayOverrides);
+
+      // Equipment & schedule overrides honored
+      const minimal = CURATED_TRACKS.find((t) => t.id === 'minimal_gear')!;
+      const minUpdated = applyCuratedTrack(updated, minimal);
+      expect(minUpdated.profile.equipmentAvailable).toEqual(['floor', 'wall', 'bar']);
+
+      const inSeason = CURATED_TRACKS.find((t) => t.id === 'in_season_football')!;
+      const seasonUpdated = applyCuratedTrack(minUpdated, inSeason);
+      expect(seasonUpdated.dayScheduleOverride).toEqual(inSeason.scheduleOverride);
+    });
   });
 });
+
+function DEFAULT_ATHLETE_PROFILE_NO_RINGS() {
+  return createDefaultState('2026-12-27').profile.equipmentAvailable.filter((e) => e !== 'rings');
+}

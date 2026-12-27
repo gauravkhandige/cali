@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  Bookmark,
   Check,
   ChevronDown,
   ChevronUp,
@@ -57,6 +58,9 @@ export interface ExerciseModalProps {
   setLogInfo?: ExerciseSetLogInfo;
   onSwapCervicalSafe?: () => void;
   cervicalSwapName?: string;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
+  returnLabel?: string;
 }
 
 const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
@@ -85,6 +89,23 @@ const EQUIPMENT_LABELS: Record<EquipmentTag, string> = {
   dumbbell: 'Dumbbell',
   none: 'Bodyweight',
 };
+
+const CONTRAINDICATION_LABELS: Record<string, string> = {
+  wrists: 'Wrists',
+  elbows: 'Elbows',
+  shoulders: 'Shoulders',
+  neck_c5c7: 'C5–C7',
+  lower_back: 'Lower Back',
+  hamstrings: 'Hamstrings',
+  knees: 'Knees',
+};
+
+function formatContraindication(tag: string): string {
+  return (
+    CONTRAINDICATION_LABELS[tag] ??
+    tag.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
+  );
+}
 
 const ACCENT_BADGE_CLASS: Record<DiagramAccent, string> = {
   sa: 'border-sa/40 bg-sa/12 text-sa',
@@ -152,6 +173,9 @@ export function ExerciseModal({
   setLogInfo,
   onSwapCervicalSafe,
   cervicalSwapName,
+  isPinned = false,
+  onTogglePin,
+  returnLabel,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -224,6 +248,43 @@ export function ExerciseModal({
   );
   const hasSetLogger = Boolean(setLogInfo && setLogInfo.totalSets > 0);
   const completedSetSet = new Set(setLogInfo?.completedIndices ?? []);
+  const hasFalseGrip = exercise.gripTag === 'false_grip';
+  const contraindications = exercise.contraindications ?? [];
+  const hasLoadMetaRow = hasFalseGrip || contraindications.length > 0;
+
+  const headerActions = (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {onTogglePin && (
+        <button
+          type="button"
+          onClick={onTogglePin}
+          aria-pressed={isPinned}
+          aria-label={isPinned ? 'Unpin exercise' : 'Pin exercise'}
+          title={isPinned ? 'Pinned in Library' : 'Pin to Library'}
+          className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition active:scale-[0.96] ${
+            isPinned
+              ? 'border-deload/50 bg-deload/15 text-deload'
+              : 'border-border-dim bg-surface-raised text-ink-muted hover:text-ink'
+          }`}
+        >
+          <Bookmark
+            className={`h-4.5 w-4.5 ${isPinned ? 'fill-deload' : ''}`}
+            strokeWidth={2}
+          />
+        </button>
+      )}
+      <button
+        ref={closeBtnRef}
+        type="button"
+        onClick={onClose}
+        aria-label={returnLabel ?? 'Close exercise modal'}
+        title={returnLabel ?? 'Close'}
+        className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border-dim bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.96]"
+      >
+        <X className="h-4.5 w-4.5" strokeWidth={2} />
+      </button>
+    </div>
+  );
 
   return (
     <div
@@ -241,52 +302,93 @@ export function ExerciseModal({
         {/* Pinned modal header */}
         <div className="shrink-0 rounded-t-2xl border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h2 className="text-[17px] font-bold leading-snug tracking-tight text-ink">
-                {exercise.name}
-              </h2>
-              <p className="mt-0.5 text-xs leading-snug text-ink-muted">
-                {exercise.defaultCue}
-              </p>
+          {returnLabel ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-ink-muted transition hover:text-sa active:scale-[0.98]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                  <span>{returnLabel}</span>
+                </button>
+                {headerActions}
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-[17px] font-bold leading-snug tracking-tight text-ink">
+                  {exercise.name}
+                </h2>
+                <p className="mt-0.5 text-xs leading-snug text-ink-muted">
+                  {exercise.defaultCue}
+                </p>
+              </div>
             </div>
-            <button
-              ref={closeBtnRef}
-              type="button"
-              onClick={onClose}
-              aria-label="Close exercise modal"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border-dim bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.96]"
-            >
-              <X className="h-4.5 w-4.5" strokeWidth={2} />
-            </button>
-          </div>
+          ) : (
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-[17px] font-bold leading-snug tracking-tight text-ink">
+                  {exercise.name}
+                </h2>
+                <p className="mt-0.5 text-xs leading-snug text-ink-muted">
+                  {exercise.defaultCue}
+                </p>
+              </div>
+              {headerActions}
+            </div>
+          )}
         </div>
 
         {/* Scrollable sheet body */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {/* Badges */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${badgeClass}`}
-            >
-              {CATEGORY_LABELS[exercise.category]}
-            </span>
-            {exercise.methodologyTag && (
-              <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 text-xs font-semibold text-ink">
-                {exercise.methodologyTag}
-              </span>
-            )}
-            <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wide text-ink-muted">
-              {isIso ? 'Isometric' : 'Dynamic'}
-            </span>
-            {exercise.equipment.map((eq) => (
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span
-                key={eq}
-                className="rounded-md border border-border-dim bg-canvas px-2 py-0.5 text-xs font-medium text-ink-dim"
+                className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${badgeClass}`}
               >
-                {EQUIPMENT_LABELS[eq]}
+                {CATEGORY_LABELS[exercise.category]}
               </span>
-            ))}
+              {exercise.methodologyTag && (
+                <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 text-xs font-semibold text-ink">
+                  {exercise.methodologyTag}
+                </span>
+              )}
+              <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                {isIso ? 'Isometric' : 'Dynamic'}
+              </span>
+              {exercise.equipment.map((eq) => (
+                <span
+                  key={eq}
+                  className="rounded-md border border-border-dim bg-canvas px-2 py-0.5 text-xs font-medium text-ink-dim"
+                >
+                  {EQUIPMENT_LABELS[eq]}
+                </span>
+              ))}
+            </div>
+
+            {hasLoadMetaRow && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {hasFalseGrip && (
+                  <span className="rounded-md border border-sa/30 bg-sa/10 px-2 py-0.5 text-xs font-semibold text-sa">
+                    False Grip
+                  </span>
+                )}
+                {contraindications.length > 0 && (
+                  <>
+                    <span className="font-mono text-xs text-ink-dim">Load:</span>
+                    {contraindications.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-md border border-deload/25 bg-deload/8 px-2 py-0.5 text-xs font-medium text-ink-muted"
+                      >
+                        {formatContraindication(tag)}
+                      </span>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Interactive 2-frame / animated biomechanical diagram */}

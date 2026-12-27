@@ -2,14 +2,20 @@ import { EXERCISE_DB } from '../data/exerciseDb';
 import { getLadderRung } from '../data/skillLadders';
 import type {
   AthleteProfile,
+  ClimbPoint,
+  CoachingStatus,
   CompiledProgram,
+  CuratedTrack,
+  CuratedTrackId,
   DayIndex,
   DaySlotType,
   DayWorkoutLog,
+  EquipmentTag,
   GtGSkillItem,
   HeatmapDay,
   IntensityMode,
   PersistedState,
+  PrimaryGoalId,
   ScheduleWarning,
   SessionFeedback,
   SkillId,
@@ -20,7 +26,7 @@ import type {
   WorkoutDayPlan,
 } from '../types/training';
 import { DAY_NAMES_SHORT, getLocalDateKey } from '../utils/dateUtils';
-import { calculatePrilepin } from './prilepin';
+import { calculatePrilepin, evaluateReadiness } from './prilepin';
 
 const ALL_DAYS: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -1132,21 +1138,538 @@ export function formatWorkoutSummaryText(
 
 /**
  * Returns deduped, verified lateral/equipment and cervical-safe swap IDs for an exercise.
+ * When `equipmentAvailable` is provided, excludes swaps requiring unowned equipment.
  */
-export function getLateralSwaps(exerciseId: string): string[] {
+export function getLateralSwaps(
+  exerciseId: string,
+  equipmentAvailable?: EquipmentTag[]
+): string[] {
   const def = EXERCISE_DB[exerciseId];
   if (!def) return [];
   const candidates = [
     ...(def.altSwapIds ?? []),
     ...(def.cervicalSafeSwapId ? [def.cervicalSafeSwapId] : []),
   ];
+  const availableSet =
+    equipmentAvailable !== undefined
+      ? new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor'])
+      : null;
   const seen = new Set<string>([exerciseId]);
   const out: string[] = [];
   for (const id of candidates) {
-    if (!seen.has(id) && EXERCISE_DB[id]) {
-      seen.add(id);
-      out.push(id);
+    const candidateDef = EXERCISE_DB[id];
+    if (!candidateDef || seen.has(id)) continue;
+    if (availableSet && !candidateDef.equipment.every((tag) => availableSet.has(tag))) {
+      continue;
     }
+    seen.add(id);
+    out.push(id);
   }
   return out;
+}
+
+/**
+ * Deterministic isometric hold progression step (1s on short holds up to 5s on 50s+ holds).
+ */
+export function holdIncrementSeconds(maxHoldSec: number): number {
+  const safe = Number.isFinite(maxHoldSec) ? Math.max(0, maxHoldSec) : 0;
+  return Math.max(1, Math.min(5, Math.round(safe / 10)));
+}
+
+/**
+ * Deterministic double-progression coaching status combining recent session feedback,
+ * evaluationHistory PRs/stalls, and Prilepin readiness gates.
+ */
+export function getSkillCoachingStatus(
+  skillId: SkillId,
+  state: PersistedState,
+  todayDateKey?: string
+): { status: CoachingStatus; reason: string; holdIncrementSec: number } {
+  const today = todayDateKey ?? state.lastOpenedDateKey ?? getLocalDateKey();
+  const ev = state.profile.evaluations[skillId];
+  const currentRung = clamp(Math.round(ev?.currentRung ?? 0), 0, 7);
+  const rungData = getLadderRung(skillId, currentRung);
+  const holdIncrementSec = holdIncrementSeconds(ev?.maxHoldSec ?? 0);
+  const readiness = evaluateReadiness(
+    skillId,
+    currentRung,
+    ev?.maxHoldSec,
+    ev?.maxReps,
+    state.profile.benchmarks
+  );
+
+  // 1. Fatigue guard: 2+ of the 3 most recent feedback-tagged sessions rated too_hard/tight
+  const recentFeedbacks = Object.values(state.workoutLogs)
+    .filter(
+      (log) =>
+        log.sessionFeedback !== undefined &&
+        (!todayDateKey || log.dateKey <= today)
+    )
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.updatedAtMs - a.updatedAtMs)
+    .slice(0, 3)
+    .map((log) => log.sessionFeedback);
+  const hardOrTightCount = recentFeedbacks.filter(
+    (fb) => fb === 'too_hard' || fb === 'tight'
+  ).length;
+  if (hardOrTightCount >= 2) {
+    return {
+      status: 'fatigued',
+      reason: `${hardOrTightCount} of last ${recentFeedbacks.length} sessions rated Too Hard/Tight — trim volume or hold steady.`,
+      holdIncrementSec,
+    };
+  }
+
+  // Sort evaluation history newest first for stall & recent PR checks
+  const skillHistory = (state.evaluationHistory ?? [])
+    .filter((entry) => entry.skillId === skillId && (!todayDateKey || entry.dateKey <= today))
+    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+  // 2a. Stall check on 3+ consecutive non-PR evaluation entries with zero rung/hold/rep gain
+  if (skillHistory.length >= 3) {
+    const last3 = skillHistory.slice(0, 3);
+    const hasPr = last3.some((entry) => entry.isPR);
+    const gained =
+      last3[0].rung > last3[2].rung ||
+      (last3[0].maxHoldSec ?? 0) > (last3[2].maxHoldSec ?? 0) ||
+      (last3[0].maxReps ?? 0) > (last3[2].maxReps ?? 0);
+    if (!hasPr && !gained) {
+      return {
+        status: 'stalled',
+        reason: rungData?.isIsometric
+          ? `No PR across last 3 tests — hold steady or add micro +${holdIncrementSec}s step.`
+          : 'No PR across last 3 tests — adjust band assistance or drop 1 rep target.',
+        holdIncrementSec,
+      };
+    }
+  }
+
+  // 3. Ready gate check
+  if (readiness.readyToGraduate || ev?.readyToGraduate === true) {
+    return {
+      status: 'ready',
+      reason: readiness.readyToGraduate
+        ? readiness.nextTargetLabel
+        : `Ready to advance past R${currentRung}.`,
+      holdIncrementSec,
+    };
+  }
+
+  // 2b. Stall check via 3+ completed workout sessions exercising this skill since the latest PR
+  const latestPr = skillHistory.find((entry) => entry.isPR);
+  const completedSkillSessions = Object.values(state.workoutLogs).filter((log) => {
+    if (!log.completed) return false;
+    if (todayDateKey && log.dateKey > today) return false;
+    if (latestPr && log.dateKey <= latestPr.dateKey) return false;
+    return Object.values(log.sets).some((setList) =>
+      setList.some((s) => s.completed && EXERCISE_DB[s.exerciseId]?.skillId === skillId)
+    );
+  });
+  if (completedSkillSessions.length >= 3) {
+    return {
+      status: 'stalled',
+      reason: `${completedSkillSessions.length} completed sessions without a logged PR — re-test or adjust leverage.`,
+      holdIncrementSec,
+    };
+  }
+
+  // 4. Progressing: PR recorded within the trailing 14 days
+  const cutoff14d = shiftDateKey(today, -14);
+  if (latestPr && latestPr.dateKey >= cutoff14d && latestPr.dateKey <= today) {
+    const metric =
+      latestPr.maxHoldSec !== undefined
+        ? `${latestPr.maxHoldSec}s`
+        : latestPr.maxReps !== undefined
+          ? `${latestPr.maxReps} ${latestPr.maxReps === 1 ? 'rep' : 'reps'}`
+          : `R${latestPr.rung}`;
+    return {
+      status: 'progressing',
+      reason: rungData?.isIsometric
+        ? `PR (${metric}) on ${latestPr.dateKey} — next +${holdIncrementSec}s step.`
+        : `PR (${metric}) on ${latestPr.dateKey} — keep riding the wave.`,
+      holdIncrementSec,
+    };
+  }
+
+  // 5. Baseline fallback
+  return {
+    status: 'baseline',
+    reason:
+      ev?.maxHoldSec !== undefined || ev?.maxReps !== undefined
+        ? rungData?.isIsometric
+          ? `${readiness.nextTargetLabel} · step +${holdIncrementSec}s`
+          : readiness.nextTargetLabel
+        : `R${currentRung} baseline — log a test to unlock coaching cues.`,
+    holdIncrementSec,
+  };
+}
+
+/**
+ * Builds a monotonic stepped climb series tracking the highest rung started/reached
+ * across evaluationHistory and current evaluation (never dips on temporary regressions).
+ */
+export function buildSkillClimbSeries(
+  state: PersistedState,
+  skillId: SkillId
+): ClimbPoint[] {
+  interface RawClimbSample {
+    dateKey: string;
+    rung: number;
+    maxHoldSec?: number;
+    maxReps?: number;
+    isPR: boolean;
+    readyFlag?: boolean;
+  }
+
+  const samples: RawClimbSample[] = (state.evaluationHistory ?? [])
+    .filter((entry) => entry.skillId === skillId)
+    .map((entry) => ({
+      dateKey: entry.dateKey,
+      rung: clamp(Math.round(entry.rung), 0, 7),
+      maxHoldSec: entry.maxHoldSec,
+      maxReps: entry.maxReps,
+      isPR: entry.isPR,
+    }));
+
+  const currentEval = state.profile.evaluations[skillId];
+  if (currentEval) {
+    samples.push({
+      dateKey: currentEval.evaluatedAt || currentEval.dateUnlocked || state.lastOpenedDateKey,
+      rung: clamp(Math.round(currentEval.currentRung), 0, 7),
+      maxHoldSec: currentEval.maxHoldSec,
+      maxReps: currentEval.maxReps,
+      isPR: false,
+      readyFlag: currentEval.readyToGraduate,
+    });
+  }
+
+  if (samples.length === 0) return [];
+
+  // Group by dateKey keeping the highest rung reached and best metric on that date
+  const byDate = new Map<string, RawClimbSample>();
+  for (const s of samples) {
+    const existing = byDate.get(s.dateKey);
+    if (!existing) {
+      byDate.set(s.dateKey, { ...s });
+      continue;
+    }
+    const pickRung = Math.max(existing.rung, s.rung);
+    byDate.set(s.dateKey, {
+      dateKey: s.dateKey,
+      rung: pickRung,
+      maxHoldSec:
+        existing.maxHoldSec !== undefined || s.maxHoldSec !== undefined
+          ? Math.max(existing.maxHoldSec ?? 0, s.maxHoldSec ?? 0)
+          : undefined,
+      maxReps:
+        existing.maxReps !== undefined || s.maxReps !== undefined
+          ? Math.max(existing.maxReps ?? 0, s.maxReps ?? 0)
+          : undefined,
+      isPR: existing.isPR || s.isPR,
+      readyFlag: existing.readyFlag || s.readyFlag,
+    });
+  }
+
+  const ordered = [...byDate.values()].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+  let highWaterRung = 0;
+
+  return ordered.map((sample) => {
+    highWaterRung = Math.max(highWaterRung, sample.rung);
+    const rungData = getLadderRung(skillId, highWaterRung);
+    const readiness = evaluateReadiness(
+      skillId,
+      sample.rung,
+      sample.maxHoldSec,
+      sample.maxReps,
+      state.profile.benchmarks
+    );
+    const met = Boolean(
+      sample.isPR ||
+        sample.readyFlag ||
+        readiness.readyToGraduate ||
+        (currentEval && highWaterRung < clamp(Math.round(currentEval.currentRung), 0, 7))
+    );
+    return {
+      dateKey: sample.dateKey,
+      skillId,
+      rung: highWaterRung,
+      met,
+      label: rungData?.label ?? `R${highWaterRung}`,
+    };
+  });
+}
+
+/**
+ * Returns a crisp read-only personal-best badge string for an exercise
+ * (e.g. "Best: 12s", "Best: +15kg × 6", "Best: 10 reps") or null when unrecorded.
+ */
+export function getExerciseBestLabel(
+  exerciseId: string,
+  state: PersistedState
+): string | null {
+  const def = EXERCISE_DB[exerciseId];
+  if (!def) return null;
+  const b = state.profile.benchmarks;
+
+  const formatReps = (reps: number) =>
+    `Best: ${reps} ${reps === 1 ? 'rep' : 'reps'}`;
+
+  // Weighted / benchmark-specific direct mappings
+  if (exerciseId === 'w_pullup') {
+    if (b.weightedPullUpKg && b.weightedPullUpKg > 0) {
+      return b.weightedPullUpReps
+        ? `Best: +${b.weightedPullUpKg}kg × ${b.weightedPullUpReps}`
+        : `Best: +${b.weightedPullUpKg}kg`;
+    }
+    return b.maxPullUps && b.maxPullUps > 0 ? formatReps(b.maxPullUps) : null;
+  }
+  if (exerciseId === 'w_dip') {
+    if (b.weightedDipKg && b.weightedDipKg > 0) {
+      return b.weightedDipReps
+        ? `Best: +${b.weightedDipKg}kg × ${b.weightedDipReps}`
+        : `Best: +${b.weightedDipKg}kg`;
+    }
+    return b.maxDips && b.maxDips > 0 ? formatReps(b.maxDips) : null;
+  }
+  if (exerciseId === 'w_decline_pushup') {
+    if (b.weightedDeclinePushUpKg && b.weightedDeclinePushUpKg > 0) {
+      return `Best: +${b.weightedDeclinePushUpKg}kg`;
+    }
+    return b.maxPushUps && b.maxPushUps > 0 ? formatReps(b.maxPushUps) : null;
+  }
+
+  // Skill evaluation + evaluationHistory lookup (strictly rung-matched when rung is defined)
+  let bestHold = 0;
+  let bestReps = 0;
+  if (def.skillId) {
+    const ev = state.profile.evaluations[def.skillId];
+    if (ev && (def.rung === undefined || ev.currentRung === def.rung)) {
+      if (typeof ev.maxHoldSec === 'number' && ev.maxHoldSec > bestHold) {
+        bestHold = ev.maxHoldSec;
+      }
+      if (typeof ev.maxReps === 'number' && ev.maxReps > bestReps) {
+        bestReps = ev.maxReps;
+      }
+    }
+    for (const entry of state.evaluationHistory ?? []) {
+      if (entry.skillId !== def.skillId) continue;
+      if (def.rung !== undefined && entry.rung !== def.rung) continue;
+      if (typeof entry.maxHoldSec === 'number' && entry.maxHoldSec > bestHold) {
+        bestHold = entry.maxHoldSec;
+      }
+      if (typeof entry.maxReps === 'number' && entry.maxReps > bestReps) {
+        bestReps = entry.maxReps;
+      }
+    }
+  }
+
+  // Exercise-specific benchmark fallbacks
+  if (
+    (exerciseId === 'hspu_pike_floor' ||
+      exerciseId === 'hspu_pike_elevated' ||
+      exerciseId === 'hspu_parallette_box_pike') &&
+    b.pikePushUpReps &&
+    b.pikePushUpReps > bestReps
+  ) {
+    bestReps = b.pikePushUpReps;
+  } else if (exerciseId === 'hspu_wall_full' && b.wallHspuReps && b.wallHspuReps > bestReps) {
+    bestReps = b.wallHspuReps;
+  } else if (exerciseId === 'hs_wall_chest' && b.wallHandstandSec && b.wallHandstandSec > bestHold) {
+    bestHold = b.wallHandstandSec;
+  } else if (
+    exerciseId === 'hs_freestanding_hold' &&
+    b.freestandingHandstandSec &&
+    b.freestandingHandstandSec > bestHold
+  ) {
+    bestHold = b.freestandingHandstandSec;
+  } else if (exerciseId === 'hollow_body_rock' && b.hollowBodyHoldSec && b.hollowBodyHoldSec > bestHold) {
+    bestHold = b.hollowBodyHoldSec;
+  } else if (exerciseId === 'lsit_parallettes' && b.lSitHoldSec && b.lSitHoldSec > bestHold) {
+    bestHold = b.lSitHoldSec;
+  } else if (exerciseId === 'bl_skin_the_cat' && b.skinTheCatReps && b.skinTheCatReps > bestReps) {
+    bestReps = b.skinTheCatReps;
+  } else if (exerciseId === 'bl_german_hang' && b.germanHangSec && b.germanHangSec > bestHold) {
+    bestHold = b.germanHangSec;
+  } else if (exerciseId === 'ring_support_rto' && b.ringSupportHoldSec && b.ringSupportHoldSec > bestHold) {
+    bestHold = b.ringSupportHoldSec;
+  } else if (
+    (exerciseId === 'fl_scap_depress_hang' || exerciseId === 'bar_hang_hollow') &&
+    b.deadHangSec &&
+    b.deadHangSec > bestHold
+  ) {
+    bestHold = b.deadHangSec;
+  }
+
+  if (def.isIsometric) {
+    if (bestHold > 0) return `Best: ${bestHold}s`;
+    if (bestReps > 0) return formatReps(bestReps);
+  } else {
+    if (bestReps > 0) return formatReps(bestReps);
+    if (exerciseId === 'hs_kickup_drill' && b.hsCatchRatePct && b.hsCatchRatePct > 0) {
+      return `Best: ${b.hsCatchRatePct}% catch`;
+    }
+    if (bestHold > 0) return `Best: ${bestHold}s`;
+  }
+
+  return null;
+}
+
+/**
+ * Recommends the next 24-week curated track and primary goal based on current
+ * cycle focus and skill progression balance.
+ */
+export function getNextCycleRecommendation(state: PersistedState): {
+  title: string;
+  detail: string;
+  suggestedTrackId: CuratedTrackId;
+  suggestedPrimaryGoal: PrimaryGoalId;
+} {
+  const { primaryGoal, evaluations, equipmentAvailable } = state.profile;
+  const rungOf = (skillId: SkillId) => evaluations[skillId]?.currentRung ?? 0;
+  const minimalOnly =
+    !equipmentAvailable.includes('parallettes') &&
+    !equipmentAvailable.includes('box') &&
+    !equipmentAvailable.includes('bench');
+  const gearNote = minimalOnly
+    ? ' Uses your current floor/wall/bar setup.'
+    : '';
+
+  if (primaryGoal === 'hspu') {
+    if (rungOf('press_hs') < 4) {
+      return {
+        title: 'Next Cycle: Press HS + Balance',
+        detail: `Convert your HSPU overhead strength into straight-arm Press HS compression and freestanding balance.${gearNote}`,
+        suggestedTrackId: 'press_hs_balance',
+        suggestedPrimaryGoal: 'press_hs',
+      };
+    }
+    if (rungOf('planche') < 4) {
+      return {
+        title: 'Next Cycle: Planche + HSPU',
+        detail: `Carry your vertical pressing base forward into anterior-delt straight-arm planche lean volume.${gearNote}`,
+        suggestedTrackId: 'planche_hspu',
+        suggestedPrimaryGoal: 'planche',
+      };
+    }
+    return {
+      title: 'Next Cycle: Front Lever + Muscle-Up',
+      detail: `Rebalance shoulder health by shifting primary focus to pulling strength and strict bar muscle-ups.${gearNote}`,
+      suggestedTrackId: 'front_lever_mu',
+      suggestedPrimaryGoal: 'front_lever',
+    };
+  }
+
+  if (primaryGoal === 'press_hs') {
+    if (rungOf('planche') < 4) {
+      return {
+        title: 'Next Cycle: Planche + HSPU',
+        detail: `Build on your Press HS straight-arm shoulder prep with focused protraction and planche progression.${gearNote}`,
+        suggestedTrackId: 'planche_hspu',
+        suggestedPrimaryGoal: 'planche',
+      };
+    }
+    return {
+      title: 'Next Cycle: HSPU + Press HS',
+      detail: `Pair bent-arm vertical pressing back in as primary while holding Press HS gains steady.${gearNote}`,
+      suggestedTrackId: 'hspu_press',
+      suggestedPrimaryGoal: 'hspu',
+    };
+  }
+
+  if (primaryGoal === 'front_lever') {
+    if (rungOf('planche') < 4) {
+      return {
+        title: 'Next Cycle: Planche + HSPU',
+        detail: `Balance a heavy pulling cycle with straight-arm pushing protraction and vertical pressing power.${gearNote}`,
+        suggestedTrackId: 'planche_hspu',
+        suggestedPrimaryGoal: 'planche',
+      };
+    }
+    return {
+      title: 'Next Cycle: HSPU + Press HS',
+      detail: `Shift primary volume to overhead bent-arm and compression pressing while maintaining FL.${gearNote}`,
+      suggestedTrackId: 'hspu_press',
+      suggestedPrimaryGoal: 'hspu',
+    };
+  }
+
+  if (primaryGoal === 'planche') {
+    if (rungOf('front_lever') < 4) {
+      return {
+        title: 'Next Cycle: Front Lever + Muscle-Up',
+        detail: `Restore push:pull tendon balance with straight-arm pulling and explosive muscle-up transitions.${gearNote}`,
+        suggestedTrackId: 'front_lever_mu',
+        suggestedPrimaryGoal: 'front_lever',
+      };
+    }
+    return {
+      title: 'Next Cycle: Press HS + Balance',
+      detail: `Channel planche shoulder strength into stacked compression presses and quiet freestanding line.${gearNote}`,
+      suggestedTrackId: 'press_hs_balance',
+      suggestedPrimaryGoal: 'press_hs',
+    };
+  }
+
+  // primaryGoal === 'muscle_up'
+  if (rungOf('front_lever') < 4) {
+    return {
+      title: 'Next Cycle: Front Lever + Muscle-Up',
+      detail: `Convert explosive high-pull strength into straight-arm front lever tension while keeping MU crisp.${gearNote}`,
+      suggestedTrackId: 'front_lever_mu',
+      suggestedPrimaryGoal: 'front_lever',
+    };
+  }
+  return {
+    title: 'Next Cycle: HSPU + Press HS',
+    detail: `Build balanced vertical pushing strength and overhead control after a pulling-heavy MU cycle.${gearNote}`,
+    suggestedTrackId: 'hspu_press',
+    suggestedPrimaryGoal: 'hspu',
+  };
+}
+
+/**
+ * Applies a curated track preset cleanly without wiping workout logs, GtG logs,
+ * evaluations, PR history, or pinned exercises.
+ */
+export function applyCuratedTrack(
+  state: PersistedState,
+  track: CuratedTrack
+): PersistedState {
+  const nowIso = new Date().toISOString();
+  const nextGoals = { ...state.profile.goals };
+  for (const skillId of Object.keys(nextGoals) as SkillId[]) {
+    nextGoals[skillId] = {
+      ...nextGoals[skillId],
+      role: track.roles[skillId] ?? nextGoals[skillId].role,
+    };
+  }
+  nextGoals[track.primaryGoal] = {
+    ...nextGoals[track.primaryGoal],
+    skillId: track.primaryGoal,
+    role: 'primary',
+  };
+  if (track.secondaryGoal) {
+    nextGoals[track.secondaryGoal] = {
+      ...nextGoals[track.secondaryGoal],
+      skillId: track.secondaryGoal,
+      role: 'secondary',
+    };
+  }
+
+  return {
+    ...state,
+    profile: {
+      ...state.profile,
+      goals: nextGoals,
+      primaryGoal: track.primaryGoal,
+      secondaryGoal: track.secondaryGoal,
+      equipmentAvailable: track.equipmentOverride
+        ? [...track.equipmentOverride]
+        : [...state.profile.equipmentAvailable],
+      updatedAt: nowIso,
+    },
+    dayScheduleOverride: track.scheduleOverride
+      ? { ...track.scheduleOverride }
+      : state.dayScheduleOverride,
+    updatedAt: nowIso,
+  };
 }

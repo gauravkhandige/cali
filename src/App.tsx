@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, Undo2 } from 'lucide-react';
+import { RefreshCw, Undo2, X } from 'lucide-react';
 import { BottomNav } from './components/BottomNav';
 import { DaySwapperSheet } from './components/DaySwapperSheet';
 import type { DiagramAccent } from './components/ExerciseDiagram';
@@ -15,9 +15,12 @@ import { EXERCISE_DB, EXERCISE_LIST } from './data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from './data/skillLadders';
 import {
   analyzeWeeklySchedule,
+  applyCuratedTrack,
   formatWorkoutSummaryText,
   getEffectiveGtgTarget,
+  getExerciseBestLabel,
   getLateralSwaps,
+  getNextCycleRecommendation,
   graduateSkill,
 } from './engine/analytics';
 import { evaluateReadiness } from './engine/prilepin';
@@ -25,6 +28,7 @@ import { compileProgram, getEffectiveDaySlot } from './engine/programCompiler';
 import type {
   AthleteBenchmarks,
   BandLevel,
+  CuratedTrack,
   DayIndex,
   DaySlotType,
   EquipmentTag,
@@ -41,6 +45,7 @@ import type {
   SetLogEntry,
   SkillEvaluation,
   SkillId,
+  SkillPrEntry,
   TabId,
 } from './types/training';
 import { DAY_NAMES_SHORT, getLocalDateKey, getLocalDayIndex } from './utils/dateUtils';
@@ -142,6 +147,8 @@ export function App() {
   const [applyScope, setApplyScope] = useState<'week' | 'phase'>('week');
   const [swapperOpen, setSwapperOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryMounted, setLibraryMounted] = useState(false);
+  const [returnToLibrary, setReturnToLibrary] = useState(false);
   const [swUpdateReady, setSwUpdateReady] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -250,17 +257,40 @@ export function App() {
     ]
   );
 
+  const realDateKeyForSelected = useMemo(
+    () => getDateKeyForWeekday(selectedDayIndex, todayMeta.index, todayMeta.dateKey),
+    [selectedDayIndex, todayMeta.index, todayMeta.dateKey]
+  );
+
+  const activeTrainingWeek = useMemo(
+    () => computeActiveTrainingWeek(state.profile.programStartDate, todayMeta.dateKey),
+    [state.profile.programStartDate, todayMeta.dateKey]
+  );
+
+  const tempOverrideSlot =
+    state.currentWeek === activeTrainingWeek
+      ? state.tempDayOverrides?.[realDateKeyForSelected]
+      : undefined;
+
+  const effectiveDayScheduleOverride = useMemo(() => {
+    if (!tempOverrideSlot) return state.dayScheduleOverride;
+    return {
+      ...(state.dayScheduleOverride ?? {}),
+      [selectedDayIndex]: tempOverrideSlot,
+    };
+  }, [state.dayScheduleOverride, tempOverrideSlot, selectedDayIndex]);
+
   // Base un-overridden program computed lazily only when an exercise modal with a prescription is open
   const baseProgramForModal = useMemo(() => {
     if (!modalTarget?.prescriptionId || modalTarget.footballTemplateId) return null;
-    return compileProgram(state.profile, state.dayScheduleOverride, {}, {
+    return compileProgram(state.profile, effectiveDayScheduleOverride, {}, {
       bandLevels: state.bandLevels,
     });
   }, [
     modalTarget?.prescriptionId,
     modalTarget?.footballTemplateId,
     state.profile,
-    state.dayScheduleOverride,
+    effectiveDayScheduleOverride,
     state.bandLevels,
   ]);
 
@@ -288,15 +318,39 @@ export function App() {
     );
   }, [program, state.currentWeek]);
 
-  const activeTrainingWeek = useMemo(
-    () => computeActiveTrainingWeek(state.profile.programStartDate, todayMeta.dateKey),
-    [state.profile.programStartDate, todayMeta.dateKey]
-  );
-
   const dayPlan = currentWeekPlan.days[selectedDayIndex];
-  const realDateKeyForSelected = useMemo(
-    () => getDateKeyForWeekday(selectedDayIndex, todayMeta.index, todayMeta.dateKey),
-    [selectedDayIndex, todayMeta.index, todayMeta.dateKey]
+
+  // One-day "Train Anyway" override compiles strictly for selected weekday without altering recurring split
+  const effectiveDayPlan = useMemo(() => {
+    if (!tempOverrideSlot) return dayPlan;
+    const overriddenProgram = compileProgram(
+      state.profile,
+      effectiveDayScheduleOverride,
+      state.exerciseOverrides,
+      {
+        slotOverrides: state.slotOverrides,
+        bandLevels: state.bandLevels,
+      }
+    );
+    const overriddenWeek =
+      overriddenProgram.weeks.find((w) => w.weekNumber === state.currentWeek) ??
+      overriddenProgram.weeks[0];
+    return overriddenWeek.days[selectedDayIndex];
+  }, [
+    tempOverrideSlot,
+    dayPlan,
+    state.profile,
+    effectiveDayScheduleOverride,
+    state.exerciseOverrides,
+    state.slotOverrides,
+    state.bandLevels,
+    state.currentWeek,
+    selectedDayIndex,
+  ]);
+
+  const nextCycleRecommendation = useMemo(
+    () => getNextCycleRecommendation(state),
+    [state]
   );
 
   // Prevent cross-week collisions: real local YYYY-MM-DD for active calendar week, namespaced key for previewed weeks
@@ -412,7 +466,7 @@ export function App() {
       setState((prev) => {
         const existingDay = prev.workoutLogs[selectedDayLogKey] ?? {
           dateKey: selectedDayLogKey,
-          slotType: dayPlan.slotType,
+          slotType: effectiveDayPlan.slotType,
           weekNumber: currentWeekPlan.weekNumber,
           phaseNumber: currentWeekPlan.phaseNumber,
           completed: false,
@@ -440,7 +494,7 @@ export function App() {
           [rx.id]: [...filtered, nextEntry].sort((a, b) => a.setIndex - b.setIndex),
         };
 
-        const allDone = dayPlan.prescriptions.every((p) => {
+        const allDone = effectiveDayPlan.prescriptions.every((p) => {
           const list = updatedSets[p.id] ?? [];
           let count = 0;
           for (let i = 0; i < p.sets; i++) {
@@ -455,7 +509,7 @@ export function App() {
             ...prev.workoutLogs,
             [selectedDayLogKey]: {
               ...existingDay,
-              slotType: dayPlan.slotType,
+              slotType: effectiveDayPlan.slotType,
               weekNumber: currentWeekPlan.weekNumber,
               phaseNumber: currentWeekPlan.phaseNumber,
               completed: allDone,
@@ -469,8 +523,8 @@ export function App() {
     },
     [
       selectedDayLogKey,
-      dayPlan.slotType,
-      dayPlan.prescriptions,
+      effectiveDayPlan.slotType,
+      effectiveDayPlan.prescriptions,
       currentWeekPlan.weekNumber,
       currentWeekPlan.phaseNumber,
     ]
@@ -503,7 +557,7 @@ export function App() {
       setState((prev) => {
         const existing = prev.workoutLogs[selectedDayLogKey] ?? {
           dateKey: selectedDayLogKey,
-          slotType: dayPlan.slotType,
+          slotType: effectiveDayPlan.slotType,
           weekNumber: currentWeekPlan.weekNumber,
           phaseNumber: currentWeekPlan.phaseNumber,
           completed: false,
@@ -534,7 +588,7 @@ export function App() {
     },
     [
       selectedDayLogKey,
-      dayPlan.slotType,
+      effectiveDayPlan.slotType,
       currentWeekPlan.weekNumber,
       currentWeekPlan.phaseNumber,
       showToast,
@@ -563,7 +617,7 @@ export function App() {
 
   const handleCopySummary = useCallback(() => {
     const text = formatWorkoutSummaryText(
-      dayPlan,
+      effectiveDayPlan,
       stateRef.current.workoutLogs[selectedDayLogKey],
       currentWeekPlan.phaseNumber,
       currentWeekPlan.weekNumber,
@@ -578,7 +632,7 @@ export function App() {
       showToast('Clipboard unavailable');
     }
   }, [
-    dayPlan,
+    effectiveDayPlan,
     selectedDayLogKey,
     currentWeekPlan.phaseNumber,
     currentWeekPlan.weekNumber,
@@ -758,6 +812,34 @@ export function App() {
 
   const handleUpdateEvaluation = useCallback(
     (skillId: SkillId, patch: Partial<SkillEvaluation>) => {
+      const currentSnap = stateRef.current;
+      const existingSnap = currentSnap.profile.evaluations[skillId];
+      const targetRung = patch.currentRung ?? existingSnap?.currentRung ?? 0;
+
+      // Determine whether a benchmark metric strictly improved over prior best for this skill+rung
+      const historySnap = currentSnap.evaluationHistory ?? [];
+      let prevBestHold = existingSnap && existingSnap.currentRung === targetRung
+        ? existingSnap.maxHoldSec ?? 0
+        : 0;
+      let prevBestReps = existingSnap && existingSnap.currentRung === targetRung
+        ? existingSnap.maxReps ?? 0
+        : 0;
+      for (const entry of historySnap) {
+        if (entry.skillId !== skillId || entry.rung !== targetRung) continue;
+        if ((entry.maxHoldSec ?? 0) > prevBestHold) prevBestHold = entry.maxHoldSec ?? 0;
+        if ((entry.maxReps ?? 0) > prevBestReps) prevBestReps = entry.maxReps ?? 0;
+      }
+
+      const holdImproved =
+        typeof patch.maxHoldSec === 'number' &&
+        patch.maxHoldSec > 0 &&
+        patch.maxHoldSec > prevBestHold;
+      const repsImproved =
+        typeof patch.maxReps === 'number' &&
+        patch.maxReps > 0 &&
+        patch.maxReps > prevBestReps;
+      const isNewPr = holdImproved || repsImproved;
+
       setState((prev) => {
         const existing = prev.profile.evaluations[skillId] ?? {
           skillId,
@@ -770,13 +852,45 @@ export function App() {
           skillId,
           evaluatedAt: todayMeta.dateKey,
         };
-        merged.readyToGraduate = evaluateReadiness(
+        const readiness = evaluateReadiness(
           skillId,
           merged.currentRung,
           merged.maxHoldSec,
           merged.maxReps,
           prev.profile.benchmarks
-        ).readyToGraduate;
+        );
+        merged.readyToGraduate = readiness.readyToGraduate;
+        if (readiness.readyToGraduate && !merged.dateUnlocked) {
+          merged.dateUnlocked = todayMeta.dateKey;
+        }
+
+        let nextHistory = prev.evaluationHistory ?? [];
+        if (isNewPr) {
+          const sameDayIdx = nextHistory.findIndex(
+            (e) =>
+              e.skillId === skillId &&
+              e.rung === merged.currentRung &&
+              e.dateKey === todayMeta.dateKey &&
+              e.isPR
+          );
+          const prEntry: SkillPrEntry = {
+            id:
+              sameDayIdx >= 0
+                ? nextHistory[sameDayIdx].id
+                : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            skillId,
+            rung: merged.currentRung,
+            maxHoldSec: merged.maxHoldSec,
+            maxReps: merged.maxReps,
+            dateKey: todayMeta.dateKey,
+            isPR: true,
+          };
+          if (sameDayIdx >= 0) {
+            nextHistory = nextHistory.map((e, idx) => (idx === sameDayIdx ? prEntry : e));
+          } else {
+            nextHistory = [...nextHistory, prEntry].slice(-500);
+          }
+        }
 
         return {
           ...prev,
@@ -788,10 +902,15 @@ export function App() {
             },
             updatedAt: new Date().toISOString(),
           },
+          evaluationHistory: nextHistory,
         };
       });
+
+      if (isNewPr) {
+        showToast(`New PR · ${SKILL_LADDERS[skillId].shortName}!`);
+      }
     },
-    [todayMeta.dateKey]
+    [todayMeta.dateKey, showToast]
   );
 
   const handleChangeBandLevel = useCallback(
@@ -821,12 +940,113 @@ export function App() {
   const handleGraduateSkill = useCallback(
     (skillId: SkillId, toRung: number) => {
       const snapshot = stateRef.current;
-      setState((prev) => graduateSkill(prev, skillId, toRung));
+      setState((prev) => {
+        const graduated = graduateSkill(prev, skillId, toRung);
+        const ev = graduated.profile.evaluations[skillId];
+        const nextHistory = [
+          ...(graduated.evaluationHistory ?? []),
+          {
+            id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            skillId,
+            rung: toRung,
+            dateKey: todayMeta.dateKey,
+            isPR: true,
+          },
+        ].slice(-500);
+        return {
+          ...graduated,
+          profile: {
+            ...graduated.profile,
+            evaluations: {
+              ...graduated.profile.evaluations,
+              [skillId]: ev
+                ? { ...ev, dateUnlocked: todayMeta.dateKey }
+                : {
+                    skillId,
+                    currentRung: toRung,
+                    evaluatedAt: todayMeta.dateKey,
+                    dateUnlocked: todayMeta.dateKey,
+                  },
+            },
+          },
+          evaluationHistory: nextHistory,
+        };
+      });
       showToast(`${SKILL_LADDERS[skillId].shortName} graduated to R${toRung}`, () => {
         setState(snapshot);
       });
     },
+    [todayMeta.dateKey, showToast]
+  );
+
+  const handleTogglePinExercise = useCallback(
+    (exerciseId: string) => {
+      const wasPinned = (stateRef.current.pinnedExerciseIds ?? []).includes(exerciseId);
+      tickHaptic(12);
+      setState((prev) => {
+        const current = prev.pinnedExerciseIds ?? [];
+        const next = current.includes(exerciseId)
+          ? current.filter((id) => id !== exerciseId)
+          : [...current, exerciseId].slice(-100);
+        return {
+          ...prev,
+          pinnedExerciseIds: next,
+        };
+      });
+      const label = EXERCISE_DB[exerciseId]?.shortName ?? 'Exercise';
+      showToast(wasPinned ? `Unpinned ${label}` : `Pinned ${label}`);
+    },
     [showToast]
+  );
+
+  const handleTrainAnyway = useCallback(
+    (slotType: 'sa_a' | 'ba_a' | 'football_b') => {
+      const dateKey = realDateKeyForSelected;
+      setState((prev) => ({
+        ...prev,
+        tempDayOverrides: {
+          ...(prev.tempDayOverrides ?? {}),
+          [dateKey]: slotType,
+        },
+      }));
+      const label =
+        slotType === 'sa_a'
+          ? 'SA-A'
+          : slotType === 'ba_a'
+            ? 'BA-A'
+            : 'Football B (25m)';
+      showToast(`1-day override: ${label}`);
+    },
+    [realDateKeyForSelected, showToast]
+  );
+
+  const handleClearTempDayOverride = useCallback(() => {
+    const dateKey = realDateKeyForSelected;
+    setState((prev) => {
+      const next = { ...(prev.tempDayOverrides ?? {}) };
+      delete next[dateKey];
+      return {
+        ...prev,
+        tempDayOverrides: next,
+      };
+    });
+    showToast('One-day override cleared');
+  }, [realDateKeyForSelected, showToast]);
+
+  const handleApplyCuratedTrack = useCallback(
+    (track: CuratedTrack) => {
+      const snapshot = stateRef.current;
+      setState((prev) => applyCuratedTrack(prev, track));
+      showToast(`Track: ${track.shortLabel}`, () => {
+        setState(snapshot);
+      });
+    },
+    [showToast]
+  );
+
+  const handleGetExerciseBest = useCallback(
+    (exerciseId: string): string | null => getExerciseBestLabel(exerciseId, state),
+    [state]
   );
 
   const handleChangePrimaryGoal = useCallback(
@@ -1108,12 +1328,12 @@ export function App() {
       return tpl?.prescriptions.find((p) => p.id === modalTarget.prescriptionId) ?? null;
     }
     return (
-      dayPlan.prescriptions.find((p) => p.id === modalTarget.prescriptionId) ??
-      dayPlan.warmup?.find((p) => p.id === modalTarget.prescriptionId) ??
-      dayPlan.cooldown?.find((p) => p.id === modalTarget.prescriptionId) ??
+      effectiveDayPlan.prescriptions.find((p) => p.id === modalTarget.prescriptionId) ??
+      effectiveDayPlan.warmup?.find((p) => p.id === modalTarget.prescriptionId) ??
+      effectiveDayPlan.cooldown?.find((p) => p.id === modalTarget.prescriptionId) ??
       null
     );
-  }, [modalTarget, dayPlan]);
+  }, [modalTarget, effectiveDayPlan]);
 
   const baseModalExerciseId = useMemo<string | null>(() => {
     if (!modalTarget?.prescriptionId || !baseProgramForModal) return null;
@@ -1139,7 +1359,7 @@ export function App() {
       if (!modalTarget) return;
       const rx = liveModalPrescription;
       const rxId = modalTarget.prescriptionId;
-      const slotKey = rx ? `${dayPlan.slotType}_${rx.blockLabel}` : null;
+      const slotKey = rx ? `${effectiveDayPlan.slotType}_${rx.blockLabel}` : null;
       const isBackToBase = Boolean(baseModalExerciseId && targetExerciseId === baseModalExerciseId);
 
       if (rxId && !modalTarget.footballTemplateId) {
@@ -1185,7 +1405,7 @@ export function App() {
         prev ? { ...prev, exerciseId: targetExerciseId } : null
       );
     },
-    [modalTarget, liveModalPrescription, dayPlan.slotType, baseModalExerciseId, applyScope, showToast]
+    [modalTarget, liveModalPrescription, effectiveDayPlan.slotType, baseModalExerciseId, applyScope, showToast]
   );
 
   const modalLadderInfo: ExerciseLadderInfo | undefined = useMemo(() => {
@@ -1200,7 +1420,7 @@ export function App() {
 
     const rxId = modalTarget.prescriptionId;
     const slotKey = liveModalPrescription
-      ? `${dayPlan.slotType}_${liveModalPrescription.blockLabel}`
+      ? `${effectiveDayPlan.slotType}_${liveModalPrescription.blockLabel}`
       : null;
     const isOverridden = Boolean(
       (rxId && state.exerciseOverrides?.[rxId]) ||
@@ -1273,7 +1493,7 @@ export function App() {
     modalExercise,
     modalTarget,
     liveModalPrescription,
-    dayPlan.slotType,
+    effectiveDayPlan.slotType,
     state.exerciseOverrides,
     state.slotOverrides,
     baseModalExerciseId,
@@ -1283,7 +1503,7 @@ export function App() {
 
   const lateralSwaps: ExerciseLateralSwap[] = useMemo(() => {
     if (!modalExercise || modalTarget?.footballTemplateId) return [];
-    const ids = getLateralSwaps(modalExercise.id);
+    const ids = getLateralSwaps(modalExercise.id, state.profile.equipmentAvailable);
     return ids
       .filter((id) => id !== modalExercise.cervicalSafeSwapId)
       .slice(0, 4)
@@ -1295,7 +1515,12 @@ export function App() {
           applyPrescriptionSwap(id, EXERCISE_DB[id]?.shortName ?? id);
         },
       }));
-  }, [modalExercise, modalTarget?.footballTemplateId, applyPrescriptionSwap]);
+  }, [
+    modalExercise,
+    modalTarget?.footballTemplateId,
+    state.profile.equipmentAvailable,
+    applyPrescriptionSwap,
+  ]);
 
   const modalSetLogInfo: ExerciseSetLogInfo | undefined = useMemo(() => {
     if (!liveModalPrescription || modalTarget?.footballTemplateId) return undefined;
@@ -1345,16 +1570,22 @@ export function App() {
               weekPlan={currentWeekPlan}
               selectedDayIndex={selectedDayIndex}
               todayIndex={todayMeta.index}
-              dayPlan={dayPlan}
+              dayPlan={effectiveDayPlan}
               schedule={schedule}
               intensityMode={state.profile.intensityMode}
               workoutLog={state.workoutLogs[selectedDayLogKey]}
               physioChecks={state.physioChecks?.[selectedDayLogKey]}
               exerciseOverrides={state.exerciseOverrides}
               slotOverrides={state.slotOverrides}
+              tempDayOverrideActive={Boolean(tempOverrideSlot)}
+              getExerciseBest={handleGetExerciseBest}
               onSelectDay={setSelectedDayIndex}
               onOpenSwapper={() => setSwapperOpen(true)}
               onOpenGtG={() => handleSelectTab('gtg')}
+              onTrainAnyway={
+                state.currentWeek === activeTrainingWeek ? handleTrainAnyway : undefined
+              }
+              onClearTempDayOverride={handleClearTempDayOverride}
               onToggleSet={handleToggleSet}
               onTogglePhysio={handleTogglePhysio}
               onSetSessionFeel={handleSetSessionFeel}
@@ -1362,6 +1593,7 @@ export function App() {
               onApplyIntensityMode={handleApplyIntensityMode}
               onCopySummary={handleCopySummary}
               onOpenExercise={(exerciseId, prescription = null, accent) => {
+                setReturnToLibrary(false);
                 setApplyScope('week');
                 setModalTarget({
                   exerciseId,
@@ -1389,9 +1621,10 @@ export function App() {
                 onRemoveItem={handleRemoveGtGItem}
                 onRegressItem={handleRegressGtGItem}
                 onAddItem={handleAddGtGItem}
-                onOpenExercise={(exerciseId) =>
-                  setModalTarget({ exerciseId, prescriptionId: null, accent: 'gtg' })
-                }
+                onOpenExercise={(exerciseId) => {
+                  setReturnToLibrary(false);
+                  setModalTarget({ exerciseId, prescriptionId: null, accent: 'gtg' });
+                }}
               />
             </Suspense>
           )}
@@ -1408,6 +1641,8 @@ export function App() {
                 gateChecks={state.gateChecks ?? {}}
                 ignoredInterferenceIds={state.ignoredInterferenceIds ?? []}
                 libraryCount={EXERCISE_LIST.length}
+                nextCycleRecommendation={nextCycleRecommendation}
+                onApplyCuratedTrack={handleApplyCuratedTrack}
                 onSelectWeek={(weekNum) => {
                   setState((prev) => ({ ...prev, currentWeek: weekNum }));
                   showToast(`Week ${weekNum} selected`);
@@ -1433,15 +1668,20 @@ export function App() {
                 onToggleGateCheck={handleToggleGateCheck}
                 onGraduateSkill={handleGraduateSkill}
                 onInjectFootball={handleInjectFootball}
-                onOpenLibrary={() => setLibraryOpen(true)}
-                onOpenExercise={(exerciseId, prescription = null, accent, footballTemplateId) =>
+                onOpenLibrary={() => {
+                  setReturnToLibrary(false);
+                  setLibraryMounted(true);
+                  setLibraryOpen(true);
+                }}
+                onOpenExercise={(exerciseId, prescription = null, accent, footballTemplateId) => {
+                  setReturnToLibrary(false);
                   setModalTarget({
                     exerciseId,
                     prescriptionId: prescription?.id ?? null,
                     accent,
                     footballTemplateId,
-                  })
-                }
+                  });
+                }}
               />
             </Suspense>
           )}
@@ -1455,14 +1695,19 @@ export function App() {
                 libraryCount={EXERCISE_LIST.length}
                 canInstall={Boolean(installPrompt)}
                 onInstallApp={() => void handleInstallApp()}
-                onOpenLibrary={() => setLibraryOpen(true)}
+                onOpenLibrary={() => {
+                  setReturnToLibrary(false);
+                  setLibraryMounted(true);
+                  setLibraryOpen(true);
+                }}
                 onUpdateBenchmarks={handleUpdateBenchmarks}
                 onUpdateEvaluation={handleUpdateEvaluation}
                 onChangeBandLevel={handleChangeBandLevel}
                 onGraduateSkill={handleGraduateSkill}
-                onOpenExercise={(exerciseId) =>
-                  setModalTarget({ exerciseId, prescriptionId: null })
-                }
+                onOpenExercise={(exerciseId) => {
+                  setReturnToLibrary(false);
+                  setModalTarget({ exerciseId, prescriptionId: null });
+                }}
                 onExportJson={handleExportJson}
                 onImportJson={handleImportJson}
                 onResetDefaults={handleResetDefaults}
@@ -1482,7 +1727,13 @@ export function App() {
         <ExerciseModal
           exercise={modalExercise}
           prescription={liveModalPrescription}
-          onClose={() => setModalTarget(null)}
+          onClose={() => {
+            setModalTarget(null);
+            if (returnToLibrary) {
+              setReturnToLibrary(false);
+              setLibraryOpen(true);
+            }
+          }}
           accent={modalTarget?.accent}
           ladderInfo={modalLadderInfo}
           lateralSwaps={lateralSwaps}
@@ -1493,6 +1744,15 @@ export function App() {
           }
           onChangeApplyScope={setApplyScope}
           setLogInfo={modalSetLogInfo}
+          isPinned={Boolean(
+            modalExercise && (state.pinnedExerciseIds ?? []).includes(modalExercise.id)
+          )}
+          onTogglePin={
+            modalExercise
+              ? () => handleTogglePinExercise(modalExercise.id)
+              : undefined
+          }
+          returnLabel={returnToLibrary ? 'Back to Library' : undefined}
           onSwapCervicalSafe={
             cervicalSwapDef
               ? () => {
@@ -1516,23 +1776,27 @@ export function App() {
           warnings={visibleScheduleWarnings}
         />
 
-        {libraryOpen && (
+        {libraryMounted && (
           <Suspense fallback={null}>
             <ExerciseLibrarySheet
-              isOpen={libraryOpen}
-              onClose={() => setLibraryOpen(false)}
+              isOpen={libraryOpen && !modalTarget}
+              onClose={() => {
+                setLibraryOpen(false);
+                setReturnToLibrary(false);
+              }}
               exercises={EXERCISE_LIST}
               enabledEquipment={state.profile.equipmentAvailable}
+              pinnedExerciseIds={state.pinnedExerciseIds ?? []}
               onSelectExercise={(id) => {
-                setLibraryOpen(false);
+                setReturnToLibrary(true);
                 setModalTarget({ exerciseId: id, prescriptionId: null });
               }}
             />
           </Suspense>
         )}
 
-        {/* Non-intrusive SW Update Pill */}
-        {swUpdateReady && !toast && (
+        {/* Non-intrusive SW Update Pill (never suppressed by top-anchored toast) */}
+        {swUpdateReady && (
           <button
             type="button"
             onClick={() => window.location.reload()}
@@ -1543,16 +1807,15 @@ export function App() {
           </button>
         )}
 
-        {/* Interactive Toast with optional Undo */}
+        {/* Interactive Toast anchored cleanly below HeaderBar with optional Undo & Dismiss */}
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            className={`pointer-events-auto fixed bottom-20 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-full border border-sa/40 bg-surface-raised/95 text-xs font-semibold text-ink shadow-xl backdrop-blur-md ${
-              toast.onUndo ? 'py-1 pl-4 pr-1' : 'px-4 py-2.5'
-            }`}
+            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 58px)' }}
+            className="pointer-events-auto fixed top-[58px] left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-1.5 rounded-full border border-sa/40 bg-surface-raised/95 py-1 pl-4 pr-1 text-xs font-semibold text-ink shadow-xl backdrop-blur-md"
           >
-            <span className="truncate">{toast.message}</span>
+            <span className="min-w-0 truncate">{toast.message}</span>
             {toast.onUndo && (
               <button
                 type="button"
@@ -1566,12 +1829,26 @@ export function App() {
                   }
                   undoFn?.();
                 }}
-                className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-sa/45 bg-sa/15 px-3 font-mono text-xs font-bold uppercase text-sa active:scale-[0.95]"
+                className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-full border border-sa/45 bg-sa/15 px-3 font-mono text-xs font-bold uppercase text-sa active:scale-[0.95]"
               >
                 <Undo2 className="h-3.5 w-3.5" strokeWidth={2.4} />
                 <span>Undo</span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                setToast(null);
+                if (toastTimerRef.current !== null) {
+                  window.clearTimeout(toastTimerRef.current);
+                  toastTimerRef.current = null;
+                }
+              }}
+              aria-label="Dismiss notification"
+              className="flex h-9 w-9 min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full text-ink-muted transition hover:bg-canvas/70 hover:text-ink active:scale-[0.94]"
+            >
+              <X className="h-4 w-4" strokeWidth={2.2} />
+            </button>
           </div>
         )}
       </div>

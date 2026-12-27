@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ATHLETE_PROFILE, FOOTBALL_TEMPLATES } from '../../data/defaults';
+import {
+  DEFAULT_ATHLETE_PROFILE,
+  FOOTBALL_TEMPLATES,
+  WARMUP_BA,
+  WARMUP_DELOAD,
+  WARMUP_FOOTBALL,
+  WARMUP_SA,
+} from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import { compileProgram, getEffectiveDaySlot, getFootballDayPlan } from '../programCompiler';
 import type {
@@ -553,6 +560,92 @@ describe('programCompiler', () => {
 
       expect(checked.length).toBeGreaterThan(0);
       expect(violations).toEqual([]);
+    });
+  });
+
+  describe('slot-specific warm-ups and equipment filtering', () => {
+    it('wires WARMUP_SA on SA days, WARMUP_BA on BA days, WARMUP_DELOAD on W4 deloads, and WARMUP_FOOTBALL on Football A/B only', () => {
+      const profile = makeProfile({ primaryGoal: 'hspu' });
+      const program = compileProgram(profile);
+
+      // Non-deload W1: SA days use WARMUP_SA, BA days use WARMUP_BA
+      const w1 = program.weeks[0];
+      expect(w1.days[0].warmup?.map((r) => r.exerciseId)).toEqual(WARMUP_SA.map((r) => r.exerciseId));
+      expect(w1.days[3].warmup?.map((r) => r.exerciseId)).toEqual(WARMUP_SA.map((r) => r.exerciseId));
+      expect(w1.days[1].warmup?.map((r) => r.exerciseId)).toEqual(WARMUP_BA.map((r) => r.exerciseId));
+      expect(w1.days[4].warmup?.map((r) => r.exerciseId)).toEqual(WARMUP_BA.map((r) => r.exerciseId));
+
+      // Deload weeks (W4, W8, ..., W24): all gym days use WARMUP_DELOAD
+      const deloadIds = WARMUP_DELOAD.map((r) => r.exerciseId);
+      for (const weekNum of DELOAD_WEEKS) {
+        const week = program.weeks[weekNum - 1];
+        expect(week.isDeload).toBe(true);
+        for (const dayIndex of GYM_DAYS) {
+          expect(
+            week.days[dayIndex].warmup?.map((r) => r.exerciseId),
+            `W${weekNum} d${dayIndex} must use WARMUP_DELOAD`
+          ).toEqual(deloadIds);
+        }
+      }
+
+      // Football A & B get WARMUP_FOOTBALL; Match Day leaves warmup undefined
+      const fbIds = WARMUP_FOOTBALL.map((r) => r.exerciseId);
+      expect(getFootballDayPlan('football_a', 0).warmup?.map((r) => r.exerciseId)).toEqual(fbIds);
+      expect(getFootballDayPlan('football_b', 3).warmup?.map((r) => r.exerciseId)).toEqual(fbIds);
+      expect(getFootballDayPlan('football_match', 2).warmup).toBeUndefined();
+
+      const withFb = compileProgram(profile, { 0: 'football_a', 2: 'football_match', 3: 'football_b' });
+      expect(withFb.weeks[0].days[0].warmup?.map((r) => r.exerciseId)).toEqual(fbIds);
+      expect(withFb.weeks[0].days[2].warmup).toBeUndefined();
+      expect(withFb.weeks[0].days[3].warmup?.map((r) => r.exerciseId)).toEqual(fbIds);
+    });
+
+    it('filters and deduplicates gym warm-ups cleanly on minimal gear and floor-only setups', () => {
+      const gearSets: Array<{ label: string; gear: EquipmentTag[] }> = [
+        { label: 'minimal', gear: ['floor', 'wall', 'bar'] },
+        { label: 'floor-only', gear: ['floor'] },
+      ];
+
+      for (const { label, gear } of gearSets) {
+        const allowed = new Set<EquipmentTag>([...gear, 'none', 'floor']);
+        const program = compileProgram(makeProfile({ primaryGoal: 'hspu', equipmentAvailable: gear }));
+
+        for (const weekIndex of [0, 3]) {
+          for (const dayIndex of GYM_DAYS) {
+            const warmup = program.weeks[weekIndex].days[dayIndex].warmup ?? [];
+            expect(warmup.length, `${label} w${weekIndex + 1} d${dayIndex} non-empty warmup`).toBeGreaterThan(0);
+
+            const seen = new Set<string>();
+            warmup.forEach((rx, idx) => {
+              expect(
+                seen.has(rx.exerciseId),
+                `${label} w${weekIndex + 1} d${dayIndex} duplicated ${rx.exerciseId}`
+              ).toBe(false);
+              seen.add(rx.exerciseId);
+              expect(rx.blockLabel).toBe(`W${idx + 1}`);
+              expect(
+                EXERCISE_DB[rx.exerciseId].equipment.every((tag) => allowed.has(tag)),
+                `${label} w${weekIndex + 1} d${dayIndex} leaked unavailable gear on ${rx.exerciseId}`
+              ).toBe(true);
+              if (idx < warmup.length - 1) {
+                expect(rx.restCue).toBe(`Flow straight to W${idx + 2}`);
+              } else {
+                expect(rx.restCue).toBe('Start Block A fresh');
+              }
+            });
+          }
+        }
+      }
+
+      // Specific floor-only fallback checks
+      const floorOnly = compileProgram(makeProfile({ primaryGoal: 'hspu', equipmentAvailable: ['floor'] }));
+      const floorSaIds = floorOnly.weeks[0].days[0].warmup?.map((r) => r.exerciseId) ?? [];
+      const floorBaIds = floorOnly.weeks[0].days[1].warmup?.map((r) => r.exerciseId) ?? [];
+      const floorDeloadIds = floorOnly.weeks[3].days[0].warmup?.map((r) => r.exerciseId) ?? [];
+
+      expect(floorSaIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
+      expect(floorBaIds).toEqual(['wu_wrist_prep', 'scapula_pushup', 'mob_pancake_stretch']);
+      expect(floorDeloadIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
     });
   });
 });
