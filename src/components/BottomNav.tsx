@@ -1,4 +1,4 @@
-import { CalendarRange, Dumbbell, Target, Zap } from 'lucide-react';
+import { CalendarRange, Check, Dumbbell, Target, Zap } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TabId } from '../types/training';
 
@@ -111,23 +111,21 @@ export function BottomNav({
                 {id === 'gtg' && gtgComplete && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-done text-[7px] font-black leading-none text-canvas ring-2 ring-canvas"
+                    className="absolute -right-1.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-done text-canvas ring-2 ring-canvas"
                   >
-                    ✓
+                    <Check className="h-2 w-2" strokeWidth={3.5} />
                   </span>
                 )}
 
                 {id === 'evaluate' && evalReadyCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-2 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-done px-1 font-mono text-[8.5px] font-bold leading-none text-canvas tabular-nums ring-2 ring-canvas"
-                  >
-                    {evalReadyCount > 9 ? '9+' : evalReadyCount}
-                  </span>
+                    className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-done ring-2 ring-canvas"
+                  />
                 )}
               </span>
               <span
-                className={`text-[11px] leading-none tracking-tight ${
+                className={`text-xs leading-none tracking-tight ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}
               >

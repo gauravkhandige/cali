@@ -35,6 +35,8 @@ import type {
   IntensityMode,
   PersistedState,
   PrimaryGoalId,
+  ScheduleWarning,
+  SessionFeedback,
   SessionFeel,
   SetLogEntry,
   SkillEvaluation,
@@ -313,13 +315,25 @@ export function App() {
 
   const todaySlotType = schedule[todayMeta.index];
   const todayGtgLogs = state.gtgLogs[todayMeta.dateKey] ?? [];
+  const isGtgFullOverrideToday = useMemo(
+    () => (state.gtgFullOverrideDates ?? []).includes(todayMeta.dateKey),
+    [state.gtgFullOverrideDates, todayMeta.dateKey]
+  );
+
+  const visibleScheduleWarnings = useMemo(() => {
+    const ignored = state.ignoredInterferenceIds ?? [];
+    return scheduleWarnings.filter((w) => !w.id || !ignored.includes(w.id));
+  }, [scheduleWarnings, state.ignoredInterferenceIds]);
 
   const { gtgBadgeCount, gtgComplete } = useMemo(() => {
     const isDeload = currentWeekPlan.isDeload;
     const effectiveTarget = state.gtgItems
       .filter((i) => i.enabled)
       .reduce(
-        (sum, i) => sum + getEffectiveGtgTarget(i, isDeload, todaySlotType).effectiveSets,
+        (sum, i) =>
+          sum +
+          getEffectiveGtgTarget(i, isDeload, todaySlotType, isGtgFullOverrideToday)
+            .effectiveSets,
         0
       );
     const remaining = Math.max(0, effectiveTarget - todayGtgLogs.length);
@@ -327,7 +341,7 @@ export function App() {
       gtgBadgeCount: remaining,
       gtgComplete: effectiveTarget > 0 && todayGtgLogs.length >= effectiveTarget,
     };
-  }, [state.gtgItems, currentWeekPlan.isDeload, todaySlotType, todayGtgLogs]);
+  }, [state.gtgItems, currentWeekPlan.isDeload, todaySlotType, isGtgFullOverrideToday, todayGtgLogs]);
 
   const evalReadyCount = useMemo(() => {
     return SKILL_LADDER_ORDER.filter((skillId) => {
@@ -377,6 +391,21 @@ export function App() {
     }));
     showToast(INTENSITY_TOAST[nextMode]);
   }, [showToast]);
+
+  const handleApplyIntensityMode = useCallback(
+    (mode: IntensityMode) => {
+      setState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          intensityMode: mode,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      showToast(INTENSITY_TOAST[mode]);
+    },
+    [showToast]
+  );
 
   const handleToggleSet = useCallback(
     (rx: ExercisePrescription, setIndex: number) => {
@@ -468,6 +497,69 @@ export function App() {
     },
     [selectedDayLogKey, showToast]
   );
+
+  const handleSetSessionFeedback = useCallback(
+    (feedback: SessionFeedback) => {
+      setState((prev) => {
+        const existing = prev.workoutLogs[selectedDayLogKey] ?? {
+          dateKey: selectedDayLogKey,
+          slotType: dayPlan.slotType,
+          weekNumber: currentWeekPlan.weekNumber,
+          phaseNumber: currentWeekPlan.phaseNumber,
+          completed: false,
+          sets: {},
+          updatedAtMs: Date.now(),
+        };
+        return {
+          ...prev,
+          workoutLogs: {
+            ...prev.workoutLogs,
+            [selectedDayLogKey]: {
+              ...existing,
+              sessionFeedback: feedback,
+              updatedAtMs: Date.now(),
+            },
+          },
+        };
+      });
+      const label =
+        feedback === 'too_easy'
+          ? 'Too Easy'
+          : feedback === 'dialed_in'
+            ? 'Dialed In'
+            : feedback === 'too_hard'
+              ? 'Too Hard'
+              : 'Tightness flagged';
+      showToast(`Pulse: ${label}`);
+    },
+    [
+      selectedDayLogKey,
+      dayPlan.slotType,
+      currentWeekPlan.weekNumber,
+      currentWeekPlan.phaseNumber,
+      showToast,
+    ]
+  );
+
+  const handleToggleGtgFullOverride = useCallback(() => {
+    const dateKey = todayMeta.dateKey;
+    const currentlyActive = (stateRef.current.gtgFullOverrideDates ?? []).includes(
+      dateKey
+    );
+    setState((prev) => {
+      const current = prev.gtgFullOverrideDates ?? [];
+      const next = current.includes(dateKey)
+        ? current.filter((d) => d !== dateKey)
+        : [...current, dateKey];
+      return {
+        ...prev,
+        gtgFullOverrideDates: next,
+      };
+    });
+    showToast(
+      currentlyActive ? 'Using tapered GtG target' : 'Full GtG target active today'
+    );
+  }, [todayMeta.dateKey, showToast]);
 
   const handleCopySummary = useCallback(() => {
     const text = formatWorkoutSummaryText(
@@ -883,6 +975,69 @@ export function App() {
     });
   }, [showToast]);
 
+  const handleIgnoreInterference = useCallback(
+    (warningId: string) => {
+      const prevIgnored = [...(stateRef.current.ignoredInterferenceIds ?? [])];
+      setState((prev) => {
+        const current = prev.ignoredInterferenceIds ?? [];
+        if (current.includes(warningId)) return prev;
+        return {
+          ...prev,
+          ignoredInterferenceIds: [...current, warningId],
+        };
+      });
+      showToast('Notice dismissed', () => {
+        setState((prev) => ({ ...prev, ignoredInterferenceIds: prevIgnored }));
+      });
+    },
+    [showToast]
+  );
+
+  const handleRestoreIgnoredInterferences = useCallback(() => {
+    setState((prev) => ({ ...prev, ignoredInterferenceIds: [] }));
+    showToast('Schedule notices restored');
+  }, [showToast]);
+
+  const handleApplyInterferenceSuggestion = useCallback(
+    (warning: ScheduleWarning) => {
+      const action = warning.suggestedAction;
+      if (!action) return;
+      const prevOverride = { ...(stateRef.current.dayScheduleOverride ?? {}) };
+      if (action.type === 'swap') {
+        setState((prev) => {
+          const slotA = getEffectiveDaySlot(action.dayA, prev.dayScheduleOverride);
+          const slotB = getEffectiveDaySlot(action.dayB, prev.dayScheduleOverride);
+          return {
+            ...prev,
+            dayScheduleOverride: {
+              ...(prev.dayScheduleOverride ?? {}),
+              [action.dayA]: slotB,
+              [action.dayB]: slotA,
+            },
+          };
+        });
+        showToast(
+          `Swapped ${DAY_NAMES_SHORT[action.dayA]} & ${DAY_NAMES_SHORT[action.dayB]}`,
+          () => {
+            setState((prev) => ({ ...prev, dayScheduleOverride: prevOverride }));
+          }
+        );
+      } else {
+        setState((prev) => ({
+          ...prev,
+          dayScheduleOverride: {
+            ...(prev.dayScheduleOverride ?? {}),
+            [action.dayIndex]: action.slotType,
+          },
+        }));
+        showToast(`Updated ${DAY_NAMES_SHORT[action.dayIndex]}`, () => {
+          setState((prev) => ({ ...prev, dayScheduleOverride: prevOverride }));
+        });
+      }
+    },
+    [showToast]
+  );
+
   const handleInjectFootball = useCallback(
     (dayIndex: DayIndex, template: FootballTemplate) => {
       setState((prev) => ({
@@ -1192,15 +1347,19 @@ export function App() {
               todayIndex={todayMeta.index}
               dayPlan={dayPlan}
               schedule={schedule}
+              intensityMode={state.profile.intensityMode}
               workoutLog={state.workoutLogs[selectedDayLogKey]}
               physioChecks={state.physioChecks?.[selectedDayLogKey]}
               exerciseOverrides={state.exerciseOverrides}
               slotOverrides={state.slotOverrides}
               onSelectDay={setSelectedDayIndex}
               onOpenSwapper={() => setSwapperOpen(true)}
+              onOpenGtG={() => handleSelectTab('gtg')}
               onToggleSet={handleToggleSet}
               onTogglePhysio={handleTogglePhysio}
               onSetSessionFeel={handleSetSessionFeel}
+              onSetSessionFeedback={handleSetSessionFeedback}
+              onApplyIntensityMode={handleApplyIntensityMode}
               onCopySummary={handleCopySummary}
               onOpenExercise={(exerciseId, prescription = null, accent) => {
                 setApplyScope('week');
@@ -1222,6 +1381,8 @@ export function App() {
                 evaluations={state.profile.evaluations}
                 isDeload={currentWeekPlan.isDeload}
                 todaySlotType={todaySlotType}
+                overrideFull={isGtgFullOverrideToday}
+                onToggleOverrideFull={handleToggleGtgFullOverride}
                 onToggleMicroSetAt={handleToggleMicroSetAt}
                 onToggleItemEnabled={handleToggleGtGEnabled}
                 onMoveItem={handleMoveGtGItem}
@@ -1245,6 +1406,7 @@ export function App() {
                 schedule={schedule}
                 hasScheduleOverride={hasScheduleOverride}
                 gateChecks={state.gateChecks ?? {}}
+                ignoredInterferenceIds={state.ignoredInterferenceIds ?? []}
                 libraryCount={EXERCISE_LIST.length}
                 onSelectWeek={(weekNum) => {
                   setState((prev) => ({ ...prev, currentWeek: weekNum }));
@@ -1265,6 +1427,9 @@ export function App() {
                 onAssignSlot={handleAssignSlot}
                 onOpenSwapper={() => setSwapperOpen(true)}
                 onResetSchedule={handleResetSchedule}
+                onIgnoreInterference={handleIgnoreInterference}
+                onRestoreIgnoredInterferences={handleRestoreIgnoredInterferences}
+                onApplyInterferenceSuggestion={handleApplyInterferenceSuggestion}
                 onToggleGateCheck={handleToggleGateCheck}
                 onGraduateSkill={handleGraduateSkill}
                 onInjectFootball={handleInjectFootball}
@@ -1294,6 +1459,7 @@ export function App() {
                 onUpdateBenchmarks={handleUpdateBenchmarks}
                 onUpdateEvaluation={handleUpdateEvaluation}
                 onChangeBandLevel={handleChangeBandLevel}
+                onGraduateSkill={handleGraduateSkill}
                 onOpenExercise={(exerciseId) =>
                   setModalTarget({ exerciseId, prescriptionId: null })
                 }
@@ -1347,7 +1513,7 @@ export function App() {
           onAssignSlot={handleAssignSlot}
           onResetSchedule={handleResetSchedule}
           hasOverrides={hasScheduleOverride}
-          warnings={scheduleWarnings}
+          warnings={visibleScheduleWarnings}
         />
 
         {libraryOpen && (
@@ -1356,6 +1522,7 @@ export function App() {
               isOpen={libraryOpen}
               onClose={() => setLibraryOpen(false)}
               exercises={EXERCISE_LIST}
+              enabledEquipment={state.profile.equipmentAvailable}
               onSelectExercise={(id) => {
                 setLibraryOpen(false);
                 setModalTarget({ exerciseId: id, prescriptionId: null });
@@ -1369,10 +1536,10 @@ export function App() {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="fixed bottom-20 left-1/2 z-40 flex min-h-[44px] -translate-x-1/2 items-center gap-2 rounded-full border border-sa/50 bg-surface-raised/95 px-4 text-[12px] font-bold text-sa shadow-xl backdrop-blur-md active:scale-[0.97]"
+            className="fixed bottom-20 left-1/2 z-40 flex min-h-[44px] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-sa/50 bg-surface-raised/95 px-4 text-xs font-bold text-sa shadow-xl backdrop-blur-md active:scale-[0.97]"
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-            <span>Update ready · Reload</span>
+            <span>Update ready — tap to reload</span>
           </button>
         )}
 
@@ -1381,7 +1548,9 @@ export function App() {
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto fixed bottom-20 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-full border border-sa/40 bg-surface-raised/95 px-4 py-2 text-[12px] font-semibold text-ink shadow-xl backdrop-blur-md"
+            className={`pointer-events-auto fixed bottom-20 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-full border border-sa/40 bg-surface-raised/95 text-xs font-semibold text-ink shadow-xl backdrop-blur-md ${
+              toast.onUndo ? 'py-1 pl-4 pr-1' : 'px-4 py-2.5'
+            }`}
           >
             <span className="truncate">{toast.message}</span>
             {toast.onUndo && (
@@ -1397,9 +1566,9 @@ export function App() {
                   }
                   undoFn?.();
                 }}
-                className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-full border border-sa/45 bg-sa/15 px-2.5 font-mono text-[10.5px] font-bold uppercase text-sa active:scale-[0.95]"
+                className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border border-sa/45 bg-sa/15 px-3 font-mono text-xs font-bold uppercase text-sa active:scale-[0.95]"
               >
-                <Undo2 className="h-3 w-3" strokeWidth={2.4} />
+                <Undo2 className="h-3.5 w-3.5" strokeWidth={2.4} />
                 <span>Undo</span>
               </button>
             )}

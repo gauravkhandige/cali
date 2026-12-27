@@ -27,6 +27,8 @@ export type TabId = 'workout' | 'gtg' | 'program' | 'evaluate';
 
 export type SessionFeel = 'crisp' | 'solid' | 'grind';
 
+export type SessionFeedback = 'too_easy' | 'dialed_in' | 'too_hard' | 'tight';
+
 export type BandLevel = 'heavy' | 'medium' | 'light' | 'none';
 
 export type ExerciseCategory =
@@ -376,6 +378,7 @@ export interface DayWorkoutLog {
   weekNumber?: number;
   phaseNumber?: number;
   sessionFeel?: SessionFeel;
+  sessionFeedback?: SessionFeedback;
   completedAtMs?: number;
   updatedAtMs: number;
 }
@@ -397,6 +400,8 @@ export interface PersistedState {
   bandLevels?: Partial<Record<SkillId, BandLevel>>;
   gateChecks?: Record<string, boolean>;
   physioChecks?: Record<string, Record<string, boolean>>;
+  gtgFullOverrideDates?: string[];
+  ignoredInterferenceIds?: string[];
   lastExportedAt?: string;
   updatedAt: string;
 }
@@ -427,10 +432,14 @@ export interface FootballTemplate {
 }
 
 export interface ScheduleWarning {
+  id?: string;
   severity: 'warn' | 'info';
   dayIndices: DayIndex[];
   title: string;
   detail: string;
+  suggestedAction?:
+    | { type: 'swap'; dayA: DayIndex; dayB: DayIndex }
+    | { type: 'assign'; dayIndex: DayIndex; slotType: DaySlotType };
 }
 
 export interface WeeklyLoadMap {
@@ -460,4 +469,11 @@ export interface WavePoint {
   totalSets: number;
   isDeload: boolean;
   avgIntensityScore: number;
+}
+
+export interface SkillPrereqChip {
+  label: string;
+  kind: 'strength' | 'mobility';
+  met: boolean;
+  detail: string;
 }

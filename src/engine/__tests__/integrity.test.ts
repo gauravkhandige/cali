@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_ATHLETE_PROFILE,
   DEFAULT_GTG_ITEMS,
@@ -360,7 +360,7 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     expect(violations).toEqual([]);
   });
 
-  it('enforces zero timers, audio, Wake Lock, removed files, PWA safety config, ErrorBoundary, and native document scrolling', () => {
+  it('enforces zero timers, audio, Wake Lock, removed files, PWA safety config, ErrorBoundary, scroll locks, ring fallbacks, and native document scrolling', () => {
     const existingRemoved = REMOVED_FILES.filter((rel) => existsSync(resolve(ROOT_DIR, rel)));
     expect(existingRemoved, 'deleted legacy files must stay removed').toEqual([]);
     expect(existsSync(resolve(ROOT_DIR, 'src/components/ErrorBoundary.tsx'))).toBe(true);
@@ -368,6 +368,42 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     const viteConfig = readFileSync(resolve(ROOT_DIR, 'vite.config.ts'), 'utf8');
     expect(viteConfig).toContain('navigateFallbackDenylist');
     expect(viteConfig).toContain('sw');
+    expect(viteConfig).toMatch(/clientsClaim\s*:\s*true/);
+    expect(viteConfig).toMatch(/skipWaiting\s*:\s*true/);
+    expect(viteConfig).toMatch(/cleanupOutdatedCaches\s*:\s*true/);
+    expect(viteConfig).toMatch(/includeManifestIcons\s*:\s*false/);
+
+    const diagramTsx = readFileSync(resolve(ROOT_DIR, 'src/components/ExerciseDiagram.tsx'), 'utf8');
+    expect(diagramTsx).not.toMatch(/\brequestAnimationFrame\b/);
+    expect(diagramTsx).not.toMatch(/\blerpJoints\b/);
+    expect(diagramTsx).not.toMatch(/\blerpPoint\b/);
+    expect(diagramTsx).not.toMatch(/\blerpOptionalPoint\b/);
+
+    const scrollLockSheets = [
+      'src/components/ExerciseModal.tsx',
+      'src/components/DaySwapperSheet.tsx',
+      'src/components/ExerciseLibrarySheet.tsx',
+    ];
+    for (const rel of scrollLockSheets) {
+      const sheetSource = readFileSync(resolve(ROOT_DIR, rel), 'utf8');
+      expect(sheetSource, `${rel} must use useBodyScrollLock`).toMatch(/\buseBodyScrollLock\s*\(/);
+      expect(sheetSource, `${rel} must have zero ad-hoc style.overflow`).not.toMatch(/style\.overflow\b/);
+    }
+
+    const ringExercises = Object.values(EXERCISE_DB).filter((ex) =>
+      ex.equipment.includes('rings')
+    );
+    expect(ringExercises).toHaveLength(5);
+    for (const ex of ringExercises) {
+      const nonRingFallbacks = (ex.altSwapIds ?? []).filter((altId) => {
+        const alt = EXERCISE_DB[altId];
+        return alt !== undefined && !alt.equipment.includes('rings');
+      });
+      expect(
+        nonRingFallbacks.length,
+        `${ex.id} must have at least one non-ring altSwapIds fallback`
+      ).toBeGreaterThanOrEqual(1);
+    }
 
     const sourceFiles = [...collectNonTestSourceFiles(SRC_DIR), resolve(ROOT_DIR, 'index.html')];
     const hits: string[] = [];
@@ -386,9 +422,8 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         hits.push(`${rel}: matched forbidden token minSpacingMinutes`);
       }
 
-      // Allow requestAnimationFrame solely inside ExerciseDiagram.tsx modal pose preview
-      if (rel !== 'src/components/ExerciseDiagram.tsx' && /\brequestAnimationFrame\b/.test(content)) {
-        hits.push(`${rel}: unexpected requestAnimationFrame outside ExerciseDiagram.tsx`);
+      if (/\brequestAnimationFrame\b/.test(content)) {
+        hits.push(`${rel}: unexpected requestAnimationFrame`);
       }
     }
 
@@ -405,5 +440,95 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     expect(appTsx).not.toMatch(/\bmax-h-screen\b/);
     expect(appTsx).not.toMatch(/\boverflow-x-hidden\b/);
     expect(appTsx).not.toMatch(/\boverflow-hidden\b/);
+  });
+
+  describe('useBodyScrollLock', () => {
+    const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+
+    afterEach(() => {
+      vi.doUnmock('react');
+      vi.resetModules();
+      if (originalDocumentDescriptor) {
+        Object.defineProperty(globalThis, 'document', originalDocumentDescriptor);
+      } else {
+        delete (globalThis as { document?: unknown }).document;
+      }
+    });
+
+    it('is safe in Node SSR and reference-counts nested locks with resetBodyScrollLock recovery', async () => {
+      // Node SSR check (no document)
+      delete (globalThis as { document?: unknown }).document;
+      const ssrMod = await import('../../hooks/useBodyScrollLock');
+      expect(ssrMod.getScrollLockCount()).toBe(0);
+      expect(() => ssrMod.resetBodyScrollLock()).not.toThrow();
+
+      // Mocked DOM + synchronous useEffect harness
+      const cleanups: Array<() => void> = [];
+      vi.resetModules();
+      vi.doMock('react', () => ({
+        useEffect(effect: () => void | (() => void)) {
+          const cleanup = effect();
+          if (typeof cleanup === 'function') cleanups.push(cleanup);
+        },
+      }));
+
+      const mockDoc = {
+        documentElement: { style: { overflow: 'auto' } },
+        body: { style: { overflow: 'clip' } },
+      };
+      Object.defineProperty(globalThis, 'document', {
+        value: mockDoc,
+        configurable: true,
+        writable: true,
+      });
+
+      const { useBodyScrollLock, getScrollLockCount, resetBodyScrollLock } = await import(
+        '../../hooks/useBodyScrollLock'
+      );
+
+      // Unlocked call is a no-op
+      useBodyScrollLock(false);
+      expect(getScrollLockCount()).toBe(0);
+      expect(mockDoc.body.style.overflow).toBe('clip');
+
+      // 0 -> 1 -> 2 lock acquisitions capture original values once
+      useBodyScrollLock(true);
+      expect(getScrollLockCount()).toBe(1);
+      expect(mockDoc.documentElement.style.overflow).toBe('hidden');
+      expect(mockDoc.body.style.overflow).toBe('hidden');
+
+      useBodyScrollLock(true);
+      expect(getScrollLockCount()).toBe(2);
+
+      // Out-of-order release 2 -> 1 stays locked
+      const releaseSecond = cleanups.pop()!;
+      releaseSecond();
+      expect(getScrollLockCount()).toBe(1);
+      expect(mockDoc.body.style.overflow).toBe('hidden');
+
+      // Final release 1 -> 0 restores original overflows
+      const releaseFirst = cleanups.pop()!;
+      releaseFirst();
+      expect(getScrollLockCount()).toBe(0);
+      expect(mockDoc.documentElement.style.overflow).toBe('auto');
+      expect(mockDoc.body.style.overflow).toBe('clip');
+
+      // Over-release clamps at 0
+      releaseFirst();
+      expect(getScrollLockCount()).toBe(0);
+
+      // resetBodyScrollLock clears leaked nested locks and restores originals
+      mockDoc.documentElement.style.overflow = 'visible';
+      mockDoc.body.style.overflow = '';
+      useBodyScrollLock(true);
+      useBodyScrollLock(true);
+      expect(getScrollLockCount()).toBe(2);
+      expect(mockDoc.body.style.overflow).toBe('hidden');
+
+      resetBodyScrollLock();
+      expect(getScrollLockCount()).toBe(0);
+      expect(mockDoc.documentElement.style.overflow).toBe('visible');
+      expect(mockDoc.body.style.overflow).toBe('');
+    });
   });
 });

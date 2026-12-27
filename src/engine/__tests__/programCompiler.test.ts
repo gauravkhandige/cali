@@ -473,4 +473,86 @@ describe('programCompiler', () => {
       expect(EXERCISE_DB[intact!.exerciseId]).toBeDefined();
     });
   });
+
+  describe('equipment defaults and productive overload peaks', () => {
+    it('compiles zero rings exercises on the default profile across all 5 goals × 3 modes × 6 phases × 4 weeks', () => {
+      expect(DEFAULT_ATHLETE_PROFILE.equipmentAvailable).not.toContain('rings');
+      const ringLeaks: string[] = [];
+
+      for (const goal of ALL_GOALS) {
+        for (const mode of ALL_INTENSITY_MODES) {
+          const program = compileProgram(makeProfile({ primaryGoal: goal, intensityMode: mode }));
+          for (const week of program.weeks) {
+            for (const dayIndex of ALL_DAYS) {
+              const day = week.days[dayIndex];
+              const allRx = [
+                ...(day.warmup ?? []),
+                ...day.prescriptions,
+                ...(day.cooldown ?? []),
+              ];
+              for (const rx of allRx) {
+                const ex = EXERCISE_DB[rx.exerciseId];
+                if (ex?.equipment.includes('rings')) {
+                  ringLeaks.push(`${goal}/${mode}/w${week.weekNumber}/d${dayIndex}/${rx.id}:${rx.exerciseId}`);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      expect(ringLeaks).toEqual([]);
+    });
+
+    it('hits RPE 8.5–9 on BA and weighted W3 peaks across all 5 goals × 6 phases', () => {
+      const parseRpe = (label: string): number | null => {
+        const m = label.match(/RPE\s*(\d+(?:\.\d+)?)/i);
+        return m ? Number(m[1]) : null;
+      };
+
+      const checked: number[] = [];
+      const violations: string[] = [];
+
+      for (const goal of ALL_GOALS) {
+        const program = compileProgram(makeProfile({ primaryGoal: goal, intensityMode: 'full' }));
+        for (let p = 0; p < 6; p++) {
+          const w3 = program.weeks[p * 4 + 2];
+          const w4 = program.weeks[p * 4 + 3];
+          expect(w3.waveStage).toBe('peak');
+          expect(w4.isDeload).toBe(true);
+
+          for (const dayIndex of GYM_DAYS) {
+            const day = w3.days[dayIndex];
+            const isBaDay = day.slotType === 'ba_a' || day.slotType === 'ba_b';
+            for (const rx of day.prescriptions) {
+              const isWeighted = WEIGHTED_IDS.has(rx.exerciseId);
+              if (!isBaDay && !isWeighted) continue;
+              const rpe = parseRpe(rx.intensity);
+              checked.push(rpe ?? -1);
+              if (rpe === null || rpe < 8.5 || rpe > 9) {
+                violations.push(
+                  `${goal}/P${p + 1}/W3/${day.slotType}/${rx.blockLabel}/${rx.exerciseId}: "${rx.intensity}"`
+                );
+              }
+            }
+
+            // Ensure W4 deload RPE drops strictly below W3 peak for weighted/BA slots
+            for (const rx of w4.days[dayIndex].prescriptions) {
+              const isWeighted = WEIGHTED_IDS.has(rx.exerciseId);
+              if (!isBaDay && !isWeighted) continue;
+              const rpe = parseRpe(rx.intensity);
+              if (rpe !== null && rpe >= 8.5) {
+                violations.push(
+                  `${goal}/P${p + 1}/W4/${day.slotType}/${rx.blockLabel}/${rx.exerciseId}: deload too high "${rx.intensity}"`
+                );
+              }
+            }
+          }
+        }
+      }
+
+      expect(checked.length).toBeGreaterThan(0);
+      expect(violations).toEqual([]);
+    });
+  });
 });

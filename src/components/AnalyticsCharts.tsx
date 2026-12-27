@@ -27,8 +27,8 @@ export function WaveProgressionChart({
   }
 
   const W = 336;
-  const H = 128;
-  const padL = 22;
+  const H = 132;
+  const padL = 26;
   const padR = 6;
   const padT = 14;
   const padB = 22;
@@ -41,10 +41,10 @@ export function WaveProgressionChart({
   return (
     <div className="space-y-2 rounded-xl border border-border-dim bg-canvas/70 p-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+        <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
           24-Week 3:1 Wave Volume
         </span>
-        <span className="font-mono text-[10px] font-semibold text-ink-muted tabular-nums">
+        <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
           W{currentWeek} active
         </span>
       </div>
@@ -73,8 +73,8 @@ export function WaveProgressionChart({
               <text
                 x={padL - 4}
                 y={y + 3}
-                fill="#8294AC"
-                fontSize="7.5"
+                fill="#94A3B8"
+                fontSize="9.5"
                 textAnchor="end"
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
               >
@@ -105,8 +105,8 @@ export function WaveProgressionChart({
               <text
                 x={xCenter}
                 y={H - 5}
-                fill="#8294AC"
-                fontSize="8"
+                fill="#94A3B8"
+                fontSize="10"
                 fontWeight="700"
                 textAnchor="middle"
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
@@ -180,7 +180,7 @@ export function WaveProgressionChart({
       </svg>
 
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-ink-dim">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-dim">
         <LegendDot color="#38BDF8" label="W1 Base" />
         <LegendDot color="#0EA5E9" label="W2 Vol" />
         <LegendDot color="#F97316" label="W3 Peak" />
@@ -255,7 +255,7 @@ export function ConsistencyHeatmap({ days, streak }: ConsistencyHeatmapProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between text-[10px] text-ink-dim">
+      <div className="flex items-center justify-between text-xs text-ink-dim">
         <span>Past {Math.max(1, columns.length)} weeks</span>
         <div className="flex items-center gap-1">
           <span>Less</span>
@@ -295,11 +295,11 @@ export function SkillMasteryRadar({ skills }: SkillMasteryRadarProps) {
   }
 
   const W = 360;
-  const H = 236;
+  const H = 248;
   const cx = W / 2;
-  const cy = H / 2 + 2;
-  const maxR = 72;
-  const labelR = 90;
+  const cy = H / 2;
+  const maxR = 68;
+  const labelR = 86;
   const count = skills.length;
 
   const pointAt = (index: number, radius: number) => {
@@ -323,10 +323,10 @@ export function SkillMasteryRadar({ skills }: SkillMasteryRadarProps) {
   return (
     <div className="rounded-xl border border-border-dim bg-canvas/70 p-3">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+        <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
           Skill Mastery Radar
         </span>
-        <span className="font-mono text-[10px] text-ink-dim">Rung 0–7</span>
+        <span className="font-mono text-xs text-ink-dim">Rung 0–7</span>
       </div>
 
       <svg
@@ -402,9 +402,9 @@ export function SkillMasteryRadar({ skills }: SkillMasteryRadarProps) {
               />
               <text
                 x={lbl.x}
-                y={lbl.y - 2}
+                y={lbl.y - 3}
                 fill="#F1F5F9"
-                fontSize="8.5"
+                fontSize="10"
                 fontWeight="700"
                 textAnchor={anchor}
               >
@@ -412,9 +412,9 @@ export function SkillMasteryRadar({ skills }: SkillMasteryRadarProps) {
               </text>
               <text
                 x={lbl.x}
-                y={lbl.y + 8}
+                y={lbl.y + 9}
                 fill={skill.color}
-                fontSize="7.5"
+                fontSize="9.5"
                 fontWeight="700"
                 textAnchor={anchor}
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
@@ -473,12 +473,12 @@ export function WeeklyTendonLoadMap({ load }: WeeklyTendonLoadMapProps) {
 
   return (
     <div className="rounded-xl border border-border-dim bg-canvas/70 p-3">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
           Weekly Tendon & Load Map
         </span>
         <span
-          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+          className={`rounded-full border px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
             ratioBalanced
               ? 'border-done/40 bg-done/12 text-done'
               : 'border-deload/45 bg-deload/12 text-deload'
@@ -579,9 +579,9 @@ export function WeeklyTendonLoadMap({ load }: WeeklyTendonLoadMapProps) {
             const pct = Math.min(100, (bar.sets / maxBar) * 100);
             return (
               <div key={bar.label}>
-                <div className="mb-0.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="mb-0.5 flex items-center justify-between gap-2 text-xs">
                   <span className="truncate font-medium text-ink-muted">{bar.label}</span>
-                  <span className="shrink-0 font-mono text-[10.5px] font-bold text-ink tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] font-bold text-ink tabular-nums">
                     {bar.sets} sets
                   </span>
                 </div>
@@ -594,7 +594,7 @@ export function WeeklyTendonLoadMap({ load }: WeeklyTendonLoadMapProps) {
               </div>
             );
           })}
-          <div className="pt-0.5 font-mono text-[10px] text-ink-dim tabular-nums">
+          <div className="pt-0.5 font-mono text-xs text-ink-dim tabular-nums">
             Total weekly sets: {load.totalSets}
           </div>
         </div>
@@ -630,11 +630,11 @@ function KpiBox({
   accent: string;
 }) {
   return (
-    <div className="rounded-lg border border-border-dim bg-surface px-2 py-1.5 text-center">
+    <div className="rounded-lg border border-border-dim bg-surface px-1.5 py-1.5 text-center">
       <div className={`font-mono text-[14px] font-bold leading-none tabular-nums ${accent}`}>
         {value}
       </div>
-      <div className="mt-1 text-[9.5px] font-medium uppercase tracking-wider text-ink-dim">
+      <div className="mt-1 text-[11px] font-medium uppercase tracking-wide text-ink-dim">
         {label}
       </div>
     </div>

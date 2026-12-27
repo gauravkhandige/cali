@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { resetBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { STORAGE_KEY } from '../types/training';
 
 interface ErrorBoundaryProps {
@@ -36,6 +37,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
+    resetBodyScrollLock();
     console.error('[Calisthenics OS] Uncaught render error:', error, info.componentStack);
   }
 
@@ -102,7 +104,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               Your local training log is untouched. Export a backup copy before resetting if needed.
             </p>
             {this.state.errorMessage && (
-              <p className="rounded-lg border border-[#1E2530] bg-[#090B0E] px-3 py-2 text-xs font-mono text-[#8294AC] break-words">
+              <p className="rounded-lg border border-[#1E2530] bg-[#090B0E] px-3 py-2 text-xs font-mono text-[#94A3B8] break-words">
                 {this.state.errorMessage}
               </p>
             )}

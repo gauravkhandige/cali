@@ -15,13 +15,19 @@
 
   --color-ink: #F1F5F9;
   --color-ink-muted: #94A3B8;
-  --color-ink-dim: #8294AC;
+  --color-ink-dim: #94A3B8;
 
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 @layer base {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   html,
   body {
     background-color: var(--color-canvas);
@@ -68,10 +74,6 @@
   *::-webkit-scrollbar-thumb:hover {
     background-color: #3B475C;
   }
-}
-
-.modal-scroll-lock {
-  overflow: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, Search, X } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { EquipmentTag, ExerciseCategory, ExerciseDef } from '../types/training';
 
 export interface ExerciseLibrarySheetProps {
@@ -7,6 +8,7 @@ export interface ExerciseLibrarySheetProps {
   onClose: () => void;
   exercises: ExerciseDef[];
   onSelectExercise: (id: string) => void;
+  enabledEquipment?: EquipmentTag[];
 }
 
 type CategoryFilter =
@@ -85,14 +87,21 @@ export function ExerciseLibrarySheet({
   onClose,
   exercises,
   onSelectExercise,
+  enabledEquipment,
 }: ExerciseLibrarySheetProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CategoryFilter>('all');
   const [equipment, setEquipment] = useState<EquipmentTag | null>(null);
+  const [showRings, setShowRings] = useState(false);
+
+  const ringsEnabled = Boolean(enabledEquipment?.includes('rings'));
+  const ringsVisible = ringsEnabled || showRings;
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  useBodyScrollLock(isOpen);
 
   useEffect(() => {
     if (!isOpen) {
@@ -101,11 +110,6 @@ export function ExerciseLibrarySheet({
 
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevBodyOverflow = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
 
     closeBtnRef.current?.focus();
 
@@ -132,16 +136,21 @@ export function ExerciseLibrarySheet({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', handleKeyDown);
       previousFocusRef.current?.focus();
     };
   }, [isOpen, onClose]);
 
+  const availableExercises = useMemo(() => {
+    if (ringsVisible) {
+      return exercises;
+    }
+    return exercises.filter((ex) => !ex.equipment.includes('rings'));
+  }, [exercises, ringsVisible]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return exercises.filter((ex) => {
+    return availableExercises.filter((ex) => {
       if (category !== 'all' && ex.category !== category) {
         return false;
       }
@@ -159,7 +168,7 @@ export function ExerciseLibrarySheet({
         ex.id.toLowerCase().includes(q)
       );
     });
-  }, [exercises, query, category, equipment]);
+  }, [availableExercises, query, category, equipment]);
 
   if (!isOpen) {
     return null;
@@ -186,8 +195,8 @@ export function ExerciseLibrarySheet({
               <h2 className="text-[16px] font-bold tracking-tight text-ink">
                 Exercise Library
               </h2>
-              <p className="font-mono text-[11px] text-ink-dim tabular-nums">
-                {filtered.length} of {exercises.length} exercises
+              <p className="font-mono text-xs text-ink-dim tabular-nums">
+                {filtered.length} of {availableExercises.length} exercises
               </p>
             </div>
             <button
@@ -213,16 +222,16 @@ export function ExerciseLibrarySheet({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search skill, cue, or movement..."
               aria-label="Search exercises"
-              className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas pl-9 pr-9 text-[13px] text-ink placeholder:text-ink-dim focus:border-sa/60 focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas pl-9 pr-11 text-[13px] text-ink placeholder:text-ink-dim focus:border-sa/60 focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Clear search"
-                className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim hover:text-ink"
+                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-ink-dim hover:text-ink"
               >
-                <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                <X className="h-4 w-4" strokeWidth={2.2} />
               </button>
             )}
           </div>
@@ -237,7 +246,7 @@ export function ExerciseLibrarySheet({
                   type="button"
                   onClick={() => setCategory(chip.id)}
                   aria-pressed={active}
-                  className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-full border px-3 text-[11.5px] font-semibold transition active:scale-[0.96] ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
                     active
                       ? 'border-sa/60 bg-sa/15 text-sa'
                       : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
@@ -251,7 +260,29 @@ export function ExerciseLibrarySheet({
 
           {/* Equipment filter pills */}
           <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5">
-            {EQUIPMENT_CHIPS.map((eq) => {
+            {!ringsEnabled && (
+              <button
+                type="button"
+                onClick={() =>
+                  setShowRings((prev) => {
+                    const next = !prev;
+                    if (!next && equipment === 'rings') {
+                      setEquipment(null);
+                    }
+                    return next;
+                  })
+                }
+                aria-pressed={showRings}
+                className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold transition active:scale-[0.96] ${
+                  showRings
+                    ? 'border-deload/60 bg-deload/15 text-deload'
+                    : 'border-dashed border-border-dim bg-canvas text-ink-dim hover:text-ink-muted'
+                }`}
+              >
+                Show Rings
+              </button>
+            )}
+            {EQUIPMENT_CHIPS.filter((eq) => eq.id !== 'rings' || ringsVisible).map((eq) => {
               const active = equipment === eq.id;
               return (
                 <button
@@ -259,7 +290,7 @@ export function ExerciseLibrarySheet({
                   type="button"
                   onClick={() => setEquipment((prev) => (prev === eq.id ? null : eq.id))}
                   aria-pressed={active}
-                  className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-md border px-2.5 font-mono text-[10px] font-bold uppercase tracking-wide transition active:scale-[0.96] ${
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold uppercase tracking-wide transition active:scale-[0.96] ${
                     active
                       ? 'border-gtg/60 bg-gtg/15 text-gtg'
                       : 'border-border-dim bg-surface-raised text-ink-dim hover:text-ink-muted'
@@ -273,11 +304,11 @@ export function ExerciseLibrarySheet({
         </div>
 
         {/* Scrollable list */}
-        <div className="pb-safe min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {filtered.length === 0 ? (
             <div className="rounded-xl border border-border-dim bg-canvas/70 px-4 py-8 text-center">
               <p className="text-[13px] font-semibold text-ink">No matching exercises</p>
-              <p className="mt-1 text-[12px] text-ink-dim">
+              <p className="mt-1 text-xs text-ink-dim">
                 Try clearing search or toggling off a filter chip.
               </p>
               <button
@@ -287,7 +318,7 @@ export function ExerciseLibrarySheet({
                   setCategory('all');
                   setEquipment(null);
                 }}
-                className="mt-3 inline-flex min-h-[40px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-[12px] font-semibold text-sa active:scale-[0.97]"
+                className="mt-3 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-xs font-semibold text-sa active:scale-[0.97]"
               >
                 Reset filters
               </button>
@@ -309,26 +340,26 @@ export function ExerciseLibrarySheet({
 
                   <div className="flex flex-wrap items-center gap-1">
                     <span
-                      className={`rounded border px-1.5 py-0.5 text-[9.5px] font-bold uppercase tracking-wide ${CATEGORY_BADGE_CLASS[ex.category]}`}
+                      className={`rounded border px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide ${CATEGORY_BADGE_CLASS[ex.category]}`}
                     >
                       {CATEGORY_SHORT_LABEL[ex.category]}
                     </span>
                     {ex.methodologyTag && (
-                      <span className="rounded border border-border-dim bg-surface-raised px-1.5 py-0.5 text-[9.5px] font-semibold text-ink-muted">
+                      <span className="rounded border border-border-dim bg-surface-raised px-1.5 py-0.5 text-xs font-semibold text-ink-muted">
                         {ex.methodologyTag}
                       </span>
                     )}
                     {ex.equipment.slice(0, 3).map((eq) => (
                       <span
                         key={eq}
-                        className="rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-[9px] uppercase text-ink-dim"
+                        className="rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-xs uppercase text-ink-dim"
                       >
                         {eq}
                       </span>
                     ))}
                   </div>
 
-                  <p className="line-clamp-2 text-[11.5px] leading-snug text-ink-muted">
+                  <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
                     {ex.keyCue}
                   </p>
                 </div>

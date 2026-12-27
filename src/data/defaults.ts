@@ -41,7 +41,6 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
     'floor',
     'wall',
     'bar',
-    'rings',
     'parallettes',
     'box',
     'bench',
@@ -712,6 +711,8 @@ export function createDefaultState(todayDateKey?: string): PersistedState {
     },
     gateChecks: {},
     physioChecks: {},
+    gtgFullOverrideDates: [],
+    ignoredInterferenceIds: [],
     updatedAt: nowIso,
   };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, RotateCcw, X } from 'lucide-react';
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type { DayIndex, DaySlotType, ScheduleWarning } from '../types/training';
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
 
@@ -106,6 +107,8 @@ export function DaySwapperSheet({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  useBodyScrollLock(isOpen);
+
   useEffect(() => {
     if (isOpen) {
       setActiveDay(selectedDayIndex);
@@ -119,11 +122,6 @@ export function DaySwapperSheet({
 
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-    const prevHtmlOverflow = document.documentElement.style.overflow;
-    const prevBodyOverflow = document.body.style.overflow;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
 
     closeBtnRef.current?.focus();
 
@@ -150,8 +148,6 @@ export function DaySwapperSheet({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.documentElement.style.overflow = prevHtmlOverflow;
-      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', handleKeyDown);
       previousFocusRef.current?.focus();
     };
@@ -201,7 +197,7 @@ export function DaySwapperSheet({
           </div>
         </div>
 
-        <div className="pb-safe min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {/* Live schedule interference warnings */}
           {warnings.length > 0 && (
             <div className="space-y-1.5">
@@ -218,7 +214,7 @@ export function DaySwapperSheet({
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
                   <div className="min-w-0">
                     <div className="font-semibold leading-snug">{w.title}</div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-ink-muted">
+                    <div className="mt-0.5 text-xs leading-snug text-ink-muted">
                       {w.detail}
                     </div>
                   </div>
@@ -249,21 +245,21 @@ export function DaySwapperSheet({
                     className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 text-left active:scale-[0.98]"
                   >
                     <span
-                      className={`w-9 shrink-0 font-mono text-[12px] font-bold uppercase ${
+                      className={`w-9 shrink-0 font-mono text-xs font-bold uppercase ${
                         isSelected ? 'text-sa' : 'text-ink-muted'
                       }`}
                     >
                       {DAY_NAMES_SHORT[dayIdx]}
                     </span>
                     <span
-                      className={`inline-flex truncate rounded-md border px-2 py-0.5 text-[11px] font-semibold ${meta.pillClass}`}
+                      className={`inline-flex truncate rounded-md border px-2 py-0.5 text-xs font-semibold ${meta.pillClass}`}
                     >
                       {meta.label}
                     </span>
                   </button>
 
                   {isSelected ? (
-                    <span className="shrink-0 px-2.5 font-mono text-[10px] font-bold uppercase tracking-wider text-sa">
+                    <span className="shrink-0 px-2.5 font-mono text-xs font-bold uppercase tracking-wide text-sa">
                       Selected
                     </span>
                   ) : (
@@ -271,7 +267,7 @@ export function DaySwapperSheet({
                       type="button"
                       onClick={() => onSwapDays(activeDay, dayIdx)}
                       aria-label={`Swap ${DAY_NAMES_FULL[activeDay]} with ${DAY_NAMES_FULL[dayIdx]}`}
-                      className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-surface-raised px-2.5 text-[11px] font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+                      className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
                     >
                       <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
                       <span>Swap</span>
@@ -285,11 +281,11 @@ export function DaySwapperSheet({
           {/* Direct slot reassignment for the selected day */}
           <section className="rounded-xl border border-border-dim bg-canvas/60 p-3">
             <div className="mb-2.5 flex items-center justify-between gap-2">
-              <h3 className="text-[12px] font-semibold text-ink">
+              <h3 className="text-xs font-semibold text-ink">
                 Assign{' '}
                 <span className="text-sa">{DAY_NAMES_FULL[activeDay]}</span>
               </h3>
-              <span className="font-mono text-[10px] text-ink-dim">
+              <span className="font-mono text-xs text-ink-dim">
                 Current: {activeMeta.short}
               </span>
             </div>

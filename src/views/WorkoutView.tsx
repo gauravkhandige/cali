@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,14 +11,18 @@ import {
   Flame,
   HeartPulse,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 import type { DiagramAccent } from '../components/ExerciseDiagram';
 import { getExerciseById } from '../data/exerciseDb';
+import { getSessionFeedbackSuggestion } from '../engine/analytics';
 import type {
   DayIndex,
   DaySlotType,
   DayWorkoutLog,
   ExercisePrescription,
+  IntensityMode,
+  SessionFeedback,
   SessionFeel,
   WeekPlan,
   WorkoutDayPlan,
@@ -31,15 +36,19 @@ export interface WorkoutViewProps {
   todayIndex: DayIndex;
   dayPlan: WorkoutDayPlan;
   schedule: Record<DayIndex, DaySlotType>;
+  intensityMode: IntensityMode;
   workoutLog?: DayWorkoutLog;
   physioChecks?: Record<string, boolean>;
   exerciseOverrides?: Record<string, string>;
   slotOverrides?: Record<string, string>;
   onSelectDay: (dayIndex: DayIndex) => void;
   onOpenSwapper: () => void;
+  onOpenGtG?: () => void;
   onToggleSet: (prescription: ExercisePrescription, setIndex: number) => void;
   onTogglePhysio: (prescriptionId: string) => void;
   onSetSessionFeel: (feel: SessionFeel) => void;
+  onSetSessionFeedback: (feedback: SessionFeedback) => void;
+  onApplyIntensityMode: (mode: IntensityMode) => void;
   onCopySummary: () => void;
   onOpenExercise: (
     exerciseId: string,
@@ -52,16 +61,31 @@ const DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
 const SLOT_META: Record<
   DaySlotType,
-  { badge: string; dotClass: string; accent: DiagramAccent }
+  { badge: string; shortCode: string; dotClass: string; accent: DiagramAccent }
 > = {
-  sa_a: { badge: 'SA', dotClass: 'bg-sa', accent: 'sa' },
-  sa_b: { badge: 'SA', dotClass: 'bg-sa', accent: 'sa' },
-  ba_a: { badge: 'BA', dotClass: 'bg-ba', accent: 'ba' },
-  ba_b: { badge: 'BA', dotClass: 'bg-ba', accent: 'ba' },
-  football_match: { badge: 'Match', dotClass: 'bg-football', accent: 'football' },
-  football_a: { badge: 'FB A', dotClass: 'bg-football', accent: 'football' },
-  football_b: { badge: 'FB B', dotClass: 'bg-football', accent: 'football' },
-  rest: { badge: 'Rest', dotClass: 'bg-ink-dim', accent: 'gtg' },
+  sa_a: { badge: 'SA', shortCode: 'SA', dotClass: 'bg-sa', accent: 'sa' },
+  sa_b: { badge: 'SA', shortCode: 'SA', dotClass: 'bg-sa', accent: 'sa' },
+  ba_a: { badge: 'BA', shortCode: 'BA', dotClass: 'bg-ba', accent: 'ba' },
+  ba_b: { badge: 'BA', shortCode: 'BA', dotClass: 'bg-ba', accent: 'ba' },
+  football_match: {
+    badge: 'Match',
+    shortCode: 'FB',
+    dotClass: 'bg-football',
+    accent: 'football',
+  },
+  football_a: {
+    badge: 'FB A',
+    shortCode: 'FA',
+    dotClass: 'bg-football',
+    accent: 'football',
+  },
+  football_b: {
+    badge: 'FB B',
+    shortCode: 'FB',
+    dotClass: 'bg-football',
+    accent: 'football',
+  },
+  rest: { badge: 'Rest', shortCode: 'RST', dotClass: 'bg-ink-dim', accent: 'gtg' },
 };
 
 const WAVE_BADGE: Record<
@@ -104,55 +128,101 @@ const FEEL_OPTIONS: Array<{ feel: SessionFeel; label: string; activeClass: strin
   },
 ];
 
+const FEEDBACK_OPTIONS: Array<{
+  feedback: SessionFeedback;
+  label: string;
+  activeClass: string;
+}> = [
+  {
+    feedback: 'too_easy',
+    label: 'Too Easy',
+    activeClass: 'border-sa bg-sa/18 text-sa',
+  },
+  {
+    feedback: 'dialed_in',
+    label: 'Dialed In',
+    activeClass: 'border-done bg-done/18 text-done',
+  },
+  {
+    feedback: 'too_hard',
+    label: 'Too Hard',
+    activeClass: 'border-ba bg-ba/18 text-ba',
+  },
+  {
+    feedback: 'tight',
+    label: 'Neck or Shoulder Tight',
+    activeClass: 'border-deload bg-deload/18 text-deload',
+  },
+];
+
 function getConnectorColorClass(
   groupKey: string,
   dayAccent: WorkoutDayPlan['accent']
-): { rail: string; node: string; badge: string; glowBorder: string } {
+): {
+  rail: string;
+  node: string;
+  leftRail: string;
+  badge: string;
+  glowBorder: string;
+  nextDot: string;
+} {
   if (dayAccent === 'football') {
     return {
       rail: 'bg-football/45',
       node: 'bg-football',
+      leftRail: 'border-l-football',
       badge: 'border-football/40 bg-football/12 text-football',
       glowBorder: 'border-football/65 ring-1 ring-football/30',
+      nextDot: 'border-football/70 bg-football/15 text-football',
     };
   }
   if (dayAccent === 'deload') {
     return {
       rail: 'bg-deload/50',
       node: 'bg-deload',
+      leftRail: 'border-l-deload',
       badge: 'border-deload/45 bg-deload/12 text-deload',
       glowBorder: 'border-deload/65 ring-1 ring-deload/30',
+      nextDot: 'border-deload/70 bg-deload/15 text-deload',
     };
   }
   if (dayAccent === 'muted') {
     return {
       rail: 'bg-border-dim',
       node: 'bg-ink-dim',
+      leftRail: 'border-l-ink-dim/60',
       badge: 'border-border-dim bg-surface-raised text-ink-muted',
       glowBorder: 'border-ink-muted/60',
+      nextDot: 'border-ink-muted bg-surface-raised text-ink',
     };
   }
   if (groupKey === 'C') {
     return {
       rail: 'bg-gtg/45',
       node: 'bg-gtg',
+      leftRail: 'border-l-gtg',
       badge: 'border-gtg/40 bg-gtg/12 text-gtg',
       glowBorder: 'border-gtg/65 ring-1 ring-gtg/30',
+      nextDot: 'border-gtg/70 bg-gtg/15 text-gtg',
     };
   }
   if (dayAccent === 'ba') {
     return {
       rail: 'bg-ba/55',
       node: 'bg-ba',
+      leftRail: 'border-l-ba',
       badge: 'border-ba/40 bg-ba/12 text-ba',
       glowBorder: 'border-ba/65 ring-1 ring-ba/30',
+      nextDot: 'border-ba/70 bg-ba/15 text-ba',
     };
   }
   return {
     rail: 'bg-sa/55',
     node: 'bg-sa',
+    leftRail: 'border-l-sa',
     badge: 'border-sa/40 bg-sa/12 text-sa',
     glowBorder: 'border-sa/65 ring-1 ring-sa/30',
+    nextDot: 'border-sa/70 bg-sa/15 text-sa',
   };
 }
 
@@ -170,15 +240,19 @@ export function WorkoutView({
   todayIndex,
   dayPlan,
   schedule,
+  intensityMode,
   workoutLog,
   physioChecks = {},
   exerciseOverrides = {},
   slotOverrides = {},
   onSelectDay,
   onOpenSwapper,
+  onOpenGtG,
   onToggleSet,
   onTogglePhysio,
   onSetSessionFeel,
+  onSetSessionFeedback,
+  onApplyIntensityMode,
   onCopySummary,
   onOpenExercise,
 }: WorkoutViewProps) {
@@ -195,6 +269,9 @@ export function WorkoutView({
     dayPlan.slotType === 'football_a' ||
     dayPlan.slotType === 'football_b' ||
     dayPlan.slotType === 'rest';
+
+  const isSpecialBannerDay =
+    dayPlan.slotType === 'rest' || dayPlan.slotType === 'football_match';
 
   const effectiveAccent: DiagramAccent =
     weekPlan.isDeload && !isFootballOrRest ? 'deload' : slotMeta.accent;
@@ -281,69 +358,77 @@ export function WorkoutView({
     }
   };
 
-  return (
-    <div className="space-y-3">
-      {/* Interactive Mon-Sun Day Strip */}
-      <div className="overflow-x-auto overscroll-x-contain pb-0.5">
-        <div className="grid min-w-[320px] grid-cols-7 gap-1">
-          {DAY_INDICES.map((idx) => {
-            const meta = SLOT_META[schedule[idx]];
-            const isSelected = idx === selectedDayIndex;
-            const isToday = idx === todayIndex;
+  const activeFeedback = workoutLog?.sessionFeedback;
+  const feedbackSuggestion = activeFeedback
+    ? getSessionFeedbackSuggestion(activeFeedback, intensityMode)
+    : null;
+  const canApplySuggestion =
+    feedbackSuggestion?.action === 'intensity_cervical' ||
+    feedbackSuggestion?.action === 'intensity_moderate';
 
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => {
-                  tickHaptic(12);
-                  setUpNextRxId(null);
-                  onSelectDay(idx);
-                }}
-                aria-pressed={isSelected}
-                aria-label={`${DAY_NAMES_FULL[idx]}: ${meta.badge}${isToday ? ' (Today)' : ''}`}
-                className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border px-0.5 transition active:scale-[0.96] ${
-                  isSelected
-                    ? 'border-sa/70 bg-sa/12 text-ink ring-1 ring-sa/35'
-                    : isToday
-                      ? 'border-ink-dim/70 bg-surface-raised text-ink'
-                      : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
-                }`}
-              >
-                <span className="text-[10.5px] font-bold leading-none tracking-tight">
-                  {DAY_NAMES_SHORT[idx]}
-                </span>
+  return (
+    <div className="space-y-2.5">
+      {/* Compact Mon–Sun Day Strip */}
+      <div className="grid grid-cols-7 gap-1">
+        {DAY_INDICES.map((idx) => {
+          const meta = SLOT_META[schedule[idx]];
+          const isSelected = idx === selectedDayIndex;
+          const isToday = idx === todayIndex;
+
+          return (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => {
+                tickHaptic(12);
+                setUpNextRxId(null);
+                onSelectDay(idx);
+              }}
+              aria-pressed={isSelected}
+              aria-label={`${DAY_NAMES_FULL[idx]}: ${meta.badge}${isToday ? ' (Today)' : ''}`}
+              className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl border px-0.5 transition active:scale-[0.96] ${
+                isSelected
+                  ? 'border-sa/80 bg-sa/14 text-ink ring-1 ring-sa/35'
+                  : isToday
+                    ? 'border-ink-dim/75 bg-surface-raised text-ink'
+                    : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              <span className="text-xs font-bold leading-none tracking-tight">
+                {DAY_NAMES_SHORT[idx]}
+              </span>
+              <span className="flex items-center gap-1">
                 <span
                   aria-hidden="true"
                   className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`}
                 />
                 {isToday && (
                   <span
-                    aria-hidden="true"
-                    className="absolute inset-x-2.5 bottom-1 h-[2px] rounded-full bg-sa"
+                    aria-label="Today"
+                    className="h-1 w-1 rounded-full bg-ink"
                   />
                 )}
-              </button>
-            );
-          })}
-        </div>
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Compact Session Summary Banner (clean wrap, zero title truncation) */}
-      <section className="flex items-start justify-between gap-2.5 rounded-2xl border border-border-dim bg-surface px-3.5 py-2.5">
+      {/* Compact Session Summary Banner */}
+      <section className="flex items-center justify-between gap-2.5 rounded-xl border border-border-dim bg-surface px-3.5 py-2">
         <div className="min-w-0 flex-1">
-          <h1 className="text-[15px] font-bold leading-snug tracking-tight text-ink">
+          <h1 className="truncate text-[15px] font-bold leading-snug tracking-tight text-ink">
             {dayPlan.title}
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
             <span
-              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase leading-none ${waveInfo.className}`}
+              className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${waveInfo.className}`}
             >
               {waveInfo.label}
             </span>
-            <span className="font-mono text-[11px] font-medium text-ink-muted tabular-nums">
+            <span className="font-mono text-xs font-medium text-ink-muted tabular-nums">
               {dayPlan.slotType === 'football_match'
-                ? `Match (~90m) · Recovery ${completedMainSets}/${totalMainSets} (~${dayPlan.estimatedMinutes}m)`
+                ? `~90m · ${completedMainSets}/${totalMainSets} rec`
                 : `${completedMainSets}/${totalMainSets} sets · ~${dayPlan.estimatedMinutes}m`}
             </span>
           </div>
@@ -355,7 +440,7 @@ export function WorkoutView({
             tickHaptic(12);
             onOpenSwapper();
           }}
-          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-[11.5px] font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
         >
           <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
           <span>Swap Day</span>
@@ -364,13 +449,13 @@ export function WorkoutView({
 
       {/* Session Complete Celebration + Feel Tag + Share Summary */}
       {isSessionComplete && (
-        <section className="rounded-2xl border border-done/45 bg-done/10 p-3.5">
+        <section className="rounded-xl border border-done/45 bg-done/10 p-3.5">
           <div className="flex items-start justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0 text-done" strokeWidth={2.2} />
               <div className="min-w-0">
-                <h2 className="text-[14px] font-bold text-done">Session Complete</h2>
-                <p className="font-mono text-[10.5px] text-ink-muted tabular-nums">
+                <h2 className="text-sm font-bold text-done">Session Complete</h2>
+                <p className="font-mono text-xs text-ink-muted tabular-nums">
                   {completedMainSets}/{totalMainSets} working sets logged
                 </p>
               </div>
@@ -381,7 +466,7 @@ export function WorkoutView({
                 tickHaptic(12);
                 onCopySummary();
               }}
-              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-done/45 bg-canvas/85 px-3 text-[11.5px] font-bold text-done transition hover:bg-done/15 active:scale-[0.96]"
+              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-done/45 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.96]"
             >
               <Copy className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
               <span>Copy</span>
@@ -389,7 +474,7 @@ export function WorkoutView({
           </div>
 
           <div className="mt-2.5 flex items-center gap-1.5">
-            <span className="mr-1 font-mono text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+            <span className="mr-1 font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
               Feel:
             </span>
             {FEEL_OPTIONS.map((opt) => {
@@ -403,7 +488,7 @@ export function WorkoutView({
                     onSetSessionFeel(opt.feel);
                   }}
                   aria-pressed={active}
-                  className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-2 text-[12px] font-bold transition active:scale-[0.96] ${
+                  className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-2 text-xs font-bold transition active:scale-[0.96] ${
                     active
                       ? opt.activeClass
                       : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
@@ -417,9 +502,9 @@ export function WorkoutView({
         </section>
       )}
 
-      {/* Collapsible 5-Min Prime (default collapsed) */}
+      {/* Slim 1-Row Expandable 5-Min Prime (collapsed by default) */}
       {warmupItems.length > 0 && (
-        <section className="overflow-hidden rounded-2xl border border-border-dim bg-surface">
+        <section className="overflow-hidden rounded-xl border border-border-dim bg-surface">
           <button
             type="button"
             onClick={() => {
@@ -427,12 +512,12 @@ export function WorkoutView({
               setWarmupOpen((prev) => !prev);
             }}
             aria-expanded={warmupOpen}
-            className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition active:bg-surface-raised"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-surface-raised"
           >
             <div className="flex min-w-0 items-center gap-2">
               <Flame className="h-4 w-4 shrink-0 text-deload" strokeWidth={2} />
-              <span className="text-[13px] font-bold text-ink">5-Min Prime</span>
-              <span className="shrink-0 font-mono text-[11px] font-semibold text-ink-dim tabular-nums">
+              <span className="text-xs font-bold text-ink">5-Min Prime</span>
+              <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim tabular-nums">
                 {warmupDone}/{warmupItems.length}
               </span>
             </div>
@@ -451,7 +536,7 @@ export function WorkoutView({
                 return (
                   <div
                     key={rx.id}
-                    className="flex min-h-[54px] items-center justify-between gap-2.5 px-3.5 py-1.5"
+                    className="flex min-h-[52px] items-center justify-between gap-2.5 px-3.5 py-1.5"
                   >
                     <button
                       type="button"
@@ -459,25 +544,26 @@ export function WorkoutView({
                       className="min-w-0 flex-1 py-1 text-left transition active:opacity-80"
                     >
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[10px] font-bold text-deload">
+                        <span className="shrink-0 font-mono text-xs font-bold text-deload">
                           {rx.blockLabel}
                         </span>
                         <span
-                          className={`truncate text-[13px] font-semibold ${
+                          className={`truncate text-sm font-semibold ${
                             done ? 'text-ink-muted line-through' : 'text-ink'
                           }`}
                         >
                           {rx.name || ex?.name || rx.exerciseId}
                         </span>
                       </div>
-                      <div className="truncate font-mono text-[10.5px] text-ink-dim tabular-nums">
+                      <div className="truncate font-mono text-xs text-ink-dim tabular-nums">
                         {rx.setsReps} · {rx.tempoOrHold}
                       </div>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         tickHaptic(12);
                         onToggleSet(rx, 0);
                       }}
@@ -492,7 +578,7 @@ export function WorkoutView({
                       {done ? (
                         <Check className="h-4 w-4" strokeWidth={2.6} />
                       ) : (
-                        <span className="font-mono text-[12px] font-bold">1</span>
+                        <span className="font-mono text-xs font-bold">1</span>
                       )}
                     </button>
                   </div>
@@ -503,16 +589,68 @@ export function WorkoutView({
         </section>
       )}
 
-      {/* Rest / Match Context Note */}
-      {(dayPlan.slotType === 'rest' || dayPlan.slotType === 'football_match') &&
-        dayPlan.notes && (
-          <p className="rounded-xl border border-border-dim bg-surface/75 px-3.5 py-2.5 text-[12px] leading-snug text-ink-muted">
-            {dayPlan.notes}
-          </p>
-        )}
+      {/* Intentional Rest / Football Match Card */}
+      {isSpecialBannerDay && (
+        <section
+          className={`rounded-xl border border-l-[3px] p-4 ${
+            dayPlan.slotType === 'football_match'
+              ? 'border-football/35 border-l-football bg-football/[0.06]'
+              : 'border-border-dim border-l-sa bg-surface'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <Calendar
+              className={`mt-0.5 h-5 w-5 shrink-0 ${
+                dayPlan.slotType === 'football_match' ? 'text-football' : 'text-sa'
+              }`}
+              strokeWidth={2}
+            />
+            <div className="min-w-0 flex-1">
+              <h2 className="text-[15px] font-bold text-ink">
+                {dayPlan.slotType === 'football_match'
+                  ? 'Match Day Priority'
+                  : 'Recovery & Neural Consolidation'}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                {dayPlan.notes ??
+                  (dayPlan.slotType === 'football_match'
+                    ? 'Protect legs and CNS before and after kickoff. Optional recovery drills below.'
+                    : 'Allow elbow/shoulder tendons to adapt between high-tension SA and BA sessions.')}
+              </p>
+            </div>
+          </div>
 
-      {/* Paired Workout Cards (PAIR A, PAIR B, PAIR C) — zero nested buttons */}
-      <div className="space-y-4">
+          <div className="mt-3.5 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                tickHaptic(12);
+                onOpenSwapper();
+              }}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-canvas/85 px-3 text-xs font-bold text-ink transition hover:border-sa/45 hover:text-sa active:scale-[0.97]"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+              <span>Swap Day</span>
+            </button>
+            {onOpenGtG && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onOpenGtG();
+                }}
+                className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-gtg/45 bg-gtg/12 px-3 text-xs font-bold text-gtg transition hover:bg-gtg/18 active:scale-[0.97]"
+              >
+                <Zap className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                <span>Open GtG</span>
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Paired Workout Cards (4-Layer Card Grammar) */}
+      <div className="space-y-3.5">
         {pairedGroups.map((group) => {
           const colors = getConnectorColorClass(group.key, dayPlan.accent);
 
@@ -520,10 +658,10 @@ export function WorkoutView({
             <section key={group.key} className="space-y-2">
               {group.isPaired && (
                 <div className="flex items-center justify-between px-1">
-                  <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-ink-muted">
+                  <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
                     {group.pairTitle}
                   </span>
-                  <span className="font-mono text-[10px] text-ink-dim">
+                  <span className="font-mono text-xs text-ink-dim">
                     Alternate sets
                   </span>
                 </div>
@@ -546,6 +684,9 @@ export function WorkoutView({
                   const doneCount = countDone(rx);
                   const allDone = rx.sets > 0 && doneCount === rx.sets;
                   const isUpNext = upNextRxId === rx.id && !allDone;
+                  const nextUndoneIdx = !allDone
+                    ? Array.from({ length: rx.sets }).findIndex((_, i) => !isSetDone(rx.id, i))
+                    : -1;
                   const triggerOpen = Boolean(expandedTriggers[rx.id]);
                   const mobilityParts = rx.restMobilityNote
                     ? splitMobilityNote(rx.restMobilityNote)
@@ -564,7 +705,7 @@ export function WorkoutView({
                       )}
 
                       <article
-                        className={`rounded-2xl border p-3.5 transition ${
+                        className={`flex flex-col gap-2.5 rounded-xl border border-l-[3px] p-3.5 transition ${colors.leftRail} ${
                           isUpNext
                             ? `${colors.glowBorder} bg-surface-raised/85`
                             : allDone
@@ -572,48 +713,63 @@ export function WorkoutView({
                               : 'border-border-dim bg-surface'
                         }`}
                       >
-                        {/* Sibling header button opens ExerciseModal */}
-                        <button
-                          type="button"
-                          onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
-                          className="flex min-h-[44px] w-full items-start justify-between gap-2 text-left transition active:opacity-80"
-                        >
-                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                        {/* Layer 1: Slot badge + Name + subtle Swap button + > chevron */}
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
+                            className="flex min-h-[44px] min-w-0 flex-1 items-start gap-2 text-left transition active:opacity-80"
+                          >
                             <span
-                              className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none ${colors.badge}`}
+                              className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${colors.badge}`}
                             >
                               {rx.blockLabel}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <h2 className="text-[14.5px] font-bold leading-snug text-ink">
+                              <h2 className="text-[15px] font-bold leading-snug text-ink">
                                 {rx.name || ex?.name || rx.exerciseId}
                               </h2>
                               {(isOverridden || isUpNext || rx.bandAssistance) && (
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                   {isUpNext && (
-                                    <span className="rounded border border-sa/60 bg-sa/18 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase leading-none tracking-wider text-sa">
+                                    <span className="rounded border border-sa/60 bg-sa/18 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-sa">
                                       Up Next
                                     </span>
                                   )}
                                   {isOverridden && (
-                                    <span className="rounded border border-deload/45 bg-deload/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase leading-none text-deload">
+                                    <span className="rounded border border-deload/45 bg-deload/12 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-deload">
                                       {slotOverrides[slotKey] ? 'Phase Swap' : 'Swapped'}
                                     </span>
                                   )}
                                   {rx.bandAssistance && (
-                                    <span className="rounded border border-gtg/40 bg-gtg/10 px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none text-gtg">
+                                    <span className="rounded border border-gtg/40 bg-gtg/10 px-1.5 py-0.5 font-mono text-xs font-bold leading-none text-gtg">
                                       {rx.bandAssistance}
                                     </span>
                                   )}
                                 </div>
                               )}
                             </div>
-                          </div>
-                          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-dim" />
-                        </button>
+                          </button>
 
-                        {/* Scannable spec pills */}
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] font-semibold tabular-nums">
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                tickHaptic(12);
+                                onOpenExercise(rx.exerciseId, rx, effectiveAccent);
+                              }}
+                              aria-label={`Swap or inspect ${rx.name || ex?.name || rx.exerciseId}`}
+                              className="flex min-h-[44px] items-center gap-1 rounded-lg border border-border-dim bg-canvas/75 px-2.5 text-xs font-semibold text-ink-muted transition hover:border-sa/40 hover:text-sa active:scale-[0.95]"
+                            >
+                              <span>Swap</span>
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Layer 2: Compact spec pills (12px floor) */}
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs font-semibold tabular-nums">
                           <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 text-ink">
                             {rx.setsReps}
                           </span>
@@ -628,46 +784,52 @@ export function WorkoutView({
                           </span>
                         </div>
 
-                        {/* Crisp key cue + compact expandable Next trigger */}
-                        <p className="mt-2 text-[12px] leading-snug text-slate-300">
-                          {rx.keyCue}
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedTriggers((prev) => ({
-                              ...prev,
-                              [rx.id]: !prev[rx.id],
-                            }))
-                          }
-                          aria-expanded={triggerOpen}
-                          className="mt-1 flex w-full items-start gap-1 text-left text-[11px] leading-snug text-ink-dim transition hover:text-ink-muted"
-                        >
-                          <span className="shrink-0 font-mono font-bold uppercase text-ink-muted">
-                            Next:
-                          </span>
-                          <span className={triggerOpen ? '' : 'line-clamp-1'}>
-                            {rx.progressionTrigger}
-                          </span>
-                        </button>
+                        {/* Layer 3: One-line form cue + muted Next advancement rule */}
+                        <div className="space-y-1">
+                          <p className="line-clamp-1 text-xs leading-snug text-slate-300">
+                            {rx.keyCue}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedTriggers((prev) => ({
+                                ...prev,
+                                [rx.id]: !prev[rx.id],
+                              }))
+                            }
+                            aria-expanded={triggerOpen}
+                            className="flex w-full items-start gap-1 text-left text-xs leading-snug text-ink-dim transition hover:text-ink-muted"
+                          >
+                            <span className="shrink-0 font-mono font-bold uppercase text-ink-muted">
+                              Next:
+                            </span>
+                            <span className={triggerOpen ? '' : 'line-clamp-1'}>
+                              {rx.progressionTrigger}
+                            </span>
+                          </button>
+                        </div>
 
-                        {/* Sibling 44x44px thumb-friendly numbered set dots */}
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        {/* Layer 4: Full-width row of >=44x44px numbered set dots */}
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
                           {Array.from({ length: rx.sets }).map((_, setIdx) => {
                             const done = isSetDone(rx.id, setIdx);
+                            const isActiveNext = isUpNext && setIdx === nextUndoneIdx;
                             return (
                               <button
                                 key={setIdx}
                                 type="button"
-                                onClick={() =>
-                                  handleMainSetToggle(rx, setIdx, group.items)
-                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleMainSetToggle(rx, setIdx, group.items);
+                                }}
                                 aria-label={`${rx.name} set ${setIdx + 1} ${done ? 'completed' : 'incomplete'}`}
                                 aria-pressed={done}
-                                className={`flex h-11 min-w-[44px] items-center justify-center rounded-xl border font-mono text-[13px] font-bold tabular-nums transition active:scale-[0.94] ${
+                                className={`flex h-11 w-11 items-center justify-center rounded-xl border font-mono text-sm font-bold tabular-nums transition active:scale-[0.94] ${
                                   done
-                                    ? 'border-done/60 bg-done/18 text-done'
-                                    : 'border-border-dim bg-canvas/85 text-ink-muted hover:border-ink-dim'
+                                    ? 'border-done/70 bg-done/20 text-done'
+                                    : isActiveNext
+                                      ? colors.nextDot
+                                      : 'border-border-dim bg-canvas/85 text-ink-muted hover:border-ink-dim'
                                 }`}
                               >
                                 {done ? (
@@ -678,12 +840,12 @@ export function WorkoutView({
                               </button>
                             );
                           })}
-                          <span className="ml-auto font-mono text-[11px] font-semibold text-ink-dim tabular-nums">
+                          <span className="ml-auto font-mono text-xs font-semibold text-ink-dim tabular-nums">
                             {doneCount}/{rx.sets}
                           </span>
                         </div>
 
-                        {/* Sibling rest-period mobility chip (right-aligned duration, zero truncation) */}
+                        {/* Rest-period mobility chip */}
                         {mobilityParts && rx.restMobilityExerciseId && (
                           <button
                             type="button"
@@ -691,13 +853,15 @@ export function WorkoutView({
                               tickHaptic(12);
                               onOpenExercise(rx.restMobilityExerciseId!, null, 'gtg');
                             }}
-                            className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-gtg/30 bg-gtg/8 px-2.5 py-2 text-left text-[11px] font-medium text-gtg transition hover:bg-gtg/14 active:scale-[0.98]"
+                            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-gtg/30 bg-gtg/8 px-3 py-2 text-left text-xs font-medium text-gtg transition hover:bg-gtg/14 active:scale-[0.98]"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                              <span className="leading-snug">{mobilityParts.title}</span>
+                              <span className="truncate leading-snug">
+                                {mobilityParts.title}
+                              </span>
                             </span>
-                            <span className="flex shrink-0 items-center gap-1 font-mono text-[9.5px] font-semibold text-gtg/90">
+                            <span className="flex shrink-0 items-center gap-1 font-mono text-xs font-semibold text-gtg/90">
                               {mobilityParts.cue && <span>{mobilityParts.cue}</span>}
                               <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-80" />
                             </span>
@@ -713,9 +877,84 @@ export function WorkoutView({
         })}
       </div>
 
-      {/* Collapsible PM Physio Bar (default collapsed) */}
+      {/* 1-Tap Session Feedback Pulse (zero numeric inputs) */}
+      <section className="rounded-xl border border-border-dim bg-surface p-3.5">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-ink">Session Pulse</h2>
+          <span className="font-mono text-xs text-ink-dim">1-tap check-in</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {FEEDBACK_OPTIONS.map((opt) => {
+            const active = activeFeedback === opt.feedback;
+            return (
+              <button
+                key={opt.feedback}
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onSetSessionFeedback(opt.feedback);
+                }}
+                aria-pressed={active}
+                className={`flex min-h-[44px] items-center justify-center rounded-xl border px-2.5 text-center text-xs font-bold leading-tight transition active:scale-[0.97] ${
+                  active
+                    ? opt.activeClass
+                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {feedbackSuggestion && (
+          <div
+            role="status"
+            className={`mt-2.5 rounded-xl border p-3 ${
+              feedbackSuggestion.action === 'intensity_cervical'
+                ? 'border-deload/50 bg-deload/10'
+                : feedbackSuggestion.action === 'intensity_moderate'
+                  ? 'border-ba/45 bg-ba/10'
+                  : feedbackSuggestion.action === 'progress_tip'
+                    ? 'border-sa/45 bg-sa/10'
+                    : 'border-done/45 bg-done/10'
+            }`}
+          >
+            <div className="text-xs font-bold text-ink">{feedbackSuggestion.title}</div>
+            <p className="mt-1 text-xs leading-snug text-ink-muted">
+              {feedbackSuggestion.detail}
+            </p>
+            {canApplySuggestion && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onApplyIntensityMode(
+                    feedbackSuggestion.action === 'intensity_cervical'
+                      ? 'cervical_safe'
+                      : 'moderate'
+                  );
+                }}
+                className={`mt-2.5 flex min-h-[44px] w-full items-center justify-center rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
+                  feedbackSuggestion.action === 'intensity_cervical'
+                    ? 'border-deload/60 bg-deload/18 text-deload hover:bg-deload/25'
+                    : 'border-ba/60 bg-ba/18 text-ba hover:bg-ba/25'
+                }`}
+              >
+                Apply{' '}
+                {feedbackSuggestion.action === 'intensity_cervical'
+                  ? 'C-Safe Mode'
+                  : '85% Moderate'}
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Slim 1-Row Expandable PM Physio Bar (collapsed by default) */}
       {physioItems.length > 0 && (
-        <section className="overflow-hidden rounded-2xl border border-border-dim bg-surface">
+        <section className="overflow-hidden rounded-xl border border-border-dim bg-surface">
           <button
             type="button"
             onClick={() => {
@@ -723,12 +962,12 @@ export function WorkoutView({
               setPhysioOpen((prev) => !prev);
             }}
             aria-expanded={physioOpen}
-            className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition active:bg-surface-raised"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-surface-raised"
           >
             <div className="flex min-w-0 items-center gap-2">
               <HeartPulse className="h-4 w-4 shrink-0 text-gtg" strokeWidth={2} />
-              <span className="text-[13px] font-bold text-ink">PM Physio</span>
-              <span className="shrink-0 font-mono text-[11px] font-semibold text-ink-dim tabular-nums">
+              <span className="text-xs font-bold text-ink">PM Physio</span>
+              <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim tabular-nums">
                 {physioDone}/{physioItems.length}
               </span>
             </div>
@@ -747,7 +986,7 @@ export function WorkoutView({
                 return (
                   <div
                     key={rx.id}
-                    className="flex min-h-[54px] items-center justify-between gap-2.5 px-3.5 py-1.5"
+                    className="flex min-h-[52px] items-center justify-between gap-2.5 px-3.5 py-1.5"
                   >
                     <button
                       type="button"
@@ -755,25 +994,26 @@ export function WorkoutView({
                       className="min-w-0 flex-1 py-1 text-left transition active:opacity-80"
                     >
                       <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[10px] font-bold text-gtg">
+                        <span className="shrink-0 font-mono text-xs font-bold text-gtg">
                           {rx.blockLabel}
                         </span>
                         <span
-                          className={`truncate text-[13px] font-semibold ${
+                          className={`truncate text-sm font-semibold ${
                             checked ? 'text-ink-muted line-through' : 'text-ink'
                           }`}
                         >
                           {rx.name || ex?.name || rx.exerciseId}
                         </span>
                       </div>
-                      <div className="truncate font-mono text-[10.5px] text-ink-dim tabular-nums">
+                      <div className="truncate font-mono text-xs text-ink-dim tabular-nums">
                         {rx.setsReps} · {rx.tempoOrHold}
                       </div>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         tickHaptic(12);
                         onTogglePhysio(rx.id);
                       }}

@@ -1,15 +1,19 @@
 import { EXERCISE_DB } from '../data/exerciseDb';
 import { getLadderRung } from '../data/skillLadders';
 import type {
+  AthleteProfile,
   CompiledProgram,
   DayIndex,
   DaySlotType,
   DayWorkoutLog,
   GtGSkillItem,
   HeatmapDay,
+  IntensityMode,
   PersistedState,
   ScheduleWarning,
+  SessionFeedback,
   SkillId,
+  SkillPrereqChip,
   WavePoint,
   WeekPlan,
   WeeklyLoadMap,
@@ -67,6 +71,59 @@ function isHighCns(slot: DaySlotType): boolean {
     slot === 'football_a' ||
     slot === 'football_match'
   );
+}
+
+function hasAdjacentType(
+  schedule: Record<DayIndex, DaySlotType>,
+  dayIndex: DayIndex,
+  predicate: (slot: DaySlotType) => boolean
+): boolean {
+  const prev = ((dayIndex + 6) % 7) as DayIndex;
+  const next = ((dayIndex + 1) % 7) as DayIndex;
+  return predicate(schedule[prev]) || predicate(schedule[next]);
+}
+
+function findCleanSwapTarget(
+  schedule: Record<DayIndex, DaySlotType>,
+  sourceDay: DayIndex,
+  mode: 'sa' | 'ba'
+): DayIndex | null {
+  const preferredOrder = (d: DayIndex): number => {
+    const slot = schedule[d];
+    if (mode === 'sa') {
+      if (isBa(slot)) return 0;
+      if (slot === 'rest') return 1;
+      if (slot === 'football_b') return 2;
+    } else {
+      if (isSa(slot)) return 0;
+      if (slot === 'rest') return 1;
+      if (slot === 'football_b') return 2;
+    }
+    return 99;
+  };
+
+  const candidates = ALL_DAYS.filter((d) => d !== sourceDay && preferredOrder(d) < 99).sort(
+    (a, b) => preferredOrder(a) - preferredOrder(b) || a - b
+  );
+
+  for (const cand of candidates) {
+    const simulated: Record<DayIndex, DaySlotType> = {
+      ...schedule,
+      [sourceDay]: schedule[cand],
+      [cand]: schedule[sourceDay],
+    };
+    const a = simulated[sourceDay];
+    const b = simulated[cand];
+    const aOk =
+      (!isSa(a) || !hasAdjacentType(simulated, sourceDay, isSa)) &&
+      (!isBa(a) || !hasAdjacentType(simulated, sourceDay, isBa));
+    const bOk =
+      (!isSa(b) || !hasAdjacentType(simulated, cand, isSa)) &&
+      (!isBa(b) || !hasAdjacentType(simulated, cand, isBa));
+    if (aOk && bOk) return cand;
+  }
+
+  return null;
 }
 
 /**
@@ -160,8 +217,9 @@ export function graduateSkill(
 }
 
 /**
- * Inspects a Mon–Sun weekly schedule (with wrap-around Sun→Mon checks) to flag
- * tendon collisions, match-day overlap, consecutive high-CNS blocks, and zero rest days.
+ * Inspects a Mon–Sun weekly schedule (with wrap-around Sun→Mon checks) without
+ * mutating it. Emits deterministic IDs and actionable swap/assign suggestions
+ * so the UI can show inline Apply / Ignore controls.
  */
 export function analyzeWeeklySchedule(
   schedule: Record<DayIndex, DaySlotType>
@@ -174,20 +232,50 @@ export function analyzeWeeklySchedule(
     const nxt = schedule[nextD];
 
     if (isSa(cur) && isSa(nxt)) {
+      const swapTarget = findCleanSwapTarget(schedule, nextD, 'sa');
+      const suggestedAction: ScheduleWarning['suggestedAction'] =
+        swapTarget !== null
+          ? { type: 'swap', dayA: nextD, dayB: swapTarget }
+          : !hasAdjacentType(schedule, nextD, isBa)
+            ? { type: 'assign', dayIndex: nextD, slotType: 'ba_b' }
+            : { type: 'assign', dayIndex: nextD, slotType: 'rest' };
+      const actionHint =
+        suggestedAction.type === 'swap'
+          ? `Swap ${DAY_NAMES_SHORT[suggestedAction.dayA]} with ${DAY_NAMES_SHORT[suggestedAction.dayB]} recommended`
+          : suggestedAction.slotType === 'ba_b'
+            ? `${DAY_NAMES_SHORT[nextD]} swapped to BA recommended`
+            : `Set ${DAY_NAMES_SHORT[nextD]} to Rest recommended`;
+
       warnings.push({
+        id: `sa_consec_${d}_${nextD}`,
         severity: 'warn',
         dayIndices: [d, nextD],
         title: `Back-to-back Straight-Arm (${DAY_NAMES_SHORT[d]}/${DAY_NAMES_SHORT[nextD]})`,
-        detail:
-          'Consecutive SA sessions spike distal biceps & elbow tendon load. Insert BA, Football, or Rest between them.',
+        detail: `2 consecutive SA days — ${actionHint} to protect elbow & biceps tendons.`,
+        suggestedAction,
       });
     } else if (isBa(cur) && isBa(nxt)) {
+      const swapTarget = findCleanSwapTarget(schedule, nextD, 'ba');
+      const suggestedAction: ScheduleWarning['suggestedAction'] =
+        swapTarget !== null
+          ? { type: 'swap', dayA: nextD, dayB: swapTarget }
+          : !hasAdjacentType(schedule, nextD, isSa)
+            ? { type: 'assign', dayIndex: nextD, slotType: 'sa_b' }
+            : { type: 'assign', dayIndex: nextD, slotType: 'rest' };
+      const actionHint =
+        suggestedAction.type === 'swap'
+          ? `Swap ${DAY_NAMES_SHORT[suggestedAction.dayA]} with ${DAY_NAMES_SHORT[suggestedAction.dayB]} recommended`
+          : suggestedAction.slotType === 'sa_b'
+            ? `${DAY_NAMES_SHORT[nextD]} swapped to SA recommended`
+            : `Set ${DAY_NAMES_SHORT[nextD]} to Rest recommended`;
+
       warnings.push({
+        id: `ba_consec_${d}_${nextD}`,
         severity: 'warn',
         dayIndices: [d, nextD],
         title: `Back-to-back Bent-Arm (${DAY_NAMES_SHORT[d]}/${DAY_NAMES_SHORT[nextD]})`,
-        detail:
-          'Consecutive BA sessions overlap pressing/pulling fatigue. Separate by 48h when possible.',
+        detail: `2 consecutive BA days — ${actionHint} to separate pressing/pulling fatigue.`,
+        suggestedAction,
       });
     }
 
@@ -195,12 +283,14 @@ export function analyzeWeeklySchedule(
       (cur === 'football_a' && nxt === 'football_match') ||
       (cur === 'football_match' && nxt === 'football_a')
     ) {
+      const fbADay = cur === 'football_a' ? d : nextD;
       warnings.push({
+        id: `fb_match_adj_${d}_${nextD}`,
         severity: 'warn',
         dayIndices: [d, nextD],
         title: `Football Power next to Match (${DAY_NAMES_SHORT[d]}/${DAY_NAMES_SHORT[nextD]})`,
-        detail:
-          'Option A (Nordics + plyos) directly adjacent to Match Day elevates hamstring/CNS fatigue. Prefer Option B or 48h gap.',
+        detail: `Option A next to Match spikes hamstring/CNS fatigue — switch ${DAY_NAMES_SHORT[fbADay]} to Option B recommended.`,
+        suggestedAction: { type: 'assign', dayIndex: fbADay, slotType: 'football_b' },
       });
     }
   }
@@ -224,23 +314,35 @@ export function analyzeWeeklySchedule(
     }
   }
   if (maxRun.length >= 4) {
+    const midIdx = Math.floor(maxRun.length / 2);
+    const preferredBreakDay =
+      maxRun.find((day, idx) => idx >= midIdx && schedule[day] !== 'football_match') ??
+      maxRun.find((day) => schedule[day] !== 'football_match') ??
+      maxRun[midIdx];
     warnings.push({
+      id: `cns_streak_${maxRun[0]}_${maxRun[maxRun.length - 1]}`,
       severity: 'warn',
       dayIndices: maxRun,
       title: `${maxRun.length} consecutive high-CNS days`,
-      detail:
-        'Long uninterrupted streaks degrade skill output and tendon recovery. Consider injecting a Rest or Express Prehab day.',
+      detail: `Long uninterrupted streaks degrade skill output — set ${DAY_NAMES_SHORT[preferredBreakDay]} to Rest recommended.`,
+      suggestedAction: { type: 'assign', dayIndex: preferredBreakDay, slotType: 'rest' },
     });
   }
 
   const restCount = ALL_DAYS.filter((d) => schedule[d] === 'rest').length;
   if (restCount === 0) {
+    const restDay =
+      ALL_DAYS.find((d) => schedule[d] === 'football_b') ??
+      ALL_DAYS.find((d) => schedule[d] === 'ba_b') ??
+      ALL_DAYS.find((d) => schedule[d] === 'football_a') ??
+      6;
     warnings.push({
+      id: 'no_rest_day',
       severity: 'info',
       dayIndices: [...ALL_DAYS],
       title: 'No full Rest day scheduled',
-      detail:
-        'Keep at least 1 dedicated Rest/mobility day per week to consolidate neural adaptations.',
+      detail: `Set ${DAY_NAMES_SHORT[restDay]} to Rest recommended to consolidate neural adaptations.`,
+      suggestedAction: { type: 'assign', dayIndex: restDay, slotType: 'rest' },
     });
   }
 
@@ -248,35 +350,492 @@ export function analyzeWeeklySchedule(
 }
 
 /**
- * Scales daily GtG targets for W4 Neural Deload (~50%) and Match Day (optional rest).
+ * Scales daily GtG targets for W4 Neural Deload (~50%) and Match Day (1–2 light
+ * crisp feeler sets — never 0 / hidden). Pass `overrideFull: true` to restore
+ * the full daily target via a 1-tap override.
  */
 export function getEffectiveGtgTarget(
   item: GtGSkillItem,
   isDeload: boolean,
-  daySlotType: DaySlotType
+  daySlotType: DaySlotType,
+  overrideFull = false
 ): {
   effectiveSets: number;
   mode: 'full' | 'deload' | 'match_optional';
   note: string;
 } {
-  if (daySlotType === 'football_match') {
+  const fullTarget = Math.max(1, item.dailyTargetSets);
+
+  if (overrideFull) {
     return {
-      effectiveSets: 0,
-      mode: 'match_optional',
-      note: 'Match day — rest CNS, skip GtG (optional 1 light feeler)',
+      effectiveSets: fullTarget,
+      mode: 'full',
+      note:
+        daySlotType === 'football_match'
+          ? 'Override active — full GtG on match day (RPE ≤ 6)'
+          : isDeload
+            ? 'Override active — full GtG on deload week (keep crisp)'
+            : item.spacingHint,
     };
   }
-  if (isDeload) {
+
+  if (daySlotType === 'football_match') {
+    const matchSets = clamp(Math.round(fullTarget * 0.35), 1, 2);
     return {
-      effectiveSets: Math.max(1, Math.round(item.dailyTargetSets * 0.5)),
+      effectiveSets: matchSets,
+      mode: 'match_optional',
+      note: `Match day — ${matchSets} light crisp feeler set${matchSets === 1 ? '' : 's'} (stop fresh)`,
+    };
+  }
+
+  if (isDeload) {
+    const deloadSets = Math.max(1, Math.round(fullTarget * 0.5));
+    return {
+      effectiveSets: deloadSets,
       mode: 'deload',
-      note: 'W4 Deload — 50% GtG micro-dose to absorb gains',
+      note: 'W4 Deload — ~50% GtG micro-dose to absorb gains',
+    };
+  }
+
+  return {
+    effectiveSets: fullTarget,
+    mode: 'full',
+    note: item.spacingHint,
+  };
+}
+
+/**
+ * Returns separate Strength and Mobility prerequisite chips for rendering a
+ * vertical Skill Tree in EvaluateView.
+ */
+export function getSkillPrerequisites(
+  skillId: SkillId,
+  rung: number,
+  profile: AthleteProfile
+): SkillPrereqChip[] {
+  const r = clamp(Math.round(rung), 0, 7);
+  const b = profile.benchmarks;
+  const ev = profile.evaluations[skillId];
+  const curRung = ev?.currentRung ?? 0;
+
+  switch (skillId) {
+    case 'hspu': {
+      const strength: SkillPrereqChip =
+        r <= 1
+          ? {
+              label: r === 0 ? 'Push-Up Base' : 'Pike PU Base',
+              kind: 'strength',
+              met:
+                r === 0
+                  ? (b.maxPushUps ?? 0) >= 15
+                  : (b.pikePushUpReps ?? 0) >= 8 || curRung >= 1,
+              detail:
+                r === 0
+                  ? '15+ strict hollow push-ups'
+                  : '8+ floor/elevated pike push-ups',
+            }
+          : r <= 3
+            ? {
+                label: r === 2 ? 'CTW HS + Pike' : 'Wall Eccentric Base',
+                kind: 'strength',
+                met:
+                  r === 2
+                    ? (b.wallHandstandSec ?? 0) >= 30 && (b.pikePushUpReps ?? 0) >= 8
+                    : curRung >= 2 && (b.maxDips ?? 0) >= 12,
+                detail:
+                  r === 2
+                    ? '30s CTW HS + 8 pike push-ups'
+                    : 'Controlled 5s CTW negatives + 12 dips',
+              }
+            : {
+                label: r >= 6 ? 'Free HS + Dip Base' : 'Weighted Dip Base',
+                kind: 'strength',
+                met:
+                  r >= 6
+                    ? (b.freestandingHandstandSec ?? 0) >= 15 &&
+                      ((b.weightedDipKg ?? 0) >= 15 || (b.maxDips ?? 0) >= 15)
+                    : (b.weightedDipKg ?? 0) >= 15 || (b.maxDips ?? 0) >= 15,
+                detail:
+                  r >= 6
+                    ? '15s freestanding HS + +15 kg dip base'
+                    : '+15 kg weighted dip or 15 strict dips',
+              };
+      const mobility: SkillPrereqChip =
+        r <= 2
+          ? {
+              label: 'OH & Wrist Prep',
+              kind: 'mobility',
+              met: (b.wallHandstandSec ?? 0) >= 20 || curRung >= 1,
+              detail: 'Pain-free overhead line & 90° wrist extension',
+            }
+          : {
+              label: 'Hollow OH Line',
+              kind: 'mobility',
+              met: b.hipFlexorTight === false || (b.hollowBodyHoldSec ?? 0) >= 30,
+              detail: 'Open hip flexors / hollow ribs to prevent arch',
+            };
+      return [strength, mobility];
+    }
+
+    case 'press_hs': {
+      const strength: SkillPrereqChip =
+        r <= 1
+          ? {
+              label: 'Wall HS 30s+',
+              kind: 'strength',
+              met: (b.wallHandstandSec ?? 0) >= 30,
+              detail: 'Stacked chest-to-wall HS with 0° elbows',
+            }
+          : r === 2
+            ? {
+                label: 'Float & Compression',
+                kind: 'strength',
+                met:
+                  curRung >= 2 ||
+                  ((b.wallHandstandSec ?? 0) >= 30 && (b.pikePushUpReps ?? 0) >= 6),
+                detail: '30s CTW HS + quiet tiptoe press float control',
+              }
+            : r <= 4
+              ? {
+                  label: 'Straddle Press Lift',
+                  kind: 'strength',
+                  met: b.canStraddlePressLift === true || curRung >= r,
+                  detail: 'Active straddle lift-off at 0° straight arms',
+                }
+              : {
+                  label: 'Freestanding HS 20s+',
+                  kind: 'strength',
+                  met:
+                    (b.freestandingHandstandSec ?? 0) >= 20 &&
+                    (b.canStraddlePressLift === true || curRung >= r),
+                  detail: '20s quiet freestanding HS + strict wall press',
+                };
+      const pancakeChip: SkillPrereqChip = {
+        label: 'Pancake Readiness',
+        kind: 'mobility',
+        met: b.hamstringsFlexible === true,
+        detail: 'Flexible hamstrings for stacked straddle lean',
+      };
+      const hipChip: SkillPrereqChip = {
+        label: 'Pike Compression',
+        kind: 'mobility',
+        met: b.hipFlexorTight === false || (b.lSitHoldSec ?? 0) >= 15,
+        detail: 'Open hip flexors & active thigh-to-rib compression',
+      };
+      return [strength, pancakeChip, hipChip];
+    }
+
+    case 'front_lever': {
+      const strength: SkillPrereqChip =
+        r <= 2
+          ? {
+              label: r <= 1 ? 'Pull-Up Base (8+)' : 'Pull-Up Base (10+)',
+              kind: 'strength',
+              met: (b.maxPullUps ?? 0) >= (r <= 1 ? 8 : 10),
+              detail:
+                r <= 1
+                  ? '8 strict full-ROM pull-ups'
+                  : '10 strict pull-ups + tuck FL row control',
+            }
+          : {
+              label: r >= 5 ? 'Weighted Pull (+20 kg)' : 'Weighted Pull (+15 kg)',
+              kind: 'strength',
+              met:
+                (b.weightedPullUpKg ?? 0) >= (r >= 5 ? 20 : 15) ||
+                (b.maxPullUps ?? 0) >= (r >= 5 ? 16 : 14),
+              detail:
+                r >= 5
+                  ? '+20 kg pull-up strength or 16 strict reps'
+                  : '+15 kg pull-up base or 14 strict reps',
+            };
+      const mobility: SkillPrereqChip = {
+        label: 'Scapular Depression',
+        kind: 'mobility',
+        met:
+          (b.deadHangSec ?? 0) >= 30 ||
+          (b.skinTheCatReps ?? 0) >= 2 ||
+          curRung >= 1,
+        detail: 'Active depressed hang & thoracic clearance',
+      };
+      const coreChip: SkillPrereqChip = {
+        label: 'PPT Hollow Line',
+        kind: 'mobility',
+        met: (b.hollowBodyHoldSec ?? 0) >= 30 || b.hipFlexorTight === false,
+        detail: 'Neutral pelvis & open hip flexors for flat lever',
+      };
+      return [strength, mobility, coreChip];
+    }
+
+    case 'planche': {
+      const strength: SkillPrereqChip =
+        r <= 2
+          ? {
+              label: r <= 1 ? 'Push-Up Base (15+)' : 'Dip & Push Base',
+              kind: 'strength',
+              met:
+                r <= 1
+                  ? (b.maxPushUps ?? 0) >= 15
+                  : (b.maxDips ?? 0) >= 12 || (b.maxPushUps ?? 0) >= 20,
+              detail:
+                r <= 1
+                  ? '15 strict hollow push-ups'
+                  : '12 dips or 20 protracted push-ups',
+            }
+          : {
+              label: r >= 5 ? 'Heavy Dip (+20 kg)' : 'Weighted Dip / Push',
+              kind: 'strength',
+              met:
+                (b.weightedDipKg ?? 0) >= (r >= 5 ? 20 : 15) ||
+                (b.weightedDeclinePushUpKg ?? 0) >= 15 ||
+                (b.maxDips ?? 0) >= 15,
+              detail:
+                r >= 5
+                  ? '+20 kg dips + straight-arm lean conditioning'
+                  : '+15 kg dip/decline push-up or 15 strict dips',
+            };
+      const wristChip: SkillPrereqChip = {
+        label: 'Wrist Extension',
+        kind: 'mobility',
+        met: curRung >= 1 || (b.wallHandstandSec ?? 0) >= 20,
+        detail: 'Pain-free loaded wrist lean past fingertips',
+      };
+      const scapChip: SkillPrereqChip = {
+        label: 'Scap Protraction',
+        kind: 'mobility',
+        met:
+          r >= 5
+            ? b.hipFlexorTight === false
+            : (b.hollowBodyHoldSec ?? 0) >= 30 ||
+              (b.wallHandstandSec ?? 0) >= 30 ||
+              curRung >= 2,
+        detail:
+          r >= 5
+            ? 'Full PPT hollow + rounded upper-back dome'
+            : '0° elbow lock with active protraction dome',
+      };
+      return [strength, wristChip, scapChip];
+    }
+
+    case 'back_lever': {
+      const strength: SkillPrereqChip =
+        r <= 1
+          ? {
+              label: 'Pull & Hang Base',
+              kind: 'strength',
+              met: (b.maxPullUps ?? 0) >= 6 || (b.deadHangSec ?? 0) >= 30,
+              detail: '6 strict pull-ups or 30s active hang',
+            }
+          : r <= 4
+            ? {
+                label: 'Skin-the-Cat Control',
+                kind: 'strength',
+                met: (b.skinTheCatReps ?? 0) >= 3 || curRung >= 2,
+                detail: '3+ strict slow Skin-the-Cat turnovers',
+              }
+            : {
+                label: 'Straight-Arm Pull',
+                kind: 'strength',
+                met: (b.maxPullUps ?? 0) >= 12 || (b.weightedPullUpKg ?? 0) >= 10,
+                detail: '12 pull-ups or +10 kg base for full lever',
+              };
+      const extMob: SkillPrereqChip = {
+        label: 'Shoulder Extension',
+        kind: 'mobility',
+        met: (b.germanHangSec ?? 0) >= 20 || (b.skinTheCatReps ?? 0) >= 2,
+        detail: 'Pain-free German hang shoulder extension',
+      };
+      const elbowMob: SkillPrereqChip = {
+        label: 'Elbow Tendon Prep',
+        kind: 'mobility',
+        met: (b.ringSupportHoldSec ?? 0) >= 20 || curRung >= 2,
+        detail: 'Conditioned straight-arm biceps tendons',
+      };
+      return [strength, extMob, elbowMob];
+    }
+
+    case 'handstand': {
+      const strength: SkillPrereqChip =
+        r <= 3
+          ? {
+              label: r >= 3 ? 'Wall HS 40s+' : 'Wall HS Base',
+              kind: 'strength',
+              met:
+                (b.wallHandstandSec ?? 0) >= (r === 0 ? 15 : r <= 2 ? 30 : 40),
+              detail:
+                r >= 3
+                  ? '40s quiet chest-to-wall handstand'
+                  : '15–30s stable wall handstand hold',
+            }
+          : r === 4
+            ? {
+                label: 'Catch Rate ≥ 75%',
+                kind: 'strength',
+                met:
+                  (b.hsCatchRatePct ?? 0) >= 75 &&
+                  (b.freestandingHandstandSec ?? 0) >= 5,
+                detail: '75%+ quiet kick-up catch & 5s hold',
+              }
+            : {
+                label: r >= 7 ? 'Free HS 30s+' : 'Free HS 20s+',
+                kind: 'strength',
+                met: (b.freestandingHandstandSec ?? 0) >= (r >= 7 ? 30 : 20),
+                detail:
+                  r >= 7
+                    ? '30s freestanding HS w/ shape control'
+                    : '20s quiet freestanding line',
+              };
+      const ohMob: SkillPrereqChip = {
+        label: 'OH Shoulder Mobility',
+        kind: 'mobility',
+        met: (b.wallHandstandSec ?? 0) >= 20 || curRung >= 1,
+        detail: 'Full overhead flexion hiding ears behind arms',
+      };
+      const stackMob: SkillPrereqChip = {
+        label: 'Rib & Hip Stack',
+        kind: 'mobility',
+        met: b.hipFlexorTight === false || (b.hollowBodyHoldSec ?? 0) >= 30,
+        detail: 'Open hip flexors for calm straight-line stack',
+      };
+      return [strength, ohMob, stackMob];
+    }
+
+    case 'muscle_up': {
+      const strength: SkillPrereqChip =
+        r <= 1
+          ? {
+              label: 'Pull-Up Base (10+)',
+              kind: 'strength',
+              met:
+                (b.maxPullUps ?? 0) >= 10 ||
+                ((b.weightedPullUpKg ?? 0) >= 15 && (b.weightedPullUpReps ?? 0) >= 5),
+              detail: '10 strict pull-ups or +15 kg × 5',
+            }
+          : r <= 3
+            ? {
+                label: 'Dip Base (12+)',
+                kind: 'strength',
+                met:
+                  (b.maxDips ?? 0) >= 12 ||
+                  ((b.weightedDipKg ?? 0) >= 15 && (b.weightedDipReps ?? 0) >= 6),
+                detail: '12 parallel dips or +15 kg × 6',
+              }
+            : r <= 5
+              ? {
+                  label: 'Pull 12+ / Dip 12+',
+                  kind: 'strength',
+                  met: (b.maxPullUps ?? 0) >= 12 && (b.maxDips ?? 0) >= 12,
+                  detail: 'Explosive pull height + deep dip lockout',
+                }
+              : {
+                  label: 'Weighted Pull (+20 kg)',
+                  kind: 'strength',
+                  met: (b.weightedPullUpKg ?? 0) >= 20,
+                  detail: '+20 kg weighted pull-up power base',
+                };
+      const transitionMob: SkillPrereqChip = {
+        label: 'Transition Mobility',
+        kind: 'mobility',
+        met:
+          (b.skinTheCatReps ?? 0) >= 2 ||
+          (b.germanHangSec ?? 0) >= 15 ||
+          curRung >= 2,
+        detail: 'Shoulder extension clearing turnover cleanly',
+      };
+      const gripMob: SkillPrereqChip = {
+        label: r >= 7 ? 'False-Grip Prep' : 'Wrist & Scap Prep',
+        kind: 'mobility',
+        met: (b.deadHangSec ?? 0) >= 30 || curRung >= (r >= 7 ? 6 : 1),
+        detail:
+          r >= 7
+            ? 'Wrist flexion tolerance for slow false grip'
+            : 'Scapular depression & neutral wrist wrap',
+      };
+      return [strength, transitionMob, gripMob];
+    }
+  }
+}
+
+/**
+ * Maps 1-tap post-session feedback into a concrete next-session recommendation
+ * aware of the athlete's current intensity mode.
+ */
+export function getSessionFeedbackSuggestion(
+  feedback: SessionFeedback,
+  currentIntensity: IntensityMode
+): {
+  title: string;
+  detail: string;
+  action:
+    | 'intensity_cervical'
+    | 'intensity_moderate'
+    | 'regress_tip'
+    | 'progress_tip'
+    | 'hold_steady';
+} {
+  if (feedback === 'too_easy') {
+    if (currentIntensity === 'moderate') {
+      return {
+        title: 'Ready for 100% Full Send',
+        detail:
+          'Session felt light at -1 set. Keep form strict and step up volume or +1 rep next session.',
+        action: 'progress_tip',
+      };
+    }
+    if (currentIntensity === 'cervical_safe') {
+      return {
+        title: 'Crisp cervical-safe control',
+        detail:
+          'Easy margin today — add +1 rep or tighter tempo while keeping neck unloaded.',
+        action: 'progress_tip',
+      };
+    }
+    return {
+      title: 'Ready to progress',
+      detail:
+        'Clean surplus — add +1 rep, +1–2s hold (≤82% SA max), or test graduation gate after W4.',
+      action: 'progress_tip',
+    };
+  }
+
+  if (feedback === 'dialed_in') {
+    return {
+      title: 'Sweet spot — hold steady',
+      detail: 'Target RPE hit cleanly. Keep riding the 3:1 wave next session.',
+      action: 'hold_steady',
+    };
+  }
+
+  if (feedback === 'too_hard') {
+    if (currentIntensity === 'full') {
+      return {
+        title: 'Switch to Moderate (-1 set)',
+        detail:
+          'Grindy effort builds tendon debt. Drop to Moderate (-1 set/exercise) until energy rebounds.',
+        action: 'intensity_moderate',
+      };
+    }
+    return {
+      title: 'Take a regression step',
+      detail:
+        'Still heavy on reduced volume — use a heavier band or step back 1 rung for 1–2 sessions.',
+      action: 'regress_tip',
+    };
+  }
+
+  // feedback === 'tight'
+  if (currentIntensity !== 'cervical_safe') {
+    return {
+      title: 'Switch to Cervical-Safe',
+      detail:
+        'Joint/neck tightness flagged — swap heavy overhead/axial loads to cervical-safe options now.',
+      action: 'intensity_cervical',
     };
   }
   return {
-    effectiveSets: item.dailyTargetSets,
-    mode: 'full',
-    note: item.spacingHint,
+    title: 'Ease back & prioritize physio',
+    detail:
+      'Already cervical-safe — lighten assistance, stop short of tightness, and complete PM physio.',
+    action: 'regress_tip',
   };
 }
 

@@ -25,6 +25,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [],
+      includeManifestIcons: false,
       manifest: {
         name: 'Calisthenics OS — SA/BA & GtG',
         short_name: 'Calisthenics OS',
@@ -57,7 +58,10 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
+        clientsClaim: true,
+        skipWaiting: true,
+        cleanupOutdatedCaches: true,
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallbackDenylist: [
           /^\/sw\.js$/,
           /^\/registerSW\.js$/,

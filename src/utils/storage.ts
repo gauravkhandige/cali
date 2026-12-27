@@ -14,6 +14,7 @@ import {
   type PersistedState,
   type PrimaryGoalId,
   type SessionFeel,
+  type SessionFeedback,
   type SetLogEntry,
   type SkillEvaluation,
   type SkillId,
@@ -53,6 +54,13 @@ const VALID_BAND_LEVELS = new Set<BandLevel>([
 ]);
 
 const VALID_SESSION_FEELS = new Set<SessionFeel>(['crisp', 'solid', 'grind']);
+
+const VALID_SESSION_FEEDBACKS = new Set<SessionFeedback>([
+  'too_easy',
+  'dialed_in',
+  'too_hard',
+  'tight',
+]);
 
 const VALID_EQUIPMENT = new Set<EquipmentTag>([
   'floor',
@@ -175,6 +183,23 @@ function sanitizeBoolRecord(raw: unknown): Record<string, boolean> {
     }
   }
   return result;
+}
+
+function sanitizeStringArray(raw: unknown, pattern?: RegExp): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (pattern && !pattern.test(trimmed)) continue;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
 }
 
 function sanitizeBandLevels(
@@ -351,6 +376,11 @@ function sanitizeWorkoutLogs(raw: unknown): Record<string, DayWorkoutLog> {
         typeof entry.sessionFeel === 'string' &&
         VALID_SESSION_FEELS.has(entry.sessionFeel as SessionFeel)
           ? (entry.sessionFeel as SessionFeel)
+          : undefined,
+      sessionFeedback:
+        typeof entry.sessionFeedback === 'string' &&
+        VALID_SESSION_FEEDBACKS.has(entry.sessionFeedback as SessionFeedback)
+          ? (entry.sessionFeedback as SessionFeedback)
           : undefined,
       completedAtMs:
         typeof entry.completedAtMs === 'number' && Number.isFinite(entry.completedAtMs)
@@ -681,6 +711,11 @@ function normalizePersistedState(
     bandLevels: sanitizeBandLevels(raw.bandLevels, defaults.bandLevels ?? {}),
     gateChecks: sanitizeBoolRecord(raw.gateChecks),
     physioChecks: sanitizePhysioChecks(raw.physioChecks),
+    gtgFullOverrideDates: sanitizeStringArray(
+      raw.gtgFullOverrideDates,
+      /^\d{4}-\d{2}-\d{2}$/
+    ),
+    ignoredInterferenceIds: sanitizeStringArray(raw.ignoredInterferenceIds),
     lastExportedAt:
       typeof raw.lastExportedAt === 'string' ? raw.lastExportedAt : undefined,
     updatedAt:

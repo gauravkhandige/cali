@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultState, DEFAULT_DAY_SCHEDULE } from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
+import { SKILL_LADDER_ORDER } from '../../data/skillLadders';
 import {
   analyzeWeeklySchedule,
   buildWaveChartSeries,
@@ -10,10 +11,12 @@ import {
   formatWorkoutSummaryText,
   getEffectiveGtgTarget,
   getLateralSwaps,
+  getSessionFeedbackSuggestion,
+  getSkillPrerequisites,
   graduateSkill,
 } from '../analytics';
 import { compileProgram } from '../programCompiler';
-import type { DayIndex, DaySlotType } from '../../types/training';
+import type { DayIndex, DaySlotType, IntensityMode, SessionFeedback } from '../../types/training';
 
 describe('analytics', () => {
   describe('graduateSkill', () => {
@@ -47,7 +50,7 @@ describe('analytics', () => {
   });
 
   describe('analyzeWeeklySchedule', () => {
-    it('flags consecutive SA->SA, BA->BA, football_a adjacent to match, long high-CNS runs, and missing rest days', () => {
+    it('flags consecutive SA->SA, BA->BA, football_a adjacent to match, long high-CNS runs, and missing rest days with deterministic ids, suggestedAction, and zero mutation', () => {
       const badSchedule: Record<DayIndex, DaySlotType> = {
         0: 'sa_a',
         1: 'sa_b',
@@ -57,9 +60,36 @@ describe('analytics', () => {
         5: 'football_match',
         6: 'football_b',
       };
+      const snapshot = { ...badSchedule };
       const warnings = analyzeWeeklySchedule(badSchedule);
-      const titles = warnings.map((w) => w.title);
+      const repeatWarnings = analyzeWeeklySchedule(badSchedule);
 
+      // Non-mutating and deterministic
+      expect(badSchedule).toEqual(snapshot);
+      expect(repeatWarnings).toEqual(warnings);
+
+      const ids = warnings.map((w) => w.id);
+      expect(ids.every((id) => typeof id === 'string' && id.length > 0)).toBe(true);
+      expect(new Set(ids).size).toBe(ids.length);
+
+      for (const w of warnings) {
+        expect(w.suggestedAction).toBeDefined();
+        if (w.suggestedAction?.type === 'swap') {
+          expect(w.suggestedAction.dayA).toBeGreaterThanOrEqual(0);
+          expect(w.suggestedAction.dayA).toBeLessThanOrEqual(6);
+          expect(w.suggestedAction.dayB).toBeGreaterThanOrEqual(0);
+          expect(w.suggestedAction.dayB).toBeLessThanOrEqual(6);
+          expect(w.suggestedAction.dayA).not.toBe(w.suggestedAction.dayB);
+        } else if (w.suggestedAction?.type === 'assign') {
+          expect(w.suggestedAction.dayIndex).toBeGreaterThanOrEqual(0);
+          expect(w.suggestedAction.dayIndex).toBeLessThanOrEqual(6);
+          expect(typeof w.suggestedAction.slotType).toBe('string');
+        } else {
+          throw new Error(`Unexpected suggestedAction on ${w.id}`);
+        }
+      }
+
+      const titles = warnings.map((w) => w.title);
       expect(titles.some((t) => t.includes('Back-to-back Straight-Arm'))).toBe(true);
       expect(titles.some((t) => t.includes('Back-to-back Bent-Arm'))).toBe(true);
       expect(titles.some((t) => t.includes('Football Power next to Match'))).toBe(true);
@@ -84,16 +114,104 @@ describe('analytics', () => {
       expect(res.effectiveSets).toBe(item.dailyTargetSets);
     });
 
-    it('tapers to ~50% on W4 deload weeks', () => {
+    it('tapers to ~50% on W4 deload weeks and restores full target with overrideFull', () => {
       const res = getEffectiveGtgTarget(item, true, 'sa_a');
       expect(res.mode).toBe('deload');
       expect(res.effectiveSets).toBe(3); // round(5 * 0.5)
+
+      const overridden = getEffectiveGtgTarget(item, true, 'sa_a', true);
+      expect(overridden.mode).toBe('full');
+      expect(overridden.effectiveSets).toBe(item.dailyTargetSets);
+      expect(overridden.note).toContain('Override active');
     });
 
-    it('marks Match Day GtG optional with 0 required sets', () => {
+    it('keeps 1–2 light crisp feeler sets on Match Day (never 0) and restores full target with overrideFull', () => {
       const res = getEffectiveGtgTarget(item, false, 'football_match');
       expect(res.mode).toBe('match_optional');
-      expect(res.effectiveSets).toBe(0);
+      expect(res.effectiveSets).toBeGreaterThanOrEqual(1);
+      expect(res.effectiveSets).toBeLessThanOrEqual(2);
+      expect(res.effectiveSets).toBe(2); // clamp(round(5 * 0.35), 1, 2)
+
+      const smallItem = { ...item, dailyTargetSets: 2 };
+      const smallRes = getEffectiveGtgTarget(smallItem, false, 'football_match');
+      expect(smallRes.mode).toBe('match_optional');
+      expect(smallRes.effectiveSets).toBe(1);
+
+      const overridden = getEffectiveGtgTarget(item, false, 'football_match', true);
+      expect(overridden.mode).toBe('full');
+      expect(overridden.effectiveSets).toBe(item.dailyTargetSets);
+      expect(overridden.note).toContain('Override active');
+    });
+  });
+
+  describe('getSkillPrerequisites', () => {
+    it('returns both strength and mobility chips for all 7 skills × rungs 0–7', () => {
+      const state = createDefaultState('2026-12-27');
+      expect(SKILL_LADDER_ORDER).toHaveLength(7);
+
+      for (const skillId of SKILL_LADDER_ORDER) {
+        for (let rung = 0; rung <= 7; rung++) {
+          const chips = getSkillPrerequisites(skillId, rung, state.profile);
+          expect(chips.length, `${skillId} R${rung} should return chips`).toBeGreaterThanOrEqual(2);
+          expect(
+            chips.some((c) => c.kind === 'strength'),
+            `${skillId} R${rung} missing strength chip`
+          ).toBe(true);
+          expect(
+            chips.some((c) => c.kind === 'mobility'),
+            `${skillId} R${rung} missing mobility chip`
+          ).toBe(true);
+          for (const chip of chips) {
+            expect(chip.label.trim().length).toBeGreaterThan(0);
+            expect(chip.detail.trim().length).toBeGreaterThan(0);
+            expect(typeof chip.met).toBe('boolean');
+          }
+        }
+      }
+
+      // Benchmark sensitivity check
+      const tightProfile = {
+        ...state.profile,
+        benchmarks: { ...state.profile.benchmarks, hipFlexorTight: true, lSitHoldSec: 5 },
+      };
+      const openProfile = {
+        ...state.profile,
+        benchmarks: { ...state.profile.benchmarks, hipFlexorTight: false, lSitHoldSec: 5 },
+      };
+      const tightChip = getSkillPrerequisites('press_hs', 2, tightProfile).find(
+        (c) => c.label === 'Pike Compression'
+      );
+      const openChip = getSkillPrerequisites('press_hs', 2, openProfile).find(
+        (c) => c.label === 'Pike Compression'
+      );
+      expect(tightChip?.met).toBe(false);
+      expect(openChip?.met).toBe(true);
+    });
+  });
+
+  describe('getSessionFeedbackSuggestion', () => {
+    it('returns concrete mode-aware guidance across all 4 feedback options × 3 intensity modes', () => {
+      const feedbacks: SessionFeedback[] = ['too_easy', 'dialed_in', 'too_hard', 'tight'];
+      const modes: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
+
+      for (const feedback of feedbacks) {
+        for (const mode of modes) {
+          const res = getSessionFeedbackSuggestion(feedback, mode);
+          expect(res.title.trim().length).toBeGreaterThan(0);
+          expect(res.detail.trim().length).toBeGreaterThan(0);
+        }
+      }
+
+      expect(getSessionFeedbackSuggestion('too_easy', 'full').action).toBe('progress_tip');
+      expect(getSessionFeedbackSuggestion('too_easy', 'moderate').action).toBe('progress_tip');
+      expect(getSessionFeedbackSuggestion('too_easy', 'cervical_safe').action).toBe('progress_tip');
+      expect(getSessionFeedbackSuggestion('dialed_in', 'full').action).toBe('hold_steady');
+      expect(getSessionFeedbackSuggestion('too_hard', 'full').action).toBe('intensity_moderate');
+      expect(getSessionFeedbackSuggestion('too_hard', 'moderate').action).toBe('regress_tip');
+      expect(getSessionFeedbackSuggestion('too_hard', 'cervical_safe').action).toBe('regress_tip');
+      expect(getSessionFeedbackSuggestion('tight', 'full').action).toBe('intensity_cervical');
+      expect(getSessionFeedbackSuggestion('tight', 'moderate').action).toBe('intensity_cervical');
+      expect(getSessionFeedbackSuggestion('tight', 'cervical_safe').action).toBe('regress_tip');
     });
   });
 

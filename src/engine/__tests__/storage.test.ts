@@ -69,6 +69,8 @@ describe('storage', () => {
     base.bandLevels = { front_lever: 'light', press_hs: 'heavy' };
     base.gateChecks = { gate_p1_press_hs: true };
     base.physioChecks = { '2026-12-26': { ph_1: true, ph_2: false } };
+    base.gtgFullOverrideDates = ['2026-12-26', '2026-12-27'];
+    base.ignoredInterferenceIds = ['sa_consec_0_1', 'no_rest_day'];
     base.workoutLogs = {
       '2026-12-26': {
         dateKey: '2026-12-26',
@@ -77,6 +79,7 @@ describe('storage', () => {
         weekNumber: 1,
         phaseNumber: 1,
         sessionFeel: 'crisp',
+        sessionFeedback: 'dialed_in',
         sets: {},
         notes: 'Crisp lines',
         updatedAtMs: 1766750000000,
@@ -123,7 +126,10 @@ describe('storage', () => {
     expect(imported.state.bandLevels).toMatchObject({ front_lever: 'light', press_hs: 'heavy' });
     expect(imported.state.gateChecks).toEqual({ gate_p1_press_hs: true });
     expect(imported.state.physioChecks).toEqual({ '2026-12-26': { ph_1: true, ph_2: false } });
+    expect(imported.state.gtgFullOverrideDates).toEqual(['2026-12-26', '2026-12-27']);
+    expect(imported.state.ignoredInterferenceIds).toEqual(['sa_consec_0_1', 'no_rest_day']);
     expect(imported.state.workoutLogs['2026-12-26']?.sessionFeel).toBe('crisp');
+    expect(imported.state.workoutLogs['2026-12-26']?.sessionFeedback).toBe('dialed_in');
     expect(imported.state.gtgLogs['2026-12-26']?.[0]?.holdSec).toBe(6);
 
     expect('audioMuted' in imported.state).toBe(false);
@@ -293,6 +299,100 @@ describe('storage', () => {
     expect(Number.isFinite(res.state.profile.benchmarks.maxDips)).toBe(true);
     expect(res.state.profile.benchmarks.hipFlexorTight).toBe(false);
     expect(typeof res.state.profile.benchmarks.canStraddlePressLift).toBe('boolean');
+  });
+
+  it('sanitizes gtgFullOverrideDates, ignoredInterferenceIds, and workoutLogs sessionFeedback cleanly', () => {
+    const valid = createDefaultState('2026-12-27');
+    const dirty = {
+      ...valid,
+      gtgFullOverrideDates: [
+        '2026-12-26',
+        ' 2026-12-27 ',
+        '2026-12-26', // duplicate
+        '2026-1-2', // bad format
+        'not-a-date',
+        '2026-12-27T10:00:00Z',
+        '   ',
+        123,
+        null,
+      ],
+      ignoredInterferenceIds: [
+        'sa_consec_0_1',
+        ' no_rest_day ',
+        'sa_consec_0_1', // duplicate
+        '',
+        '   ',
+        42,
+        false,
+      ],
+      workoutLogs: {
+        '2026-12-24': {
+          dateKey: '2026-12-24',
+          slotType: 'sa_a',
+          completed: true,
+          sessionFeedback: 'too_easy',
+          sets: {},
+          updatedAtMs: 1,
+        },
+        '2026-12-25': {
+          dateKey: '2026-12-25',
+          slotType: 'ba_a',
+          completed: true,
+          sessionFeedback: 'too_hard',
+          sets: {},
+          updatedAtMs: 2,
+        },
+        '2026-12-26': {
+          dateKey: '2026-12-26',
+          slotType: 'sa_b',
+          completed: true,
+          sessionFeedback: 'tight',
+          sets: {},
+          updatedAtMs: 3,
+        },
+        '2026-12-27': {
+          dateKey: '2026-12-27',
+          slotType: 'ba_b',
+          completed: true,
+          sessionFeedback: 'bogus_feedback',
+          sets: {},
+          updatedAtMs: 4,
+        },
+        '2026-12-28': {
+          dateKey: '2026-12-28',
+          slotType: 'rest',
+          completed: false,
+          sessionFeedback: 99,
+          sets: {},
+          updatedAtMs: 5,
+        },
+      },
+    };
+
+    const res = importStateJson(JSON.stringify(dirty));
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.state.gtgFullOverrideDates).toEqual(['2026-12-26', '2026-12-27']);
+    expect(res.state.ignoredInterferenceIds).toEqual(['sa_consec_0_1', 'no_rest_day']);
+    expect(res.state.workoutLogs['2026-12-24']?.sessionFeedback).toBe('too_easy');
+    expect(res.state.workoutLogs['2026-12-25']?.sessionFeedback).toBe('too_hard');
+    expect(res.state.workoutLogs['2026-12-26']?.sessionFeedback).toBe('tight');
+    expect(res.state.workoutLogs['2026-12-27']?.sessionFeedback).toBeUndefined();
+    expect(res.state.workoutLogs['2026-12-28']?.sessionFeedback).toBeUndefined();
+
+    // Non-array values fall back to empty arrays
+    const nonArrays = importStateJson(
+      JSON.stringify({
+        ...valid,
+        gtgFullOverrideDates: '2026-12-27',
+        ignoredInterferenceIds: { sa_consec_0_1: true },
+      })
+    );
+    expect(nonArrays.ok).toBe(true);
+    if (!nonArrays.ok) return;
+    expect(nonArrays.state.gtgFullOverrideDates).toEqual([]);
+    expect(nonArrays.state.ignoredInterferenceIds).toEqual([]);
   });
 
   it('returns valid default state with schemaVersion === 1 and activeTab === workout safely in Node', () => {

@@ -78,13 +78,13 @@ const CERVICAL_DEDUPE_POOLS: Record<string, string[]> = {
   ],
   db_overhead_press: [
     'landmine_or_incline_press',
-    'ring_pushup_rto',
+    'pseudo_planche_pushup',
     'scapula_pushup',
     'pl_planche_lean',
     'ph_shoulder_press',
   ],
   landmine_or_incline_press: [
-    'ring_pushup_rto',
+    'pseudo_planche_pushup',
     'db_overhead_press',
     'scapula_pushup',
     'pl_planche_lean',
@@ -112,6 +112,11 @@ const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId
   press_box_straddle_press: [{ requires: 'box', swapId: 'press_wall_straddle_press' }],
   pl_tuck_press: [{ requires: 'parallettes', swapId: 'pl_frog_stand' }],
   pl_tuck_pushup: [{ requires: 'parallettes', swapId: 'pseudo_planche_pushup' }],
+  pl_tuck: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
+  pl_adv_tuck: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
+  pl_one_leg: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
+  pl_straddle: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
+  pl_full: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
   lsit_parallettes: [{ requires: 'parallettes', swapId: 'press_seated_compression' }],
   hs_parallettes_hold: [{ requires: 'parallettes', swapId: 'hs_freestanding_hold' }],
   ring_or_cable_row: [{ requires: 'rings', swapId: 'fl_row_tuck' }],
@@ -126,8 +131,12 @@ const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId
   press_band_straddle_liftoff: [{ requires: 'band', swapId: 'press_ctw_straddle_neg' }],
   hspu_banded: [{ requires: 'band', swapId: 'hspu_wall_eccentric' }],
   sa_pulldown_straight_arm: [{ requires: 'band', swapId: 'fl_scap_depress_hang' }],
-  face_pull_band: [{ requires: 'band', swapId: 'wu_rhomboid_row' }],
-  landmine_or_incline_press: [{ requires: 'bench', swapId: 'w_decline_pushup' }],
+  face_pull_band: [{ requires: 'band', swapId: 'scapula_pushup' }],
+  wu_rhomboid_row: [{ requires: 'band', swapId: 'scapula_pushup' }],
+  landmine_or_incline_press: [
+    { requires: 'bench', swapId: 'pseudo_planche_pushup' },
+    { requires: 'dumbbell', swapId: 'pseudo_planche_pushup' },
+  ],
   thoracic_extension_bench: [{ requires: 'bench', swapId: 'ph_lat_stretch' }],
   w_pullup: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
   bar_hang_hollow: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
@@ -392,34 +401,83 @@ function resolveCervicalSwap(exerciseId: string): string {
   return EXERCISE_DB[exerciseId]?.cervicalSafeSwapId ?? CERVICAL_SAFE_MAP[exerciseId] ?? exerciseId;
 }
 
+const WEIGHTED_BLOCK_C_IDS = new Set(['w_pullup', 'w_dip', 'w_decline_pushup']);
+
+function isExerciseEquipmentAvailable(
+  exerciseId: string,
+  available: Set<EquipmentTag>
+): boolean {
+  const def = EXERCISE_DB[exerciseId];
+  if (!def) return false;
+  return def.equipment.every((tag) => available.has(tag));
+}
+
 function applyEquipmentFallback(
   exerciseId: string,
-  equipmentAvailable: EquipmentTag[]
+  equipmentAvailable: EquipmentTag[],
+  allowWeighted = true
 ): string {
   if (!equipmentAvailable || equipmentAvailable.length === 0) return exerciseId;
   const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
-  const def = EXERCISE_DB[exerciseId];
-  if (def && def.equipment.every((tag) => available.has(tag))) {
-    return exerciseId;
-  }
-  // Prefer canonical altSwapIds whose equipment is fully available
-  if (def?.altSwapIds) {
-    for (const altId of def.altSwapIds) {
-      const altDef = EXERCISE_DB[altId];
-      if (altDef && altDef.equipment.every((tag) => available.has(tag))) {
-        return altId;
+  let current = exerciseId;
+  const visited = new Set<string>();
+
+  for (let depth = 0; depth < 4; depth++) {
+    if (visited.has(current)) break;
+    visited.add(current);
+    const def = EXERCISE_DB[current];
+    if (!def || isExerciseEquipmentAvailable(current, available)) {
+      return current;
+    }
+
+    // Prefer curated domain-matched EQUIPMENT_FALLBACKS first (e.g. ring_dip -> mu_straight_bar_dip, ring_or_cable_row -> fl_row_tuck)
+    let nextId: string | undefined;
+    const rules = EQUIPMENT_FALLBACKS[current];
+    if (rules) {
+      for (const rule of rules) {
+        if (
+          !available.has(rule.requires) &&
+          EXERCISE_DB[rule.swapId] &&
+          (allowWeighted || !WEIGHTED_BLOCK_C_IDS.has(rule.swapId)) &&
+          isExerciseEquipmentAvailable(rule.swapId, available)
+        ) {
+          nextId = rule.swapId;
+          break;
+        }
+      }
+      // If no directly available swap matched, take the first missing-equipment rule to continue chaining
+      if (!nextId) {
+        for (const rule of rules) {
+          if (
+            !available.has(rule.requires) &&
+            EXERCISE_DB[rule.swapId] &&
+            (allowWeighted || !WEIGHTED_BLOCK_C_IDS.has(rule.swapId))
+          ) {
+            nextId = rule.swapId;
+            break;
+          }
+        }
       }
     }
-  }
-  const rules = EQUIPMENT_FALLBACKS[exerciseId];
-  if (rules) {
-    for (const rule of rules) {
-      if (!available.has(rule.requires) && EXERCISE_DB[rule.swapId]) {
-        return rule.swapId;
+
+    // Fallback to canonical altSwapIds whose equipment is fully available
+    if (!nextId && def.altSwapIds) {
+      for (const altId of def.altSwapIds) {
+        if (
+          (allowWeighted || !WEIGHTED_BLOCK_C_IDS.has(altId)) &&
+          isExerciseEquipmentAvailable(altId, available)
+        ) {
+          nextId = altId;
+          break;
+        }
       }
     }
+
+    if (!nextId || nextId === current) break;
+    current = nextId;
   }
-  return exerciseId;
+
+  return current;
 }
 
 function restCueForBlock(blockLabel: string, pairGroup: 'A' | 'B' | 'C'): string {
@@ -752,16 +810,22 @@ function finalizePrescription(
   const intensityMode = profile.intensityMode;
   const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(spec.exerciseId);
 
+  const allowWeighted = spec.pairGroup === 'C';
   let finalExerciseId = applyEquipmentFallback(
     spec.exerciseId,
-    profile.equipmentAvailable
+    profile.equipmentAvailable,
+    allowWeighted
   );
   let swappedForCervical = false;
 
   if (intensityMode === 'cervical_safe') {
     const candidate = resolveCervicalSwap(finalExerciseId);
     if (candidate !== finalExerciseId) {
-      finalExerciseId = candidate;
+      finalExerciseId = applyEquipmentFallback(
+        candidate,
+        profile.equipmentAvailable,
+        allowWeighted
+      );
       swappedForCervical = true;
     }
   }
@@ -788,6 +852,10 @@ function finalizePrescription(
     reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
     holdSec = undefined;
   }
+  if (swappedForCervical && isIsometric && !spec.isIsometric) {
+    holdSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
+    reps = undefined;
+  }
   if (swappedForCervical && finalExerciseId === 'db_overhead_press') {
     reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
   }
@@ -805,6 +873,9 @@ function finalizePrescription(
   }
   if (swappedForCervical && finalExerciseId === 'lsit_parallettes') {
     holdSec = waveStage === 'volume' ? 14 : waveStage === 'peak' ? 16 : 12;
+  }
+  if (swappedForCervical && finalExerciseId === 'hollow_body_rock') {
+    holdSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
   }
 
   const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, spec.suffix);
@@ -846,26 +917,39 @@ function finalizePrescription(
 }
 
 /**
- * Ensures cervical-safe swaps never duplicate the same exercise inside a day/pair.
+ * Ensures cervical-safe swaps never duplicate the same exercise inside a day/pair
+ * and always respect the athlete's available equipment (no ring/missing-gear leaks).
  */
 function dedupeCervicalDay(
   prescriptions: ExercisePrescription[],
-  waveStage: WaveStage
+  waveStage: WaveStage,
+  equipmentAvailable: EquipmentTag[]
 ): ExercisePrescription[] {
   const seen = new Set<string>();
+  const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
+  const defaultPool = [
+    'hollow_body_rock',
+    'scapula_pushup',
+    'pl_planche_lean',
+    'pseudo_planche_pushup',
+    'mob_pancake_stretch',
+    'thoracic_extension_bench',
+    'lsit_parallettes',
+  ];
   return prescriptions.map((rx) => {
     if (!seen.has(rx.exerciseId)) {
       seen.add(rx.exerciseId);
       return rx;
     }
-    const pool = CERVICAL_DEDUPE_POOLS[rx.exerciseId] ?? [
-      'hollow_body_rock',
-      'scapula_pushup',
-      'mob_pancake_stretch',
-      'thoracic_extension_bench',
-      'lsit_parallettes',
-    ];
-    const replacement = pool.find((id) => !seen.has(id) && Boolean(EXERCISE_DB[id]));
+    const allowWeighted = rx.pairGroup === 'C';
+    const pool = [...(CERVICAL_DEDUPE_POOLS[rx.exerciseId] ?? []), ...defaultPool];
+    const replacement = pool.find(
+      (id) =>
+        !seen.has(id) &&
+        Boolean(EXERCISE_DB[id]) &&
+        (allowWeighted || !WEIGHTED_BLOCK_C_IDS.has(id)) &&
+        isExerciseEquipmentAvailable(id, available)
+    );
     if (!replacement) {
       seen.add(rx.exerciseId);
       return rx;
@@ -1251,10 +1335,7 @@ function buildGymDaySpecs(
           }),
           buildDynamicWaveSpec('A2', 'A', 'ring_or_cable_row', 4, 7, waveStage),
           hspuPikeTransferSpec('B1', 'B', 3),
-          buildDynamicWaveSpec('B2', 'B', 'ring_support_rto', 3, 20, waveStage, {
-            isIsometric: true,
-            targetHoldSec: 20,
-          }),
+          buildIsoWaveSpec('B2', 'B', 'ring_support_rto', 3, 20, waveStage),
           cZanettiRaise('C1'),
           cWeightedDeclinePushup('C2'),
         ],
@@ -1283,7 +1364,7 @@ function buildGymDaySpecs(
         focusSkills: ['press_hs', 'front_lever', 'back_lever'],
         specs: [
           pressPrimarySpec('A1', 'A', 4),
-          pressBandSpec('A2', 'A', 4),
+          isPressBandP2 ? pressCompanionSpec('A2', 'A', 4) : pressBandSpec('A2', 'A', 4),
           maintFlSpec('B1', 'B', 3),
           maintBlSpec('B2', 'B', 3),
           cSaPulldown('C1'),
@@ -1355,19 +1436,23 @@ function buildGymDaySpecs(
           pressPrimarySpec('A1', 'A', 3),
           maintFlSpec('A2', 'A', 3),
           maintBlSpec('B1', 'B', 3),
-          pressBandSpec('B2', 'B', 3),
+          isPressBandP2 ? pressCompanionSpec('B2', 'B', 3) : pressBandSpec('B2', 'B', 3),
           cSaPulldown('C1'),
           cFacePull('C2'),
         ],
       };
     }
     if (slotType === 'sa_b') {
+      const rtoId =
+        !profile.equipmentAvailable.includes('rings') && plRung === 0
+          ? 'bar_hang_hollow'
+          : 'ring_support_rto';
       return {
         title: 'Straight-Arm B · Tendon Armor & HS',
         subtitle: 'RTO support + planche + freestanding HS & compression',
         focusSkills: ['planche', 'handstand'],
         specs: [
-          buildIsoWaveSpec('A1', 'A', 'ring_support_rto', 3, 18, waveStage),
+          buildIsoWaveSpec('A1', 'A', rtoId, 3, 18, waveStage),
           skillSpec(profile, 'planche', plRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           buildIsoWaveSpec('B2', 'B', 'press_seated_compression', 3, 16, waveStage),
@@ -1435,6 +1520,10 @@ function buildGymDaySpecs(
     };
   }
   if (slotType === 'sa_b') {
+    const rtoId =
+      !profile.equipmentAvailable.includes('rings') && plRung === 0
+        ? 'bar_hang_hollow'
+        : 'ring_support_rto';
     return {
       title: 'Straight-Arm B · Press Band & Planche',
       subtitle: 'Band liftoff specificity + Planche lean/tuck + RTO support',
@@ -1443,7 +1532,7 @@ function buildGymDaySpecs(
         pressBandSpec('A1', 'A', 4),
         pressCompanionSpec('A2', 'A', 3),
         skillSpec(profile, 'planche', plRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber, hamMob),
-        buildIsoWaveSpec('B2', 'B', 'ring_support_rto', 3, 18, waveStage),
+        buildIsoWaveSpec('B2', 'B', rtoId, 3, 18, waveStage),
         cPppu('C1'),
         cFacePull('C2'),
       ],
@@ -1727,7 +1816,11 @@ export function compileProgram(
       );
 
       if (profile.intensityMode === 'cervical_safe') {
-        prescriptions = dedupeCervicalDay(prescriptions, waveStage);
+        prescriptions = dedupeCervicalDay(
+          prescriptions,
+          waveStage,
+          profile.equipmentAvailable
+        );
       }
 
       const isSa = slotType === 'sa_a' || slotType === 'sa_b';

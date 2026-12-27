@@ -7,11 +7,13 @@ import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   try {
+    const dispatchSwUpdate = () => {
+      window.dispatchEvent(new CustomEvent('calios:sw-update'));
+    };
     registerSW({
       immediate: true,
-      onNeedRefresh() {
-        window.dispatchEvent(new CustomEvent('calios:sw-update'));
-      },
+      onNeedRefresh: dispatchSwUpdate,
+      onNeedReload: dispatchSwUpdate,
     });
   } catch {
     // Ignore registration errors in unsupported or restricted environments.

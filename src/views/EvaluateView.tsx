@@ -1,21 +1,30 @@
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   BookOpen,
   Calculator,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   Gauge,
   HardDrive,
+  Lock,
   RotateCcw,
   Smartphone,
   Target,
   Upload,
 } from 'lucide-react';
 import { ConsistencyHeatmap, SkillMasteryRadar } from '../components/AnalyticsCharts';
-import { SKILL_LADDERS, SKILL_LADDER_ORDER, getLadderRung } from '../data/skillLadders';
-import { computeConsistencyHeatmap, computeCurrentStreak } from '../engine/analytics';
+import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
+import {
+  computeConsistencyHeatmap,
+  computeCurrentStreak,
+  getSkillPrerequisites,
+} from '../engine/analytics';
 import { calculatePrilepin, evaluateReadiness } from '../engine/prilepin';
 import type {
   AthleteBenchmarks,
@@ -45,6 +54,7 @@ export interface EvaluateViewProps {
   onUpdateBenchmarks: (patch: Partial<AthleteBenchmarks>) => void;
   onUpdateEvaluation: (skillId: SkillId, patch: Partial<SkillEvaluation>) => void;
   onChangeBandLevel: (skillId: SkillId, level: BandLevel) => void;
+  onGraduateSkill?: (skillId: SkillId, toRung: number) => void;
   onOpenExercise: (exerciseId: string) => void;
   onExportJson: () => string;
   onImportJson: (rawJson: string) => ImportOutcome;
@@ -94,9 +104,9 @@ interface NumberFieldProps {
 function NumberField({ id, label, unit, value, step = 1, onChange }: NumberFieldProps) {
   return (
     <label htmlFor={id} className="flex flex-col gap-1">
-      <span className="flex items-center justify-between gap-1 text-[10.5px] font-semibold text-ink-muted">
+      <span className="flex items-center justify-between gap-1 text-xs font-semibold text-ink-muted">
         <span className="truncate">{label}</span>
-        {unit && <span className="font-mono text-[9.5px] text-ink-dim">{unit}</span>}
+        {unit && <span className="font-mono text-xs text-ink-dim">{unit}</span>}
       </span>
       <input
         id={id}
@@ -106,7 +116,7 @@ function NumberField({ id, label, unit, value, step = 1, onChange }: NumberField
         step={step}
         value={value ?? ''}
         onChange={(e) => onChange(parseOptionalNumber(e.target.value))}
-        className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas px-3 font-mono text-[13.5px] font-semibold text-ink tabular-nums outline-none transition focus:border-ba"
+        className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas px-3 font-mono text-sm font-semibold text-ink tabular-nums outline-none transition focus:border-ba"
       />
     </label>
   );
@@ -122,11 +132,11 @@ interface ToggleRowProps {
 function ToggleRow({ label, checked, tone = 'positive', onToggle }: ToggleRowProps) {
   const activeBorder =
     tone === 'caution'
-      ? 'border-deload/50 bg-deload/10 text-ink'
+      ? 'border-deload/55 bg-deload/12 text-deload'
       : 'border-done/45 bg-done/10 text-ink';
   const activePill =
     tone === 'caution'
-      ? 'border-deload/55 bg-deload/18 text-deload'
+      ? 'border-deload/60 bg-deload/20 text-deload'
       : 'border-done/50 bg-done/18 text-done';
 
   return (
@@ -141,15 +151,15 @@ function ToggleRow({ label, checked, tone = 'positive', onToggle }: ToggleRowPro
         checked ? activeBorder : 'border-border-dim bg-canvas/75 text-ink-muted'
       }`}
     >
-      <span className="text-[12px] font-semibold leading-snug">{label}</span>
+      <span className="text-xs font-semibold leading-snug">{label}</span>
       <span
-        className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+        className={`rounded-full border px-2.5 py-0.5 font-mono text-xs font-bold uppercase ${
           checked
             ? activePill
             : 'border-border-dim bg-surface-raised text-ink-dim'
         }`}
       >
-        {checked ? 'Yes' : 'No'}
+        {checked ? 'YES' : 'NO'}
       </span>
     </button>
   );
@@ -158,7 +168,6 @@ function ToggleRow({ label, checked, tone = 'positive', onToggle }: ToggleRowPro
 export function EvaluateView({
   state,
   todayDateKey,
-  program,
   libraryCount,
   canInstall,
   onInstallApp,
@@ -166,6 +175,7 @@ export function EvaluateView({
   onUpdateBenchmarks,
   onUpdateEvaluation,
   onChangeBandLevel,
+  onGraduateSkill,
   onOpenExercise,
   onExportJson,
   onImportJson,
@@ -188,6 +198,7 @@ export function EvaluateView({
 
   const [prilepinMaxSec, setPrilepinMaxSec] = useState<number>(initialIsoMax);
   const [focusedSkillId, setFocusedSkillId] = useState<SkillId>(profile.primaryGoal);
+  const [optionalStatsOpen, setOptionalStatsOpen] = useState(false);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
@@ -200,13 +211,17 @@ export function EvaluateView({
   );
 
   const heatmapDays = useMemo(
-    () => computeConsistencyHeatmap(state, todayDateKey, 12),
-    [state, todayDateKey]
+    () =>
+      optionalStatsOpen ? computeConsistencyHeatmap(state, todayDateKey, 12) : [],
+    [optionalStatsOpen, state, todayDateKey]
   );
 
   const streak = useMemo(
-    () => computeCurrentStreak(state, todayDateKey),
-    [state, todayDateKey]
+    () =>
+      optionalStatsOpen
+        ? computeCurrentStreak(state, todayDateKey)
+        : { currentDays: 0, bestDays: 0, totalSessions: 0, totalGtgSets: 0 },
+    [optionalStatsOpen, state, todayDateKey]
   );
 
   const radarSkills = useMemo(
@@ -221,65 +236,32 @@ export function EvaluateView({
     [profile.evaluations]
   );
 
-  // Dynamic Phase 1 Calibration Preview covering ALL 7 skills (focused skill + key W1 anchors)
-  const phase1Preview = useMemo(() => {
-    const week1 = program.weeks[0];
-    if (!week1) return [];
-    const items: Array<{
-      key: string;
-      tag: string;
-      name: string;
-      setsReps: string;
-      exerciseId: string;
-      highlight: boolean;
-    }> = [];
-    const seen = new Set<string>();
-
-    // Always include focused skill's calibrated rung first
-    const focusedEval = profile.evaluations[focusedSkillId];
-    const focusedRung = getLadderRung(focusedSkillId, focusedEval?.currentRung ?? 0);
-    if (focusedRung) {
-      const val = focusedRung.isIsometric
-        ? focusedEval?.maxHoldSec ?? 0
-        : focusedEval?.maxReps ?? 0;
-      const p = calculatePrilepin(val, focusedRung.isIsometric, 'strength');
-      items.push({
-        key: `focus_${focusedSkillId}`,
-        tag: SKILL_LADDERS[focusedSkillId].shortName,
-        name: `R${focusedRung.rung} · ${focusedRung.label}`,
-        setsReps: p.label,
-        exerciseId: focusedRung.exerciseId,
-        highlight: true,
-      });
-      seen.add(focusedRung.exerciseId);
-    }
-
-    // Add actual Week 1 SA-A, BA-A, SA-B, BA-B anchor prescriptions
-    for (const day of Object.values(week1.days)) {
-      if (
-        day.slotType === 'sa_a' ||
-        day.slotType === 'ba_a' ||
-        day.slotType === 'sa_b' ||
-        day.slotType === 'ba_b'
-      ) {
-        const slotTag = day.slotType.toUpperCase().replace('_', '-');
-        const rx = day.prescriptions[0];
-        if (rx && !seen.has(rx.exerciseId)) {
-          seen.add(rx.exerciseId);
-          items.push({
-            key: `${slotTag}_${rx.id}`,
-            tag: `${slotTag} ${rx.blockLabel}`,
-            name: rx.name,
-            setsReps: rx.setsReps,
-            exerciseId: rx.exerciseId,
-            highlight: rx.skillId === focusedSkillId,
-          });
+  const focusedLadder = SKILL_LADDERS[focusedSkillId];
+  const focusedEval = profile.evaluations[focusedSkillId];
+  const focusedRungNum = focusedEval?.currentRung ?? 0;
+  const focusedHasBand = BAND_PROGRESSABLE_SKILLS.has(focusedSkillId);
+  const focusedBand: BandLevel = bandLevels[focusedSkillId] ?? 'none';
+  const focusedDomainAccent =
+    focusedLadder.domain === 'sa'
+      ? {
+          badge: 'border-sa/45 bg-sa/14 text-sa',
+          node: 'border-sa bg-sa/20 text-sa ring-2 ring-sa/30',
+          border: 'border-sa/50',
+          rail: 'bg-sa/45',
         }
-      }
-    }
-
-    return items;
-  }, [program, profile.evaluations, focusedSkillId]);
+      : focusedLadder.domain === 'ba'
+        ? {
+            badge: 'border-ba/45 bg-ba/14 text-ba',
+            node: 'border-ba bg-ba/20 text-ba ring-2 ring-ba/30',
+            border: 'border-ba/50',
+            rail: 'bg-ba/45',
+          }
+        : {
+            badge: 'border-gtg/45 bg-gtg/14 text-gtg',
+            node: 'border-gtg bg-gtg/20 text-gtg ring-2 ring-gtg/30',
+            border: 'border-gtg/50',
+            rail: 'bg-gtg/45',
+          };
 
   const b = profile.benchmarks;
 
@@ -332,15 +314,15 @@ export function EvaluateView({
 
   return (
     <div className="space-y-4">
-      {/* Header + Library Trigger */}
-      <section className="rounded-2xl border border-ba/35 bg-surface p-3.5">
+      {/* Compact Header + Library Trigger */}
+      <section className="rounded-xl border border-ba/35 bg-surface p-3.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-ba">
+            <div className="flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ba">
               <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-              <span>Ladders · Analytics · Backup</span>
+              <span>Skill Trees · Backup</span>
             </div>
-            <h1 className="mt-1.5 text-[17px] font-bold tracking-tight text-ink">
+            <h1 className="mt-1 text-[17px] font-bold tracking-tight text-ink">
               Evaluate &amp; Calibration
             </h1>
           </div>
@@ -350,246 +332,366 @@ export function EvaluateView({
               tickHaptic(12);
               onOpenLibrary();
             }}
-            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-sa/40 bg-sa/10 px-2.5 text-[11px] font-bold text-sa transition hover:bg-sa/18 active:scale-[0.96]"
+            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-sa/40 bg-sa/10 px-3 text-xs font-bold text-sa transition hover:bg-sa/18 active:scale-[0.96]"
           >
             <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
             <span>Library ({libraryCount})</span>
           </button>
         </div>
-        <p className="mt-1 text-[12px] leading-snug text-ink-muted">
-          Adjust verified rungs, band levels, and benchmarks to recalibrate Phases 1–6.
+        <p className="mt-1 text-xs leading-snug text-ink-muted">
+          Track all 7 vertical skill ladders, prerequisite readiness, and local backups.
         </p>
       </section>
 
-      {/* 7-Skill Mastery Radar */}
-      <section className="rounded-2xl border border-border-dim bg-surface p-3.5">
-        <h2 className="mb-2 text-[14px] font-bold text-ink">7-Skill Mastery Radar</h2>
-        <SkillMasteryRadar skills={radarSkills} />
-      </section>
+      {/* 1. Visual Skill Tree for All 7 Skill Ladders */}
+      <section className="space-y-3 rounded-xl border border-border-dim bg-surface p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-ink">Visual Skill Tree</h2>
+          <span className="font-mono text-xs text-ink-dim">7 ladders · R0–R7</span>
+        </div>
 
-      {/* 12-Week Consistency Heatmap */}
-      <section className="rounded-2xl border border-border-dim bg-surface p-3.5">
-        <h2 className="mb-2 text-[14px] font-bold text-ink">12-Week Consistency</h2>
-        <ConsistencyHeatmap days={heatmapDays} streak={streak} />
-      </section>
+        {/* All 7 Skill Switcher Pills */}
+        <div className="flex flex-wrap gap-1.5">
+          {SKILL_LADDER_ORDER.map((skillId) => {
+            const ladder = SKILL_LADDERS[skillId];
+            const ev = profile.evaluations[skillId];
+            const curRung = ev?.currentRung ?? 0;
+            const readiness = evaluateReadiness(
+              skillId,
+              curRung,
+              ev?.maxHoldSec,
+              ev?.maxReps,
+              profile.benchmarks
+            );
+            const active = skillId === focusedSkillId;
+            const dotColor =
+              ladder.domain === 'sa'
+                ? 'bg-sa'
+                : ladder.domain === 'ba'
+                  ? 'bg-ba'
+                  : 'bg-gtg';
 
-      {/* Dynamic Phase 1 Calibration Preview (zero truncation) */}
-      {phase1Preview.length > 0 && (
-        <section className="rounded-2xl border border-sa/35 bg-surface p-3.5">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <h2 className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-sa">
-              Phase 1 · Calibrated Start
-            </h2>
-            <span className="font-mono text-[10px] text-ink-dim">
-              Focus: {SKILL_LADDERS[focusedSkillId].shortName}
-            </span>
-          </div>
-          <div className="space-y-1.5">
-            {phase1Preview.map((item) => (
+            return (
               <button
-                key={item.key}
+                key={skillId}
                 type="button"
-                onClick={() => onOpenExercise(item.exerciseId)}
-                className={`flex min-h-[46px] w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left transition active:scale-[0.98] ${
-                  item.highlight
-                    ? 'border-sa/50 bg-sa/10'
-                    : 'border-border-dim bg-canvas/80 hover:border-sa/40'
+                onClick={() => {
+                  tickHaptic(12);
+                  setFocusedSkillId(skillId);
+                }}
+                aria-pressed={active}
+                className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
+                  active
+                    ? ladder.domain === 'sa'
+                      ? 'border-sa bg-sa/16 text-sa'
+                      : ladder.domain === 'ba'
+                        ? 'border-ba bg-ba/16 text-ba'
+                        : 'border-gtg bg-gtg/16 text-gtg'
+                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
                 }`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="font-mono text-[9.5px] font-bold uppercase text-sa">
-                    {item.tag}
-                  </div>
-                  <div className="text-[12.5px] font-semibold leading-snug text-ink">
-                    {item.name}
-                  </div>
-                </div>
-                <span className="mt-0.5 shrink-0 font-mono text-[10.5px] font-bold text-ink-muted tabular-nums">
-                  {item.setsReps}
+                <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotColor}`} />
+                <span>{ladder.shortName}</span>
+                <span className="font-mono text-xs opacity-85 tabular-nums">
+                  R{curRung}
                 </span>
+                {readiness.readyToGraduate && (
+                  <span
+                    aria-label="Ready to graduate"
+                    className="h-2 w-2 rounded-full bg-done"
+                  />
+                )}
               </button>
-            ))}
-          </div>
-        </section>
-      )}
+            );
+          })}
+        </div>
 
-      {/* 7 Skill Ladder Selectors + Band Levels */}
-      <section className="space-y-2.5">
-        <h2 className="px-0.5 font-mono text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-          7 Skill Ladders (Rung 0–7)
-        </h2>
-
-        {SKILL_LADDER_ORDER.map((skillId) => {
-          const ladder = SKILL_LADDERS[skillId];
-          const evalData = profile.evaluations[skillId];
-          const currentRung = evalData?.currentRung ?? 0;
-          const rungInfo = getLadderRung(skillId, currentRung) ?? ladder.rungs[0];
-          const isIso = rungInfo.isIsometric;
-          const measuredVal = isIso ? evalData?.maxHoldSec ?? 0 : evalData?.maxReps ?? 0;
-          const hasBand = BAND_PROGRESSABLE_SKILLS.has(skillId);
-          const currentBand: BandLevel = bandLevels[skillId] ?? 'none';
-
-          const prilepin = calculatePrilepin(measuredVal, isIso, 'strength');
-          const readiness = evaluateReadiness(
-            skillId,
-            currentRung,
-            evalData?.maxHoldSec,
-            evalData?.maxReps,
-            profile.benchmarks
-          );
-
-          const accentBadge =
-            ladder.domain === 'sa'
-              ? 'border-sa/40 bg-sa/12 text-sa'
-              : ladder.domain === 'ba'
-                ? 'border-ba/40 bg-ba/12 text-ba'
-                : 'border-gtg/40 bg-gtg/12 text-gtg';
-
-          return (
-            <article
-              key={skillId}
-              className={`rounded-2xl border bg-surface p-3.5 transition ${
-                focusedSkillId === skillId ? 'border-sa/45' : 'border-border-dim'
-              }`}
+        {/* Focused Ladder Header */}
+        <div className="flex items-center justify-between gap-2 border-t border-border-dim pt-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-bold text-ink">{focusedLadder.name}</h3>
+            <span
+              className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold uppercase ${focusedDomainAccent.badge}`}
             >
-              <div className="flex items-center justify-between gap-2">
+              {focusedLadder.domain}
+            </span>
+          </div>
+          <span className="shrink-0 font-mono text-xs text-ink-dim tabular-nums">
+            Active: R{focusedRungNum}
+          </span>
+        </div>
+
+        {/* Connected Vertical Skill Path: Mastered -> Active -> Locked */}
+        <ol className="relative space-y-2.5">
+          {focusedLadder.rungs.map((rung, idx) => {
+            const status: 'mastered' | 'active' | 'locked' =
+              rung.rung < focusedRungNum
+                ? 'mastered'
+                : rung.rung === focusedRungNum
+                  ? 'active'
+                  : 'locked';
+            const isLast = idx === focusedLadder.rungs.length - 1;
+            const prereqs = getSkillPrerequisites(
+              focusedSkillId,
+              rung.rung,
+              profile
+            );
+            const strengthPrereqs = prereqs.filter((p) => p.kind === 'strength');
+            const mobilityPrereqs = prereqs.filter((p) => p.kind === 'mobility');
+
+            const isIso = rung.isIsometric;
+            const measuredVal = isIso
+              ? focusedEval?.maxHoldSec ?? 0
+              : focusedEval?.maxReps ?? 0;
+            const prilepin =
+              status === 'active'
+                ? calculatePrilepin(measuredVal, isIso, 'strength')
+                : null;
+            const readiness =
+              status === 'active'
+                ? evaluateReadiness(
+                    focusedSkillId,
+                    rung.rung,
+                    focusedEval?.maxHoldSec,
+                    focusedEval?.maxReps,
+                    profile.benchmarks
+                  )
+                : null;
+
+            return (
+              <li key={rung.exerciseId} className="relative pl-10">
+                {/* Vertical connector line */}
+                {!isLast && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute bottom-[-12px] left-[13px] top-8 w-[2px] ${
+                      status === 'mastered'
+                        ? 'bg-done/60'
+                        : status === 'active'
+                          ? focusedDomainAccent.rail
+                          : 'bg-border-dim'
+                    }`}
+                  />
+                )}
+
+                {/* Status Node */}
                 <button
                   type="button"
-                  onClick={() => setFocusedSkillId(skillId)}
-                  className="flex min-h-[44px] min-w-0 flex-1 flex-wrap items-center gap-1.5 text-left"
+                  onClick={() => {
+                    tickHaptic(12);
+                    onUpdateEvaluation(focusedSkillId, { currentRung: rung.rung });
+                  }}
+                  aria-label={`Set ${focusedLadder.shortName} active rung to R${rung.rung}: ${rung.label}`}
+                  className={`absolute left-0 top-2.5 flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-[0.94] ${
+                    status === 'mastered'
+                      ? 'border-done bg-done/20 text-done'
+                      : status === 'active'
+                        ? focusedDomainAccent.node
+                        : 'border-border-dim bg-canvas text-ink-dim'
+                  }`}
                 >
-                  <h3 className="text-[14.5px] font-bold text-ink">{ladder.name}</h3>
-                  <span
-                    className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase ${accentBadge}`}
-                  >
-                    {ladder.domain}
-                  </span>
-                  {readiness.readyToGraduate && (
-                    <span className="rounded border border-done/50 bg-done/15 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-done">
-                      Ready
-                    </span>
+                  {status === 'mastered' ? (
+                    <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                  ) : status === 'active' ? (
+                    <span className="font-mono text-xs font-bold">{rung.rung}</span>
+                  ) : (
+                    <Lock className="h-3 w-3" strokeWidth={2.2} />
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenExercise(rungInfo.exerciseId)}
-                  aria-label={`Preview ${rungInfo.label}`}
-                  className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border-dim bg-canvas/85 text-ink-muted transition hover:text-ink active:scale-[0.95]"
-                >
-                  <Eye className="h-4 w-4" strokeWidth={2} />
-                </button>
-              </div>
 
-              {/* Interactive Rung 0-7 Tap Pills (40px height, crisp on 360px) */}
-              <div className="mt-2 grid grid-cols-8 gap-1">
-                {ladder.rungs.map((r) => {
-                  const selected = r.rung === currentRung;
-                  return (
+                {/* Rung Card */}
+                <div
+                  className={`rounded-xl border p-3 transition ${
+                    status === 'active'
+                      ? `${focusedDomainAccent.border} bg-surface-raised/85`
+                      : status === 'mastered'
+                        ? 'border-done/35 bg-done/[0.04]'
+                        : 'border-border-dim bg-canvas/65'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
                     <button
-                      key={r.rung}
                       type="button"
                       onClick={() => {
                         tickHaptic(12);
-                        setFocusedSkillId(skillId);
-                        onUpdateEvaluation(skillId, { currentRung: r.rung });
+                        onUpdateEvaluation(focusedSkillId, { currentRung: rung.rung });
                       }}
-                      aria-pressed={selected}
-                      aria-label={`${ladder.shortName} rung ${r.rung}: ${r.label}`}
-                      className={`flex h-10 items-center justify-center rounded-lg border font-mono text-[11.5px] font-bold tabular-nums transition active:scale-[0.94] ${
-                        selected
-                          ? ladder.domain === 'sa'
-                            ? 'border-sa bg-sa/20 text-sa'
-                            : ladder.domain === 'ba'
-                              ? 'border-ba bg-ba/20 text-ba'
-                              : 'border-gtg bg-gtg/20 text-gtg'
-                          : 'border-border-dim bg-canvas/80 text-ink-dim hover:text-ink'
-                      }`}
+                      className="min-h-[44px] min-w-0 flex-1 text-left transition active:opacity-80"
                     >
-                      {r.rung}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="mt-2 flex items-start justify-between gap-2 text-[11.5px]">
-                <span className="font-semibold leading-snug text-ink">
-                  R{rungInfo.rung} · {rungInfo.label}
-                </span>
-                <span
-                  className={`shrink-0 font-mono text-[10.5px] font-bold tabular-nums ${
-                    readiness.readyToGraduate ? 'text-done' : 'text-ink-muted'
-                  }`}
-                >
-                  {readiness.progressPct}%
-                </span>
-              </div>
-
-              <div className="mt-2 grid grid-cols-[120px_1fr] items-end gap-2.5">
-                <NumberField
-                  id={`eval-${skillId}-val`}
-                  label={isIso ? 'Max Hold' : 'Max Reps'}
-                  unit={isIso ? 'sec' : 'reps'}
-                  value={isIso ? evalData?.maxHoldSec : evalData?.maxReps}
-                  onChange={(val) => {
-                    setFocusedSkillId(skillId);
-                    onUpdateEvaluation(
-                      skillId,
-                      isIso ? { maxHoldSec: val } : { maxReps: val }
-                    );
-                  }}
-                />
-                <div className="min-h-[44px] rounded-xl border border-border-dim bg-canvas/75 px-2.5 py-1.5">
-                  <div className="font-mono text-[9.5px] uppercase tracking-wider text-ink-dim">
-                    Prilepin Strength
-                  </div>
-                  <div className="font-mono text-[11.5px] font-bold leading-snug text-ink tabular-nums">
-                    {prilepin.label} · {prilepin.restCue}
-                  </div>
-                </div>
-              </div>
-
-              {/* Band Level Selector */}
-              {hasBand && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border-dim pt-2.5">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
-                    Band Level
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {BAND_LEVEL_OPTIONS.map((opt) => {
-                      const active = currentBand === opt.level;
-                      return (
-                        <button
-                          key={opt.level}
-                          type="button"
-                          onClick={() => {
-                            tickHaptic(12);
-                            setFocusedSkillId(skillId);
-                            onChangeBandLevel(skillId, opt.level);
-                          }}
-                          aria-pressed={active}
-                          className={`min-h-[38px] rounded-lg border px-2 font-mono text-[10px] font-bold transition active:scale-[0.95] ${
-                            active
-                              ? 'border-gtg/60 bg-gtg/18 text-gtg'
-                              : 'border-border-dim bg-canvas/75 text-ink-dim hover:text-ink'
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none ${
+                            status === 'mastered'
+                              ? 'border-done/45 bg-done/15 text-done'
+                              : status === 'active'
+                                ? focusedDomainAccent.badge
+                                : 'border-border-dim bg-surface text-ink-dim'
                           }`}
                         >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+                          {status === 'mastered'
+                            ? 'Mastered'
+                            : status === 'active'
+                              ? 'Active'
+                              : 'Locked'}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-ink-dim tabular-nums">
+                          R{rung.rung}
+                        </span>
+                        {readiness?.readyToGraduate && (
+                          <span className="rounded border border-done/50 bg-done/15 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-done">
+                            Ready
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-sm font-bold leading-snug text-ink">
+                        {rung.label}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenExercise(rung.exerciseId)}
+                      aria-label={`Preview ${rung.label}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border-dim bg-canvas/85 text-ink-muted transition hover:text-ink active:scale-[0.95]"
+                    >
+                      <Eye className="h-4 w-4" strokeWidth={2} />
+                    </button>
                   </div>
+
+                  {/* Separate Strength & Mobility Prerequisite Chips */}
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {strengthPrereqs.map((chip) => (
+                      <span
+                        key={`${rung.rung}-s-${chip.label}`}
+                        title={chip.detail}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold ${
+                          chip.met
+                            ? 'border-done/45 bg-done/12 text-done'
+                            : 'border-sa/35 bg-sa/10 text-sa'
+                        }`}
+                      >
+                        <span className="font-mono uppercase opacity-80">Str:</span>
+                        <span>{chip.label}</span>
+                        {chip.met && <Check className="h-3 w-3 shrink-0" strokeWidth={2.8} />}
+                      </span>
+                    ))}
+                    {mobilityPrereqs.map((chip) => (
+                      <span
+                        key={`${rung.rung}-m-${chip.label}`}
+                        title={chip.detail}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-semibold ${
+                          chip.met
+                            ? 'border-done/45 bg-done/12 text-done'
+                            : 'border-gtg/35 bg-gtg/10 text-gtg'
+                        }`}
+                      >
+                        <span className="font-mono uppercase opacity-80">Mob:</span>
+                        <span>{chip.label}</span>
+                        {chip.met && <Check className="h-3 w-3 shrink-0" strokeWidth={2.8} />}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Explicit single-line graduation rule */}
+                  <p className="mt-2 line-clamp-1 font-mono text-xs text-ink-muted">
+                    Gate: {rung.graduationTarget}
+                  </p>
+
+                  {/* Active Rung Calibration Controls */}
+                  {status === 'active' && prilepin && readiness && (
+                    <div className="mt-3 space-y-2.5 border-t border-border-dim pt-2.5">
+                      <div className="grid grid-cols-1 gap-2">
+                        <NumberField
+                          id={`eval-${focusedSkillId}-val`}
+                          label={isIso ? 'Max Hold' : 'Max Reps'}
+                          unit={isIso ? 'sec' : 'reps'}
+                          value={isIso ? focusedEval?.maxHoldSec : focusedEval?.maxReps}
+                          onChange={(val) =>
+                            onUpdateEvaluation(
+                              focusedSkillId,
+                              isIso ? { maxHoldSec: val } : { maxReps: val }
+                            )
+                          }
+                        />
+                        <div className="min-h-[44px] rounded-xl border border-border-dim bg-canvas/75 px-3 py-2">
+                          <div className="flex items-center justify-between gap-1 font-mono text-xs text-ink-dim">
+                            <span>Prilepin Strength</span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                readiness.readyToGraduate ? 'text-done' : 'text-ink-muted'
+                              }`}
+                            >
+                              {readiness.progressPct}%
+                            </span>
+                          </div>
+                          <div className="font-mono text-xs font-bold leading-snug text-ink tabular-nums">
+                            {prilepin.label} · {prilepin.restCue}
+                          </div>
+                        </div>
+                      </div>
+
+                      {focusedHasBand && (
+                        <div className="space-y-1.5">
+                          <span className="block font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                            Band Level
+                          </span>
+                          <div className="grid grid-cols-4 gap-1">
+                            {BAND_LEVEL_OPTIONS.map((opt) => {
+                              const active = focusedBand === opt.level;
+                              return (
+                                <button
+                                  key={opt.level}
+                                  type="button"
+                                  onClick={() => {
+                                    tickHaptic(12);
+                                    onChangeBandLevel(focusedSkillId, opt.level);
+                                  }}
+                                  aria-pressed={active}
+                                  className={`min-h-[44px] rounded-lg border px-1.5 font-mono text-xs font-bold transition active:scale-[0.95] ${
+                                    active
+                                      ? 'border-gtg/60 bg-gtg/18 text-gtg'
+                                      : 'border-border-dim bg-canvas/75 text-ink-dim hover:text-ink'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {readiness.readyToGraduate &&
+                        rung.rung < 7 &&
+                        onGraduateSkill && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onGraduateSkill(focusedSkillId, rung.rung + 1);
+                            }}
+                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/55 bg-done/16 px-3 text-xs font-bold text-done transition hover:bg-done/24 active:scale-[0.98]"
+                          >
+                            <span>
+                              Graduate {focusedLadder.shortName} → R{rung.rung + 1}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.4} />
+                          </button>
+                        )}
+                    </div>
+                  )}
                 </div>
-              )}
-            </article>
-          );
-        })}
+              </li>
+            );
+          })}
+        </ol>
       </section>
 
-      {/* Core Strength Benchmarks */}
-      <section className="rounded-2xl border border-border-dim bg-surface p-3.5">
+      {/* Core Strength Benchmarks & Readiness Flags */}
+      <section className="rounded-xl border border-border-dim bg-surface p-3.5">
         <div className="mb-3 flex items-center gap-2">
           <Gauge className="h-4 w-4 text-ba" strokeWidth={2} />
-          <h2 className="text-[14px] font-bold text-ink">Core Strength Benchmarks</h2>
+          <h2 className="text-sm font-bold text-ink">Core Strength Benchmarks</h2>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
@@ -691,19 +793,21 @@ export function EvaluateView({
             label="Hamstrings Flexible"
             checked={Boolean(b.hamstringsFlexible)}
             tone="positive"
-            onToggle={() => onUpdateBenchmarks({ hamstringsFlexible: !b.hamstringsFlexible })}
+            onToggle={() =>
+              onUpdateBenchmarks({ hamstringsFlexible: !b.hamstringsFlexible })
+            }
           />
         </div>
       </section>
 
-      {/* Prilepin Isometric Reference Calculator (seeded from eval!) */}
-      <section className="rounded-2xl border border-sa/30 bg-surface p-3.5">
+      {/* 2. Prilepin Reference Calculator */}
+      <section className="rounded-xl border border-sa/30 bg-surface p-3.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-sa" strokeWidth={2} />
-            <h2 className="text-[14px] font-bold text-ink">Prilepin Iso Reference</h2>
+            <h2 className="text-sm font-bold text-ink">Prilepin Iso Reference</h2>
           </div>
-          <span className="font-mono text-[11px] font-bold text-sa tabular-nums">
+          <span className="font-mono text-xs font-bold text-sa tabular-nums">
             Max {prilepinMaxSec}s
           </span>
         </div>
@@ -728,49 +832,50 @@ export function EvaluateView({
             aria-label="Max isometric hold seconds input"
             onChange={(e) => {
               const v = Number(e.target.value);
-              if (Number.isFinite(v) && v >= 1 && v <= 90) setPrilepinMaxSec(Math.round(v));
+              if (Number.isFinite(v) && v >= 1 && v <= 90)
+                setPrilepinMaxSec(Math.round(v));
             }}
-            className="min-h-[44px] w-16 rounded-lg border border-border-dim bg-canvas px-2 text-center font-mono text-[13px] font-bold text-ink tabular-nums outline-none focus:border-sa"
+            className="min-h-[44px] w-16 rounded-lg border border-border-dim bg-canvas px-2 text-center font-mono text-sm font-bold text-ink tabular-nums outline-none focus:border-sa"
           />
         </div>
 
         <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl border border-border-dim bg-canvas/80 p-2.5 text-center">
           <div>
-            <div className="font-mono text-[9.5px] uppercase text-ink-dim">Target Hold</div>
-            <div className="mt-0.5 font-mono text-[14px] font-bold text-sa tabular-nums">
+            <div className="font-mono text-xs uppercase text-ink-dim">Hold</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-sa tabular-nums">
               {prilepinRef.perSetTarget}s
             </div>
-            <div className="font-mono text-[9.5px] text-ink-dim tabular-nums">
+            <div className="font-mono text-xs text-ink-dim tabular-nums">
               {Math.round(prilepinRef.targetPct * 100)}%
             </div>
           </div>
           <div className="border-x border-border-dim">
-            <div className="font-mono text-[9.5px] uppercase text-ink-dim">Sets × Hold</div>
-            <div className="mt-0.5 font-mono text-[14px] font-bold text-ink tabular-nums">
+            <div className="font-mono text-xs uppercase text-ink-dim">Sets</div>
+            <div className="mt-0.5 font-mono text-sm font-bold text-ink tabular-nums">
               {prilepinRef.sets} × {prilepinRef.perSetTarget}s
             </div>
-            <div className="font-mono text-[9.5px] text-ink-dim tabular-nums">
-              Vol {prilepinRef.totalVolume}s
+            <div className="font-mono text-xs text-ink-dim tabular-nums">
+              {prilepinRef.totalVolume}s
             </div>
           </div>
           <div>
-            <div className="font-mono text-[9.5px] uppercase text-ink-dim">Rest Cue</div>
-            <div className="mt-0.5 font-mono text-[11px] font-bold text-ink-muted">
+            <div className="font-mono text-xs uppercase text-ink-dim">Rest</div>
+            <div className="mt-0.5 font-mono text-xs font-bold text-ink-muted">
               {prilepinRef.restCue}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Local Data Backup + Optional Android PWA Install */}
-      <section className="space-y-2.5 rounded-2xl border border-border-dim bg-surface p-3.5">
+      {/* 3. Local Data Backup + Optional Android PWA Install */}
+      <section className="space-y-2.5 rounded-xl border border-border-dim bg-surface p-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <HardDrive className="h-4 w-4 text-done" strokeWidth={2} />
-            <h2 className="text-[14px] font-bold text-ink">Local Data Backup</h2>
+            <h2 className="text-sm font-bold text-ink">Local Data Backup</h2>
           </div>
           {lastExportedAt && (
-            <span className="font-mono text-[10px] text-ink-dim">
+            <span className="font-mono text-xs text-ink-dim">
               {(() => {
                 const d = new Date(lastExportedAt);
                 return Number.isNaN(d.getTime()) ? '' : `Saved ${formatShortDate(d)}`;
@@ -786,7 +891,7 @@ export function EvaluateView({
               tickHaptic(12);
               onInstallApp();
             }}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sa/50 bg-sa/14 px-3 text-[12.5px] font-bold text-sa transition hover:bg-sa/22 active:scale-[0.98]"
+            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sa/50 bg-sa/14 px-3 text-xs font-bold text-sa transition hover:bg-sa/22 active:scale-[0.98]"
           >
             <Smartphone className="h-4 w-4 shrink-0" strokeWidth={2.2} />
             <span>Install Calisthenics OS App</span>
@@ -797,7 +902,7 @@ export function EvaluateView({
           <button
             type="button"
             onClick={handleExport}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-[12px] font-semibold text-ink transition hover:border-sa/50 active:scale-[0.98]"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/50 active:scale-[0.98]"
           >
             <Download className="h-4 w-4 text-sa" strokeWidth={2} />
             <span>Export JSON</span>
@@ -806,7 +911,7 @@ export function EvaluateView({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-[12px] font-semibold text-ink transition hover:border-sa/50 active:scale-[0.98]"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/50 active:scale-[0.98]"
           >
             <Upload className="h-4 w-4 text-ink-muted" strokeWidth={2} />
             <span>Import JSON</span>
@@ -823,7 +928,7 @@ export function EvaluateView({
         {feedback && (
           <div
             role="status"
-            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px] font-medium ${
+            className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium ${
               feedback.kind === 'ok'
                 ? 'border-done/40 bg-done/10 text-done'
                 : 'border-ba/45 bg-ba/10 text-ba'
@@ -844,14 +949,14 @@ export function EvaluateView({
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-[12px] font-semibold text-ink-muted active:scale-[0.98]"
+                className="flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-xs font-semibold text-ink-muted active:scale-[0.98]"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleReset}
-                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-ba px-4 text-[12px] font-bold text-canvas active:scale-[0.98]"
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-ba px-4 text-xs font-bold text-canvas active:scale-[0.98]"
               >
                 <RotateCcw className="h-4 w-4" strokeWidth={2.2} />
                 <span>Tap again to reset</span>
@@ -861,13 +966,53 @@ export function EvaluateView({
             <button
               type="button"
               onClick={handleReset}
-              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-canvas/75 px-4 text-[12px] font-semibold text-ink-muted transition hover:border-ba/50 hover:text-ba active:scale-[0.98]"
+              className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-canvas/75 px-4 text-xs font-semibold text-ink-muted transition hover:border-ba/50 hover:text-ba active:scale-[0.98]"
             >
               <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
               <span>Reset to Defaults</span>
             </button>
           )}
         </div>
+      </section>
+
+      {/* 4. Collapsed "Optional Stats" Accordion (Heatmap + Skill Radar, default closed) */}
+      <section className="overflow-hidden rounded-xl border border-border-dim bg-surface">
+        <button
+          type="button"
+          onClick={() => {
+            tickHaptic(12);
+            setOptionalStatsOpen((prev) => !prev);
+          }}
+          aria-expanded={optionalStatsOpen}
+          className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-surface-raised"
+        >
+          <span className="text-sm font-bold text-ink">Optional Stats</span>
+          <span className="flex items-center gap-2 text-xs text-ink-dim">
+            <span>Radar &amp; Heatmap</span>
+            {optionalStatsOpen ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-ink-muted" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted" />
+            )}
+          </span>
+        </button>
+
+        {optionalStatsOpen && (
+          <div className="space-y-4 border-t border-border-dim bg-canvas/55 p-3.5">
+            <div>
+              <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">
+                7-Skill Mastery Radar
+              </h3>
+              <SkillMasteryRadar skills={radarSkills} />
+            </div>
+            <div className="border-t border-border-dim pt-3.5">
+              <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">
+                12-Week Consistency
+              </h3>
+              <ConsistencyHeatmap days={heatmapDays} streak={streak} />
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
