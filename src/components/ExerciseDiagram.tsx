@@ -1,4 +1,5 @@
-import { Fragment, useId, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Pause, Play } from 'lucide-react';
 import type {
   DiagramFrame,
   DiagramProps,
@@ -24,6 +25,7 @@ export interface ExerciseDiagramProps {
   spec: ExerciseDiagramSpec;
   accent?: DiagramAccent;
   compact?: boolean;
+  interactive?: boolean;
   className?: string;
 }
 
@@ -58,6 +60,43 @@ function resolveArrowColor(color: string | undefined, fallback: string): string 
     return fallback;
   }
   return ARROW_NAMED_COLORS[color] ?? color;
+}
+
+function lerpPoint(a: Point, b: Point, t: number): Point {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+  };
+}
+
+function lerpOptionalPoint(
+  a: Point | undefined,
+  b: Point | undefined,
+  t: number
+): Point | undefined {
+  if (a && b) return lerpPoint(a, b, t);
+  if (a) return a;
+  if (b) return b;
+  return undefined;
+}
+
+function lerpJoints(a: PoseJoints, b: PoseJoints, t: number): PoseJoints {
+  return {
+    head: lerpPoint(a.head, b.head, t),
+    neck: lerpPoint(a.neck, b.neck, t),
+    shoulder: lerpPoint(a.shoulder, b.shoulder, t),
+    elbow: lerpPoint(a.elbow, b.elbow, t),
+    wrist: lerpPoint(a.wrist, b.wrist, t),
+    hip: lerpPoint(a.hip, b.hip, t),
+    knee: lerpPoint(a.knee, b.knee, t),
+    ankle: lerpPoint(a.ankle, b.ankle, t),
+    backShoulder: lerpOptionalPoint(a.backShoulder, b.backShoulder, t),
+    backElbow: lerpOptionalPoint(a.backElbow, b.backElbow, t),
+    backWrist: lerpOptionalPoint(a.backWrist, b.backWrist, t),
+    backHip: lerpOptionalPoint(a.backHip, b.backHip, t),
+    backKnee: lerpOptionalPoint(a.backKnee, b.backKnee, t),
+    backAnkle: lerpOptionalPoint(a.backAnkle, b.backAnkle, t),
+  };
 }
 
 function renderBlueprintGrid() {
@@ -189,12 +228,83 @@ function renderDumbbell(center: Point, key: string, dimmed?: boolean) {
   );
 }
 
+function renderRingHandle(
+  anchorX: number,
+  anchorY: number,
+  wrist: Point,
+  key: string,
+  dimmed?: boolean
+) {
+  return (
+    <g key={key} opacity={dimmed ? 0.55 : 1}>
+      <line
+        x1={anchorX}
+        y1={anchorY}
+        x2={wrist.x}
+        y2={wrist.y - 4.2}
+        stroke="#64748B"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <circle
+        cx={wrist.x}
+        cy={wrist.y}
+        r={4.2}
+        fill="none"
+        stroke="#CBD5E1"
+        strokeWidth="1.7"
+      />
+      <circle
+        cx={anchorX}
+        cy={anchorY}
+        r={1.5}
+        fill="#475569"
+      />
+    </g>
+  );
+}
+
 function renderProps(props: DiagramProps | undefined, groundY: number, joints: PoseJoints) {
   if (!props) {
     return null;
   }
 
   const elements: ReactNode[] = [];
+
+  if (props.comPlumb) {
+    const plumbX =
+      typeof props.comPlumb === 'object' && props.comPlumb.x !== undefined
+        ? props.comPlumb.x
+        : joints.wrist.x;
+    elements.push(
+      <g key="com-plumb" opacity="0.55" aria-hidden="true">
+        <line
+          x1={plumbX}
+          y1={10}
+          x2={plumbX}
+          y2={groundY}
+          stroke="#94A3B8"
+          strokeWidth="0.9"
+          strokeDasharray="2.5 2.5"
+        />
+        <polygon
+          points={`${plumbX},${groundY - 2.6} ${plumbX + 2.2},${groundY} ${plumbX},${groundY + 2.6} ${plumbX - 2.2},${groundY}`}
+          fill="#94A3B8"
+        />
+        <text
+          x={plumbX}
+          y={Math.min(VIEW_H - 3, groundY + 10)}
+          fill="#94A3B8"
+          fontSize="5.8"
+          fontWeight="700"
+          textAnchor="middle"
+          letterSpacing="0.4"
+        >
+          COM
+        </text>
+      </g>
+    );
+  }
 
   if (props.wall === 'left' || props.wall === 'right') {
     const isLeft = props.wall === 'left';
@@ -367,6 +477,28 @@ function renderProps(props: DiagramProps | undefined, groundY: number, joints: P
     );
   }
 
+  if (props.rings) {
+    const anchorY = props.rings.anchorY ?? 6;
+    const frontAnchorX = props.rings.strapX ?? joints.wrist.x;
+    const backAnchorX =
+      props.rings.rightStrapX ?? (joints.backWrist ? joints.backWrist.x : undefined);
+
+    if (joints.backWrist) {
+      elements.push(
+        renderRingHandle(
+          backAnchorX ?? joints.backWrist.x,
+          anchorY,
+          joints.backWrist,
+          'ring-back',
+          true
+        )
+      );
+    }
+    elements.push(
+      renderRingHandle(frontAnchorX, anchorY, joints.wrist, 'ring-front')
+    );
+  }
+
   if (props.parallettes) {
     if (props.parallettes === true) {
       elements.push(renderParalletteHandle(joints.wrist.x, groundY, 'pl-front'));
@@ -379,6 +511,97 @@ function renderProps(props: DiagramProps | undefined, groundY: number, joints: P
         elements.push(renderParalletteHandle(props.parallettes.rightX, groundY, 'pl-right'));
       }
     }
+  }
+
+  if (props.band) {
+    const { anchor, style = 'pull' } = props.band;
+    const target =
+      props.band.target ??
+      (style === 'pull' || style === 'push' ? joints.wrist : joints.hip);
+    const bandColor = style === 'push' || style === 'lateral' ? '#EAB308' : '#A855F7';
+    const dx = target.x - anchor.x;
+    const dy = target.y - anchor.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * 2.2;
+    const ny = (dx / len) * 2.2;
+
+    elements.push(
+      <g key="band" aria-hidden="true">
+        <line
+          x1={anchor.x + nx}
+          y1={anchor.y + ny}
+          x2={target.x + nx}
+          y2={target.y + ny}
+          stroke={bandColor}
+          strokeWidth="1.6"
+          strokeDasharray="3 2"
+          strokeLinecap="round"
+          opacity="0.9"
+        />
+        <line
+          x1={anchor.x - nx}
+          y1={anchor.y - ny}
+          x2={target.x - nx}
+          y2={target.y - ny}
+          stroke={bandColor}
+          strokeWidth="1.1"
+          strokeDasharray="3 2"
+          strokeLinecap="round"
+          opacity="0.55"
+        />
+        <circle cx={anchor.x} cy={anchor.y} r={2.2} fill="#1E2530" stroke={bandColor} strokeWidth="1.2" />
+        <circle cx={target.x} cy={target.y} r={1.8} fill={bandColor} opacity="0.85" />
+      </g>
+    );
+  }
+
+  if (props.weightBelt) {
+    const plateY = Math.min(groundY - 9, joints.hip.y + 8);
+    const kg = typeof props.weightBelt === 'object' ? props.weightBelt.kg : undefined;
+    elements.push(
+      <g key="weight-belt" aria-hidden="true">
+        <line
+          x1={joints.hip.x - 4}
+          y1={joints.hip.y}
+          x2={joints.hip.x + 4}
+          y2={joints.hip.y}
+          stroke="#F97316"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <line
+          x1={joints.hip.x}
+          y1={joints.hip.y}
+          x2={joints.hip.x}
+          y2={plateY}
+          stroke="#94A3B8"
+          strokeWidth="1.2"
+          strokeDasharray="2 1.5"
+        />
+        <rect
+          x={joints.hip.x - 5}
+          y={plateY}
+          width={10}
+          height={8}
+          rx={1.5}
+          fill="#1E2530"
+          stroke="#F97316"
+          strokeWidth="1.2"
+        />
+        {kg !== undefined && (
+          <text
+            x={joints.hip.x}
+            y={plateY + 5.8}
+            fill="#F1F5F9"
+            fontSize="4.8"
+            fontWeight="700"
+            textAnchor="middle"
+          >
+            {kg}
+          </text>
+        )}
+      </g>
+    );
   }
 
   if (props.dumbbell) {
@@ -431,7 +654,7 @@ function renderArrows(
             x={midX}
             y={midY - 4}
             fill={color}
-            fontSize="7"
+            fontSize="6.8"
             fontWeight="700"
             textAnchor="middle"
             style={{ paintOrder: 'stroke', stroke: '#0B0E14', strokeWidth: 2.5 }}
@@ -444,9 +667,56 @@ function renderArrows(
   });
 }
 
+function renderAnnotations(annotations: DiagramProps['annotations']) {
+  if (!annotations || annotations.length === 0) {
+    return null;
+  }
+
+  return annotations.map((ann, idx) => (
+    <text
+      key={`ann-${idx}`}
+      x={ann.x}
+      y={ann.y}
+      fill={resolveArrowColor(ann.color, '#CBD5E1')}
+      fontSize="6.8"
+      fontWeight="700"
+      textAnchor="middle"
+      style={{ paintOrder: 'stroke', stroke: '#0B0E14', strokeWidth: 2.6 }}
+      aria-hidden="true"
+    >
+      {ann.text}
+    </text>
+  ));
+}
+
+function renderFootSegment(
+  ankle: Point,
+  angleDeg: number,
+  color: string,
+  dimmed?: boolean
+) {
+  const rad = (angleDeg * Math.PI) / 180;
+  const toeX = ankle.x + Math.cos(rad) * 8.5;
+  const toeY = ankle.y + Math.sin(rad) * 8.5;
+  return (
+    <line
+      x1={ankle.x}
+      y1={ankle.y}
+      x2={toeX}
+      y2={toeY}
+      stroke={color}
+      strokeWidth={dimmed ? 2.4 : 3}
+      strokeLinecap="round"
+      opacity={dimmed ? 0.55 : 1}
+    />
+  );
+}
+
 function renderSkeleton(
   frame: DiagramFrame,
-  accentHex: string
+  accentHex: string,
+  footSpec: DiagramProps['foot'] | undefined,
+  animateHighlights: boolean
 ) {
   const j = frame.joints;
   const highlights = new Set(frame.highlightJoints ?? []);
@@ -508,6 +778,9 @@ function renderSkeleton(
         )}
       </g>
 
+      {footSpec && j.backAnkle && footSpec.backAngleDeg !== undefined &&
+        renderFootSegment(j.backAnkle, footSpec.backAngleDeg, accentHex, true)}
+
       {backDots.map((pt, i) => (
         <circle
           key={`bd-${i}`}
@@ -545,7 +818,10 @@ function renderSkeleton(
         />
       </g>
 
-      {/* Optional highlight rings */}
+      {footSpec && footSpec.angleDeg !== undefined &&
+        renderFootSegment(j.ankle, footSpec.angleDeg, accentHex)}
+
+      {/* Optional highlight rings (subtle pulse respecting reduced motion) */}
       {Array.from(highlights).map((key) => {
         const pt = j[key];
         if (!pt) {
@@ -556,12 +832,13 @@ function renderSkeleton(
             key={`hl-${key}`}
             cx={pt.x}
             cy={pt.y}
-            r={key === 'head' ? 8.5 : 5}
+            r={key === 'head' ? 8.5 : 5.2}
             fill={accentHex}
             fillOpacity="0.2"
             stroke={accentHex}
             strokeWidth="1.2"
             strokeOpacity="0.85"
+            className={animateHighlights ? 'animate-pulse motion-reduce:animate-none' : undefined}
           />
         );
       })}
@@ -605,6 +882,8 @@ interface FramePanelProps {
   accentHex: string;
   markerPrefix: string;
   compact: boolean;
+  showArrows?: boolean;
+  animateHighlights?: boolean;
 }
 
 function FramePanel({
@@ -614,9 +893,11 @@ function FramePanel({
   accentHex,
   markerPrefix,
   compact,
+  showArrows = true,
+  animateHighlights = true,
 }: FramePanelProps) {
   const label = frame.label ?? defaultLabel;
-  const arrows = frame.arrows ?? [];
+  const arrows = showArrows ? frame.arrows ?? [] : [];
 
   return (
     <div className="overflow-hidden rounded-lg border border-border-dim bg-[#0B0E14]">
@@ -688,8 +969,9 @@ function FramePanel({
         />
 
         {renderProps(spec.props, spec.groundY, frame.joints)}
-        {renderSkeleton(frame, accentHex)}
-        {renderArrows(frame.arrows, markerPrefix, accentHex)}
+        {renderSkeleton(frame, accentHex, spec.props?.foot, animateHighlights)}
+        {showArrows && renderArrows(frame.arrows, markerPrefix, accentHex)}
+        {renderAnnotations(spec.props?.annotations)}
       </svg>
     </div>
   );
@@ -699,44 +981,187 @@ export function ExerciseDiagram({
   spec,
   accent = 'sa',
   compact = false,
+  interactive = false,
   className = '',
 }: ExerciseDiagramProps) {
   const reactId = useId();
   const safeId = reactId.replace(/[^a-zA-Z0-9_-]/g, '');
   const accentHex = ACCENT_HEX[accent];
 
+  const [viewMode, setViewMode] = useState<'dual' | 'animate'>('dual');
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [blend, setBlend] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  const phaseStartRef = useRef<number>(0);
+
+  useEffect(() => {
+    setViewMode('dual');
+    setIsPlaying(false);
+    setBlend(0);
+  }, [spec]);
+
+  useEffect(() => {
+    if (viewMode !== 'animate' || !isPlaying) {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+
+    const cycleMs = 2400;
+    phaseStartRef.current = performance.now() - Math.acos(1 - 2 * Math.max(0, Math.min(1, blend))) * (cycleMs / (2 * Math.PI));
+
+    const step = (now: number) => {
+      const elapsed = now - phaseStartRef.current;
+      const angle = ((elapsed % cycleMs) / cycleMs) * Math.PI * 2;
+      const smooth = 0.5 - 0.5 * Math.cos(angle);
+      setBlend(smooth);
+      rafRef.current = window.requestAnimationFrame(step);
+    };
+
+    rafRef.current = window.requestAnimationFrame(step);
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [viewMode, isPlaying]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const frame0Label = spec.frames[0].label ?? 'Start';
+  const frame1Label = spec.frames[1].label ?? 'Hold';
+  const interpolatedFrame: DiagramFrame = {
+    label: blend < 0.35 ? frame0Label : blend > 0.65 ? frame1Label : `${frame0Label} → ${frame1Label}`,
+    joints: lerpJoints(spec.frames[0].joints, spec.frames[1].joints, blend),
+    highlightJoints:
+      blend < 0.5 ? spec.frames[0].highlightJoints : spec.frames[1].highlightJoints,
+  };
+
   return (
-    <div
-      className={`relative grid grid-cols-2 items-stretch ${
-        compact ? 'gap-1.5' : 'gap-2'
-      } ${className}`}
-    >
-      <FramePanel
-        frame={spec.frames[0]}
-        defaultLabel="Start"
-        spec={spec}
-        accentHex={accentHex}
-        markerPrefix={`ed-${safeId}-f0`}
-        compact={compact}
-      />
+    <div className={className}>
+      {interactive && (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="inline-flex rounded-lg border border-border-dim bg-canvas p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('dual');
+                setIsPlaying(false);
+              }}
+              aria-pressed={viewMode === 'dual'}
+              className={`min-h-[32px] rounded-md px-2.5 font-mono text-[10.5px] font-bold uppercase tracking-wide transition ${
+                viewMode === 'dual'
+                  ? 'bg-surface-raised text-ink'
+                  : 'text-ink-dim hover:text-ink-muted'
+              }`}
+            >
+              Dual
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('animate')}
+              aria-pressed={viewMode === 'animate'}
+              className={`min-h-[32px] rounded-md px-2.5 font-mono text-[10.5px] font-bold uppercase tracking-wide transition ${
+                viewMode === 'animate'
+                  ? 'bg-surface-raised text-ink'
+                  : 'text-ink-dim hover:text-ink-muted'
+              }`}
+            >
+              Animate
+            </button>
+          </div>
 
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none absolute left-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-[11px] font-bold text-ink-muted shadow-sm ${
-          compact ? 'top-[calc(50%+8px)]' : 'top-[calc(50%+11px)]'
-        }`}
-      >
-        →
-      </span>
+          {viewMode === 'animate' && (
+            <button
+              type="button"
+              onClick={() => setIsPlaying((prev) => !prev)}
+              aria-label={isPlaying ? 'Pause pose animation' : 'Play pose animation'}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-border-dim bg-surface-raised px-2.5 font-mono text-[10.5px] font-bold uppercase tracking-wide text-ink transition active:scale-[0.96]"
+            >
+              {isPlaying ? (
+                <>
+                  <Pause className="h-3 w-3" strokeWidth={2.4} />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3" strokeWidth={2.4} />
+                  <span>Play</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
 
-      <FramePanel
-        frame={spec.frames[1]}
-        defaultLabel="Hold"
-        spec={spec}
-        accentHex={accentHex}
-        markerPrefix={`ed-${safeId}-f1`}
-        compact={compact}
-      />
+      {interactive && viewMode === 'animate' ? (
+        <div className="space-y-1.5">
+          <div className="mx-auto max-w-[290px]">
+            <FramePanel
+              frame={interpolatedFrame}
+              defaultLabel="Pose Preview"
+              spec={spec}
+              accentHex={accentHex}
+              markerPrefix={`ed-${safeId}-anim`}
+              compact={false}
+              showArrows={false}
+              animateHighlights={isPlaying}
+            />
+          </div>
+          <div className="mx-auto flex max-w-[290px] items-center gap-2 px-1">
+            <span className="font-mono text-[9.5px] uppercase text-ink-dim">{frame0Label}</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(blend * 100)}
+              onChange={(e) => {
+                setIsPlaying(false);
+                setBlend(Number(e.target.value) / 100);
+              }}
+              aria-label="Scrub pose transition"
+              className="h-1.5 flex-1 cursor-pointer appearance-none rounded-full bg-surface-raised accent-sa"
+            />
+            <span className="font-mono text-[9.5px] uppercase text-ink-dim">{frame1Label}</span>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={`relative grid grid-cols-2 items-stretch ${
+            compact ? 'gap-1.5' : 'gap-2'
+          }`}
+        >
+          <FramePanel
+            frame={spec.frames[0]}
+            defaultLabel="Start"
+            spec={spec}
+            accentHex={accentHex}
+            markerPrefix={`ed-${safeId}-f0`}
+            compact={compact}
+            animateHighlights={!interactive}
+          />
+
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-[11px] font-bold text-ink-muted shadow-sm ${
+              compact ? 'top-[calc(50%+8px)]' : 'top-[calc(50%+11px)]'
+            }`}
+          >
+            →
+          </span>
+
+          <FramePanel
+            frame={spec.frames[1]}
+            defaultLabel="Hold"
+            spec={spec}
+            accentHex={accentHex}
+            markerPrefix={`ed-${safeId}-f1`}
+            compact={compact}
+            animateHighlights={!interactive}
+          />
+        </div>
+      )}
     </div>
   );
 }

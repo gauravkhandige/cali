@@ -103,12 +103,12 @@ export function calculatePrilepin(
     }
 
     if (intensityZone === 'grease_the_groove') {
-      const perSetTarget = clamp(
-        Math.round(safeMax * 0.55),
-        3,
-        Math.max(3, Math.floor(safeMax * 0.65) || 3)
-      );
-      const sets = perSetTarget >= 15 ? 4 : perSetTarget >= 6 ? 5 : 6;
+      // Strictly cap tiny holds so GtG never exceeds 60% of max hold
+      const perSetTarget =
+        safeMax <= 6
+          ? Math.max(1, Math.floor(safeMax * 0.6))
+          : clamp(Math.round(safeMax * 0.55), 3, Math.floor(safeMax * 0.6));
+      const sets = perSetTarget >= 15 ? 4 : perSetTarget >= 5 ? 5 : 6;
       const totalVolume = sets * perSetTarget;
       return {
         maxValue: safeMax,
@@ -142,7 +142,8 @@ export function calculatePrilepin(
 
     if (intensityZone === 'endurance') {
       const perSetTarget = Math.max(5, Math.round(safeMax * 0.75));
-      const sets = chooseSetCount(perSetTarget, 84, 3, 5, [65, 105]);
+      const minSets = safeMax >= 35 ? 2 : 3;
+      const sets = chooseSetCount(perSetTarget, 84, minSets, 5, [65, 105]);
       const totalVolume = sets * perSetTarget;
       return {
         maxValue: safeMax,
@@ -158,8 +159,13 @@ export function calculatePrilepin(
     }
 
     // Default isometric 'strength' zone: 60–70% hold targeting 40–60s quality volume (aim ~51s)
-    const perSetTarget = Math.max(4, Math.round(safeMax * 0.65));
-    const sets = chooseSetCount(perSetTarget, 51, 3, 6, [40, 60]);
+    // Allow 2 sets for long holds (>= 25s max) so 45s max lands at 2 × 29s = 58s
+    const perSetTarget =
+      safeMax <= 5
+        ? Math.min(4, Math.max(1, Math.round(safeMax * 0.65)))
+        : Math.max(4, Math.round(safeMax * 0.65));
+    const minSets = safeMax >= 25 ? 2 : 3;
+    const sets = chooseSetCount(perSetTarget, 51, minSets, 6, [40, 60]);
     const totalVolume = sets * perSetTarget;
     return {
       maxValue: safeMax,
@@ -293,8 +299,8 @@ export function calculatePrilepin(
 
 /**
  * Determines whether a phase graduation gate has been satisfied by the
- * athlete's recorded evaluation (with optional benchmark fallbacks when no
- * skill evaluation has been logged yet).
+ * athlete's recorded evaluation (with smart benchmark fallbacks for Press HS
+ * negatives and Handstand kick-up catch rate).
  */
 export function isGateMet(
   gate: GraduationGate,
@@ -308,11 +314,47 @@ export function isGateMet(
     if (evaluation.currentRung >= gate.toRung) {
       return true;
     }
+
+    // Unlock P1 Press HS gate from currentRung 1 once lift/float threshold is cleared
+    if (
+      gate.skillId === 'press_hs' &&
+      gate.fromRung <= 2 &&
+      evaluation.currentRung === 1 &&
+      evaluation.cleanForm !== false
+    ) {
+      if (benchmarks?.canStraddlePressLift === true) {
+        return true;
+      }
+      if (
+        typeof gate.targetHoldSec === 'number' &&
+        (evaluation.maxHoldSec ?? 0) >= gate.targetHoldSec
+      ) {
+        return true;
+      }
+      if (
+        typeof gate.targetReps === 'number' &&
+        (evaluation.maxReps ?? 0) >= gate.targetReps
+      ) {
+        return true;
+      }
+      return false;
+    }
+
     if (evaluation.currentRung < gate.fromRung) {
       return false;
     }
     if (evaluation.cleanForm === false) {
       return false;
+    }
+
+    // Handstand R3 kick-up drill also recognizes catch-rate / freestanding hold benchmark
+    if (
+      gate.skillId === 'handstand' &&
+      gate.fromRung === 3 &&
+      ((benchmarks?.hsCatchRatePct ?? 0) >= 75 &&
+        (benchmarks?.freestandingHandstandSec ?? 0) >= 5)
+    ) {
+      return true;
     }
 
     const hasHoldReq = typeof gate.targetHoldSec === 'number';
@@ -348,6 +390,14 @@ export function isGateMet(
     }
     if (
       gate.skillId === 'handstand' &&
+      gate.fromRung === 3 &&
+      (benchmarks.hsCatchRatePct ?? 0) >= 75 &&
+      (benchmarks.freestandingHandstandSec ?? 0) >= 5
+    ) {
+      return true;
+    }
+    if (
+      gate.skillId === 'handstand' &&
       gate.fromRung === 4 &&
       typeof gate.targetHoldSec === 'number'
     ) {
@@ -360,13 +410,15 @@ export function isGateMet(
 
 /**
  * Evaluates readiness to advance from the athlete's current ladder rung based
- * on best logged isometric hold time or dynamic rep count.
+ * on best logged isometric hold time, dynamic rep count, or optional benchmarks
+ * (so Handstand R3 kick-up drill tracks catch-rate instead of getting stuck at 0%).
  */
 export function evaluateReadiness(
   skillId: SkillId,
   currentRung: number,
   maxHoldSec?: number,
-  maxReps?: number
+  maxReps?: number,
+  benchmarks?: AthleteBenchmarks
 ): {
   readyToGraduate: boolean;
   nextTargetLabel: string;
@@ -408,7 +460,27 @@ export function evaluateReadiness(
   }
 
   const target = Math.max(1, rungData.targetReps ?? 5);
-  const hasMeasurement = typeof maxReps === 'number' && Number.isFinite(maxReps);
+  const hasMeasurement =
+    typeof maxReps === 'number' && Number.isFinite(maxReps);
+
+  // Handstand R3 kick-up drill: fall back to catch rate / freestanding HS benchmark if reps unlogged
+  if (skillId === 'handstand' && clampedRung === 3 && !hasMeasurement && benchmarks) {
+    const catchPct = benchmarks.hsCatchRatePct ?? 0;
+    const freeSec = benchmarks.freestandingHandstandSec ?? 0;
+    const progressPct = clamp(
+      Math.round(Math.max((catchPct / 80) * 100, (freeSec / 10) * 100)),
+      0,
+      100
+    );
+    const readyToGraduate = catchPct >= 75 && freeSec >= 8;
+    const nextTargetLabel = readyToGraduate
+      ? nextRungData
+        ? `Ready → ${nextRungData.label}`
+        : 'Mastered (Peak Rung)'
+      : `${catchPct}% catch · ${freeSec}s HS (${rungData.graduationTarget})`;
+    return { readyToGraduate, nextTargetLabel, progressPct };
+  }
+
   const actual = hasMeasurement ? Math.max(0, maxReps) : 0;
   const progressPct = clamp(Math.round((actual / target) * 100), 0, 100);
   const readyToGraduate = hasMeasurement && actual >= target;

@@ -6,6 +6,7 @@ export interface BottomNavProps {
   activeTab: TabId;
   onChange: (tab: TabId) => void;
   gtgBadgeCount?: number;
+  gtgComplete?: boolean;
   evalReadyCount?: number;
 }
 
@@ -57,6 +58,7 @@ export function BottomNav({
   activeTab,
   onChange,
   gtgBadgeCount = 0,
+  gtgComplete = false,
   evalReadyCount = 0,
 }: BottomNavProps) {
   return (
@@ -67,8 +69,17 @@ export function BottomNav({
       <div className="grid grid-cols-4">
         {NAV_TABS.map(({ id, label, Icon, activeTextClass, activeBarClass, activeBgClass }) => {
           const isActive = activeTab === id;
-          const badge =
-            id === 'gtg' ? gtgBadgeCount : id === 'evaluate' ? evalReadyCount : 0;
+
+          const ariaLabel =
+            id === 'gtg'
+              ? gtgComplete
+                ? 'GtG tab: all daily micro-sets complete'
+                : gtgBadgeCount > 0
+                  ? `GtG tab: ${gtgBadgeCount} micro-sets remaining today`
+                  : 'GtG tab'
+              : id === 'evaluate' && evalReadyCount > 0
+                ? `Evaluate tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to graduate`
+                : `${label} tab`;
 
           return (
             <button
@@ -76,7 +87,8 @@ export function BottomNav({
               type="button"
               onClick={() => onChange(id)}
               aria-current={isActive ? 'page' : undefined}
-              className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
+              aria-label={ariaLabel}
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
                 isActive ? `${activeTextClass} ${activeBgClass}` : 'text-ink-dim hover:text-ink-muted'
               }`}
             >
@@ -88,13 +100,29 @@ export function BottomNav({
               />
               <span className="relative">
                 <Icon className="h-[20px] w-[20px]" strokeWidth={isActive ? 2.3 : 1.85} />
-                {badge > 0 && (
+
+                {id === 'gtg' && gtgBadgeCount > 0 && !gtgComplete && (
                   <span
-                    className={`absolute -right-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9px] font-bold leading-none text-canvas tabular-nums ${
-                      id === 'gtg' ? 'bg-gtg' : 'bg-done'
-                    }`}
+                    aria-hidden="true"
+                    className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-gtg ring-2 ring-canvas"
+                  />
+                )}
+
+                {id === 'gtg' && gtgComplete && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-1.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-done text-[7px] font-black leading-none text-canvas ring-2 ring-canvas"
                   >
-                    {badge > 9 ? '9+' : badge}
+                    ✓
+                  </span>
+                )}
+
+                {id === 'evaluate' && evalReadyCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -right-2 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-done px-1 font-mono text-[8.5px] font-bold leading-none text-canvas tabular-nums ring-2 ring-canvas"
+                  >
+                    {evalReadyCount > 9 ? '9+' : evalReadyCount}
                   </span>
                 )}
               </span>

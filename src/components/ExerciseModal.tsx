@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
@@ -31,12 +32,28 @@ export interface ExerciseLadderInfo {
   isOverridden?: boolean;
 }
 
+export interface ExerciseLateralSwap {
+  id: string;
+  name: string;
+  onSwap: () => void;
+}
+
+export interface ExerciseSetLogInfo {
+  totalSets: number;
+  completedIndices: number[];
+  onToggleSet: (index: number) => void;
+}
+
 export interface ExerciseModalProps {
   exercise: ExerciseDef | null;
   prescription?: ExercisePrescription | null;
   onClose: () => void;
   accent?: DiagramAccent;
   ladderInfo?: ExerciseLadderInfo;
+  lateralSwaps?: ExerciseLateralSwap[];
+  applyScope?: 'week' | 'phase';
+  onChangeApplyScope?: (scope: 'week' | 'phase') => void;
+  setLogInfo?: ExerciseSetLogInfo;
   onSwapCervicalSafe?: () => void;
   cervicalSwapName?: string;
 }
@@ -114,41 +131,81 @@ function inferAccent(category: ExerciseCategory): DiagramAccent {
   }
 }
 
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null);
+}
+
 export function ExerciseModal({
   exercise,
   prescription = null,
   onClose,
   accent,
   ladderInfo,
+  lateralSwaps = [],
+  applyScope,
+  onChangeApplyScope,
+  setLogInfo,
   onSwapCervicalSafe,
   cervicalSwapName,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const isOpen = Boolean(exercise);
 
   useEffect(() => {
     setNeckCueOpen(false);
   }, [exercise?.id]);
 
   useEffect(() => {
-    if (!exercise) {
+    if (!isOpen) {
       return;
     }
 
-    const previousOverflow = document.body.style.overflow;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+
+    closeBtnRef.current?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+
+      if (event.key === 'Tab' && sheetRef.current) {
+        const focusable = getFocusableElements(sheetRef.current);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
     };
-  }, [exercise, onClose]);
+  }, [isOpen, onClose]);
 
   if (!exercise) {
     return null;
@@ -166,6 +223,11 @@ export function ExerciseModal({
   const triggerText = prescription?.progressionTrigger ?? exercise.progressionTrigger;
   const bandText = prescription?.bandAssistance ?? exercise.bandHint;
   const hasNeckSection = Boolean(exercise.neckSafetyCue || onSwapCervicalSafe);
+  const showSwapScope = Boolean(
+    onChangeApplyScope && applyScope && (ladderInfo || lateralSwaps.length > 0 || onSwapCervicalSafe)
+  );
+  const hasSetFooter = Boolean(setLogInfo && setLogInfo.totalSets > 0);
+  const completedSetSet = new Set(setLogInfo?.completedIndices ?? []);
 
   return (
     <div
@@ -176,11 +238,12 @@ export function ExerciseModal({
       aria-label={`${exercise.name} details`}
     >
       <div
+        ref={sheetRef}
         className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Pinned modal header */}
-        <div className="shrink-0 border-b border-border-dim bg-surface px-4 pb-3 pt-2.5 rounded-t-2xl">
+        <div className="shrink-0 rounded-t-2xl border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -192,6 +255,7 @@ export function ExerciseModal({
               </p>
             </div>
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               aria-label="Close exercise modal"
@@ -203,7 +267,11 @@ export function ExerciseModal({
         </div>
 
         {/* Scrollable sheet body */}
-        <div className="pb-safe min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+        <div
+          className={`min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 ${
+            hasSetFooter ? 'pb-4' : 'pb-safe'
+          }`}
+        >
           {/* Badges */}
           <div className="flex flex-wrap items-center gap-1.5">
             <span
@@ -229,8 +297,8 @@ export function ExerciseModal({
             ))}
           </div>
 
-          {/* 2-frame biomechanical diagram */}
-          <ExerciseDiagram spec={exercise.diagram} accent={resolvedAccent} />
+          {/* Interactive 2-frame / animated biomechanical diagram */}
+          <ExerciseDiagram spec={exercise.diagram} accent={resolvedAccent} interactive />
 
           {/* High-contrast 4-field prescription grid */}
           {prescription ? (
@@ -275,6 +343,41 @@ export function ExerciseModal({
             </div>
           </section>
 
+          {/* Optional Apply Scope chip for swaps */}
+          {showSwapScope && applyScope && onChangeApplyScope && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-border-dim bg-canvas/60 px-3 py-2">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+                Apply Swap To
+              </span>
+              <div className="inline-flex rounded-lg border border-border-dim bg-surface p-0.5">
+                <button
+                  type="button"
+                  onClick={() => onChangeApplyScope('week')}
+                  aria-pressed={applyScope === 'week'}
+                  className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-semibold transition ${
+                    applyScope === 'week'
+                      ? 'bg-sa text-canvas'
+                      : 'text-ink-dim hover:text-ink-muted'
+                  }`}
+                >
+                  This week
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeApplyScope('phase')}
+                  aria-pressed={applyScope === 'phase'}
+                  className={`min-h-[32px] rounded-md px-2.5 text-[11px] font-semibold transition ${
+                    applyScope === 'phase'
+                      ? 'bg-sa text-canvas'
+                      : 'text-ink-dim hover:text-ink-muted'
+                  }`}
+                >
+                  Full phase
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 1-Tap Difficulty Adjuster */}
           {ladderInfo && (
             <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
@@ -298,7 +401,7 @@ export function ExerciseModal({
                   <button
                     type="button"
                     onClick={ladderInfo.onResetOverride}
-                    className="flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-surface px-2.5 text-[11px] font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
+                    className="flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-surface px-2.5 text-[11px] font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
                   >
                     <RotateCcw className="h-3 w-3" strokeWidth={2} />
                     <span>Default</span>
@@ -325,6 +428,31 @@ export function ExerciseModal({
                   <span>Harder Rung</span>
                   <ArrowRight className="h-4 w-4 shrink-0" strokeWidth={2} />
                 </button>
+              </div>
+            </section>
+          )}
+
+          {/* Lateral gym / equipment swaps */}
+          {lateralSwaps.length > 0 && (
+            <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
+              <div className="mb-2 flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+                <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>Equipment / Lateral Swaps</span>
+              </div>
+              <div className="space-y-1.5">
+                {lateralSwaps.map((swap) => (
+                  <button
+                    key={swap.id}
+                    type="button"
+                    onClick={swap.onSwap}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface-raised px-3 text-left text-[12px] font-semibold text-ink transition hover:border-sa/45 hover:text-sa active:scale-[0.98]"
+                  >
+                    <span className="min-w-0 truncate">{swap.name}</span>
+                    <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-ink-dim">
+                      Swap
+                    </span>
+                  </button>
+                ))}
               </div>
             </section>
           )}
@@ -398,7 +526,7 @@ export function ExerciseModal({
             </div>
           )}
 
-          {/* Watch Form on YouTube */}
+          {/* Search Form on YouTube */}
           <a
             href={youtubeUrl}
             target="_blank"
@@ -406,9 +534,44 @@ export function ExerciseModal({
             className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-border-dim bg-surface-raised px-4 text-[13px] font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98]"
           >
             <ExternalLink className="h-4 w-4 shrink-0 text-ink-muted" strokeWidth={2} />
-            <span>Watch Form on YouTube</span>
+            <span>Search Form on YouTube</span>
           </a>
         </div>
+
+        {/* Sticky set-logging footer */}
+        {hasSetFooter && setLogInfo && (
+          <div className="pb-safe shrink-0 border-t border-border-dim bg-surface px-4 py-2.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-ink-dim">
+                Log Sets
+              </span>
+              <span className="font-mono text-[11px] font-semibold text-ink-muted tabular-nums">
+                {completedSetSet.size} / {setLogInfo.totalSets} done
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {Array.from({ length: setLogInfo.totalSets }, (_, idx) => {
+                const done = completedSetSet.has(idx);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setLogInfo.onToggleSet(idx)}
+                    aria-pressed={done}
+                    aria-label={`Set ${idx + 1}: ${done ? 'completed' : 'not completed'}`}
+                    className={`flex h-11 w-11 items-center justify-center rounded-xl border font-mono text-[13px] font-bold tabular-nums transition active:scale-[0.95] ${
+                      done
+                        ? 'border-done bg-done text-canvas'
+                        : 'border-border-dim bg-canvas text-ink hover:border-sa/50'
+                    }`}
+                  >
+                    {done ? <Check className="h-4 w-4" strokeWidth={3} /> : idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

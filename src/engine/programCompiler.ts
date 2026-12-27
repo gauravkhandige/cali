@@ -9,9 +9,11 @@ import { SKILL_LADDERS, getLadderRung } from '../data/skillLadders';
 import {
   SCHEMA_VERSION,
   type AthleteProfile,
+  type BandLevel,
   type CompiledProgram,
   type DayIndex,
   type DaySlotType,
+  type EquipmentTag,
   type ExercisePrescription,
   type GoalRole,
   type GraduationGate,
@@ -35,7 +37,9 @@ const WAVE_TITLES: Record<WaveStage, string> = {
   deload: 'W4 · Neural Deload & Gate Test',
 };
 
-const FALLBACK_CERVICAL_SWAPS: Record<string, string> = {
+const BAND_ORDER: BandLevel[] = ['heavy', 'medium', 'light', 'none'];
+
+const CERVICAL_SAFE_MAP: Record<string, string> = {
   hspu_pike_floor: 'landmine_or_incline_press',
   hspu_pike_elevated: 'db_overhead_press',
   hspu_parallette_box_pike: 'landmine_or_incline_press',
@@ -43,186 +47,92 @@ const FALLBACK_CERVICAL_SWAPS: Record<string, string> = {
   hspu_wall_partial: 'db_overhead_press',
   hspu_wall_full: 'db_overhead_press',
   hspu_wall_deficit: 'db_overhead_press',
+  hspu_banded: 'landmine_or_incline_press',
   hspu_freestanding_neg: 'db_overhead_press',
   hspu_freestanding_full: 'db_overhead_press',
-  press_wall_tiptoe_float: 'press_seated_compression',
-  press_band_straddle_liftoff: 'press_seated_compression',
+  press_wall_tiptoe_float: 'mob_pancake_stretch',
+  press_band_straddle_liftoff: 'lsit_parallettes',
   press_ctw_straddle_neg: 'press_seated_compression',
   press_box_straddle_press: 'press_seated_compression',
   press_wall_straddle_press: 'press_seated_compression',
   press_floor_straddle_press: 'press_seated_compression',
   press_floor_pike_press: 'mob_pike_compression',
-  press_stalder_press: 'press_seated_compression',
+  press_stalder_press: 'lsit_parallettes',
   hs_wall_chest: 'bar_hang_hollow',
-  hs_wall_heel_pull: 'bar_hang_hollow',
-  hs_wall_toe_pull: 'bar_hang_hollow',
+  hs_wall_heel_pull: 'scapula_pushup',
+  hs_wall_toe_pull: 'thoracic_extension_bench',
   hs_kickup_drill: 'bar_hang_hollow',
   hs_freestanding_hold: 'bar_hang_hollow',
-  hs_shape_changes: 'bar_hang_hollow',
-  hs_parallettes_hold: 'bar_hang_hollow',
+  hs_shape_changes: 'hollow_body_rock',
+  hs_parallettes_hold: 'lsit_parallettes',
   hs_one_arm_shift: 'bar_hang_hollow',
 };
 
+const CERVICAL_DEDUPE_POOLS: Record<string, string[]> = {
+  press_seated_compression: [
+    'mob_pancake_stretch',
+    'mob_pike_compression',
+    'lsit_parallettes',
+    'hollow_body_rock',
+    'pl_planche_lean',
+  ],
+  db_overhead_press: [
+    'landmine_or_incline_press',
+    'ring_pushup_rto',
+    'scapula_pushup',
+    'pl_planche_lean',
+    'ph_shoulder_press',
+  ],
+  landmine_or_incline_press: [
+    'ring_pushup_rto',
+    'db_overhead_press',
+    'scapula_pushup',
+    'pl_planche_lean',
+  ],
+  bar_hang_hollow: [
+    'thoracic_extension_bench',
+    'scapula_pushup',
+    'hollow_body_rock',
+    'face_pull_band',
+  ],
+};
+
 const NECK_ADJACENT_HEAVY_IDS = new Set([
-  'hspu_pike_floor',
-  'hspu_pike_elevated',
-  'hspu_parallette_box_pike',
-  'hspu_wall_eccentric',
-  'hspu_wall_partial',
-  'hspu_wall_full',
-  'hspu_wall_deficit',
-  'hspu_freestanding_neg',
-  'hspu_freestanding_full',
-  'press_wall_tiptoe_float',
-  'press_band_straddle_liftoff',
-  'press_ctw_straddle_neg',
-  'press_box_straddle_press',
-  'press_wall_straddle_press',
-  'press_floor_straddle_press',
-  'press_floor_pike_press',
-  'press_stalder_press',
-  'hs_wall_chest',
-  'hs_wall_heel_pull',
-  'hs_wall_toe_pull',
-  'hs_kickup_drill',
-  'hs_freestanding_hold',
-  'hs_shape_changes',
-  'hs_parallettes_hold',
-  'hs_one_arm_shift',
+  ...Object.keys(CERVICAL_SAFE_MAP),
   'db_overhead_press',
   'w_dip',
 ]);
 
-// Fallback labels/cues for the 8 new elite IDs and core lifts so lookups stay crisp
-const FALLBACK_EXERCISE_META: Record<
-  string,
-  { name: string; keyCue: string; progressionTrigger: string }
-> = {
-  fl_raise_pull: {
-    name: 'Front Lever Pull / Raise',
-    keyCue: 'Keep elbows 0° locked and pull lats down through horizontal.',
-    progressionTrigger: 'All 4×4 crisp slow lowers → advance tuck/straddle width.',
-  },
-  fl_ice_cream_maker: {
-    name: 'Ice Cream Maker',
-    keyCue: 'Pause 1s at horizontal lever with flat back and depressed blades.',
-    progressionTrigger: 'All 3×6 clean 1s pauses → open hip angle further.',
-  },
-  fl_band_full: {
-    name: 'Band-Assisted Full Front Lever',
-    keyCue: 'Full body straight line, glutes tight, PPT, zero elbow bend.',
-    progressionTrigger: 'All 4×10s crisp → drop 1 band thickness.',
-  },
-  pl_tuck_press: {
-    name: 'Lean-to-Tuck Planche Press',
-    keyCue: 'Lean 5–10 cm past wrists first, round upper back, float hips gently.',
-    progressionTrigger: 'All 4×4 smooth floats → pause 2s at top tuck.',
-  },
-  pl_zanetti_raise: {
-    name: 'Weighted Zanetti / Planche Raise',
-    keyCue: 'Arms dead straight; drive anterior delts smoothly to shoulder height.',
-    progressionTrigger: 'All 3×10 @ 2s top hold → +1–2 kg dumbbell.',
-  },
-  press_band_straddle_liftoff: {
-    name: 'Band-Assisted Straddle Press Liftoff',
-    keyCue: 'Stack shoulders over wrists before toes ever float from floor.',
-    progressionTrigger: 'All 4×4 silent liftoffs → drop 1 band thickness.',
-  },
-  sa_pulldown_straight_arm: {
-    name: 'Heavy Straight-Arm Pulldown',
-    keyCue: 'Lock elbows straight, hinge 30°, sweep bar tightly into thighs.',
-    progressionTrigger: 'All 3×10 clean 1s hip hold → +2.5 kg load.',
-  },
-  hspu_parallette_box_pike: {
-    name: 'Parallette Deficit Box Pike Push-Up',
-    keyCue: 'Head travels forward in tripod; 1–2s dead-stop bottom hover.',
-    progressionTrigger: 'All 4×6 @ 2s dead-stop → progress to wall HSPU eccentrics.',
-  },
-  w_pullup: {
-    name: 'Weighted Pull-Up',
-    keyCue: 'Depress shoulders from dead hang and pull chest-high with zero kip.',
-    progressionTrigger: 'All 3×8 clean @ RPE 8 → add +2.5 kg.',
-  },
-  w_dip: {
-    name: 'Weighted Parallel-Bar Dip',
-    keyCue: 'Control 90°+ depth with elbows tucked and lock out shoulders low.',
-    progressionTrigger: 'All 3×8 clean @ RPE 8 → add +2.5 kg.',
-  },
-  w_decline_pushup: {
-    name: 'Weighted Decline Push-Up',
-    keyCue: 'Keep hollow PPT line and pause 1s at bottom before explosive drive.',
-    progressionTrigger: 'All 3×10 crisp → add +2.5 kg plate.',
-  },
-  db_overhead_press: {
-    name: 'Dumbbell Overhead Press',
-    keyCue: 'Press in scapular plane with ribs stacked and zero lumbar arch.',
-    progressionTrigger: 'All 3×10 clean lockout → +1–2 kg per hand.',
-  },
-  landmine_or_incline_press: {
-    name: 'Landmine / Incline Press',
-    keyCue: 'Drive straight through upper chest with protraction finish at top.',
-    progressionTrigger: 'All 3×10 smooth @ RPE 8 → +2.5 kg.',
-  },
-  fl_row_tuck: {
-    name: 'Tuck Front Lever Row',
-    keyCue: 'Keep hips flat at bar height and pull elbows past ribs cleanly.',
-    progressionTrigger: 'All 4×8 crisp holds at top → advance to Adv. Tuck row.',
-  },
-  fl_row_adv_tuck: {
-    name: 'Adv. Tuck Front Lever Row',
-    keyCue: 'Open back parallel to floor, squeeze lats 1s at top contact.',
-    progressionTrigger: 'All 4×6 @ 1s top pause → extend one knee outward.',
-  },
-  pseudo_planche_pushup: {
-    name: 'Pseudo Planche Push-Up',
-    keyCue: 'Maintain constant forward lean; pause 2s protracted at top of each rep.',
-    progressionTrigger: 'All 3×8 @ 2s top protraction → lean +2–3 cm further.',
-  },
-  face_pull_band: {
-    name: 'Band Face Pull',
-    keyCue: 'Pull toward forehead with thumbs back and external rotation finish.',
-    progressionTrigger: 'All 3×10–12 paused 2s → step back for extra band tension.',
-  },
-  ring_or_cable_row: {
-    name: 'Ring / Cable Row',
-    keyCue: 'Keep hollow body rigid and pull shoulder blades around spine.',
-    progressionTrigger: 'All 3×10 @ 2s top hold → elevate feet or add load.',
-  },
-  bar_hang_hollow: {
-    name: 'Active Hollow Bar Hang',
-    keyCue: 'Depress scapulae lightly, ribs tucked down, quiet vertical midline.',
-    progressionTrigger: 'All 3×35s clean hollow → add light ankle weight.',
-  },
-  press_seated_compression: {
-    name: 'Seated Straddle Compression',
-    keyCue: 'Walk palms forward past knees, crush quads tight, lift heels silently.',
-    progressionTrigger: '4×20s active lifts → slide palms 2 cm closer to ankles.',
-  },
-  press_wall_tiptoe_float: {
-    name: 'Wall Tiptoe Press Float',
-    keyCue: 'Press tall through palms, lean past fingers until toes lighten cleanly.',
-    progressionTrigger: '4×12s quiet float → reduce toe contact to single breath.',
-  },
-  press_ctw_straddle_neg: {
-    name: 'CTW Straddle Press Negative',
-    keyCue: 'Stack hips over wrists, elbows 0° locked, lower strictly over 5s.',
-    progressionTrigger: 'All 4×3 @ 5s lower → progress to box-elevated straddle press.',
-  },
-  mob_couch_stretch: {
-    name: 'PNF Couch Stretch',
-    keyCue: 'Squeeze rear glute with PPT before drifting hips forward.',
-    progressionTrigger: 'Full vertical torso with zero lower-back arch.',
-  },
-  mob_pancake_stretch: {
-    name: 'Straddle Pancake Stretch',
-    keyCue: 'Hinge straight at pelvis leading with sternum, toes pointing up.',
-    progressionTrigger: 'Chest past 60° comfortably during rest blocks.',
-  },
-  mob_pike_compression: {
-    name: 'Active Pike Compression',
-    keyCue: 'Lock knees solid and lift legs via hip flexors without leaning back.',
-    progressionTrigger: '3×20s lifts with palms past mid-shin.',
-  },
+const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId: string }>> = {
+  hspu_parallette_box_pike: [
+    { requires: 'parallettes', swapId: 'hspu_pike_elevated' },
+    { requires: 'box', swapId: 'hspu_pike_floor' },
+  ],
+  hspu_pike_elevated: [{ requires: 'box', swapId: 'hspu_pike_floor' }],
+  press_box_straddle_press: [{ requires: 'box', swapId: 'press_wall_straddle_press' }],
+  pl_tuck_press: [{ requires: 'parallettes', swapId: 'pl_frog_stand' }],
+  pl_tuck_pushup: [{ requires: 'parallettes', swapId: 'pseudo_planche_pushup' }],
+  lsit_parallettes: [{ requires: 'parallettes', swapId: 'press_seated_compression' }],
+  hs_parallettes_hold: [{ requires: 'parallettes', swapId: 'hs_freestanding_hold' }],
+  ring_or_cable_row: [{ requires: 'rings', swapId: 'fl_row_tuck' }],
+  ring_dip: [{ requires: 'rings', swapId: 'w_dip' }],
+  ring_support_rto: [{ requires: 'rings', swapId: 'pl_planche_lean' }],
+  ring_pushup_rto: [{ requires: 'rings', swapId: 'pseudo_planche_pushup' }],
+  ring_pelican_neg: [{ requires: 'rings', swapId: 'bl_german_hang' }],
+  db_overhead_press: [{ requires: 'dumbbell', swapId: 'hspu_pike_elevated' }],
+  pl_zanetti_raise: [{ requires: 'dumbbell', swapId: 'pl_planche_lean' }],
+  jefferson_curl: [{ requires: 'dumbbell', swapId: 'mob_pike_compression' }],
+  fl_band_full: [{ requires: 'band', swapId: 'fl_one_leg' }],
+  press_band_straddle_liftoff: [{ requires: 'band', swapId: 'press_ctw_straddle_neg' }],
+  hspu_banded: [{ requires: 'band', swapId: 'hspu_wall_eccentric' }],
+  sa_pulldown_straight_arm: [{ requires: 'band', swapId: 'fl_scap_depress_hang' }],
+  face_pull_band: [{ requires: 'band', swapId: 'wu_rhomboid_row' }],
+  landmine_or_incline_press: [{ requires: 'bench', swapId: 'w_decline_pushup' }],
+  thoracic_extension_bench: [{ requires: 'bench', swapId: 'ph_lat_stretch' }],
+  w_pullup: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
+  bar_hang_hollow: [{ requires: 'bar', swapId: 'hollow_body_rock' }],
+  fb_bulgarian_split_squat: [{ requires: 'box', swapId: 'fb_iso_split_squat' }],
+  fb_copenhagen_plank: [{ requires: 'bench', swapId: 'fb_iso_split_squat' }],
 };
 
 const PHASE_META: Array<{
@@ -240,7 +150,7 @@ const PHASE_META: Array<{
     title: 'Volume Accumulation',
     subtitle: 'Prilepin quality time-under-tension & eccentric ownership',
     focusTemplate: (p, s) =>
-      `Expand crisp static volume and dead-stop control on ${p}${s ? ` while deepening ${s} float specificity` : ''}.`,
+      `Expand crisp static volume and dead-stop control on ${p}${s ? ` while advancing ${s} liftoff specificity` : ''}.`,
   },
   {
     title: 'Leverage & Control',
@@ -268,19 +178,27 @@ const PHASE_META: Array<{
   },
 ];
 
+export interface CompileProgramOptions {
+  slotOverrides?: Record<string, string>;
+  bandLevels?: Partial<Record<SkillId, BandLevel>>;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
 function getBaseRung(profile: AthleteProfile, skillId: SkillId): number {
-  const raw = profile.evaluations[skillId]?.currentRung ?? 0;
-  return clamp(Math.round(raw), 0, 7);
+  return clamp(Math.round(profile.evaluations[skillId]?.currentRung ?? 0), 0, 7);
 }
 
 function getSkillRole(profile: AthleteProfile, skillId: SkillId): GoalRole {
   if (profile.primaryGoal === skillId) return 'primary';
   if (profile.secondaryGoal === skillId) return 'secondary';
   return profile.goals[skillId]?.role ?? 'off';
+}
+
+function isSkillOff(profile: AthleteProfile, skillId: SkillId): boolean {
+  return getSkillRole(profile, skillId) === 'off';
 }
 
 function getPhaseRung(
@@ -290,7 +208,6 @@ function getPhaseRung(
 ): number {
   const base = getBaseRung(profile, skillId);
   const role = getSkillRole(profile, skillId);
-
   if (role === 'primary') {
     return clamp(base + Math.floor((phaseNumber - 1) / 2), 0, 7);
   }
@@ -301,17 +218,33 @@ function getPhaseRung(
 }
 
 function needsPressNegatives(profile: AthleteProfile): boolean {
-  const pressBase = getBaseRung(profile, 'press_hs');
-  return !profile.benchmarks.canStraddlePressLift || pressBase <= 2;
+  return !profile.benchmarks.canStraddlePressLift || getBaseRung(profile, 'press_hs') <= 2;
 }
 
-function bandForPhase(phaseNumber: number, weekInPhase: number): string {
-  if (phaseNumber <= 2) {
-    return weekInPhase === 3 ? 'Med→Light Band' : 'Med Band';
+function bandLabelFromLevel(level: BandLevel, weekInPhase: number): string {
+  const idx = Math.max(0, BAND_ORDER.indexOf(level));
+  if (level === 'none') return 'Unassisted';
+  const next = BAND_ORDER[Math.min(BAND_ORDER.length - 1, idx + 1)];
+  const pretty = (b: BandLevel) =>
+    b === 'heavy' ? 'Heavy' : b === 'medium' ? 'Med' : b === 'light' ? 'Light' : 'Free';
+  return weekInPhase === 3 ? `${pretty(level)}→${pretty(next)} Band` : `${pretty(level)} Band`;
+}
+
+function bandForPhase(
+  skillId: SkillId,
+  phaseNumber: number,
+  weekInPhase: number,
+  profile: AthleteProfile,
+  bandLevels?: Partial<Record<SkillId, BandLevel>>
+): string {
+  const explicit = bandLevels?.[skillId] ?? profile.evaluations[skillId]?.bandLevel;
+  if (explicit) {
+    const startIdx = Math.max(0, BAND_ORDER.indexOf(explicit));
+    const progressedIdx = clamp(startIdx + Math.floor((phaseNumber - 1) / 2), 0, 3);
+    return bandLabelFromLevel(BAND_ORDER[progressedIdx], weekInPhase);
   }
-  if (phaseNumber <= 4) {
-    return weekInPhase === 3 ? 'Light→Micro Band' : 'Light Band';
-  }
+  if (phaseNumber <= 2) return weekInPhase === 3 ? 'Med→Light Band' : 'Med Band';
+  if (phaseNumber <= 4) return weekInPhase === 3 ? 'Light→Micro Band' : 'Light Band';
   return weekInPhase === 3 ? 'Unassisted / Micro' : 'Micro Band';
 }
 
@@ -326,17 +259,15 @@ function padStackForPhase(phaseNumber: number, weekInPhase: number): string {
   return pads === 0 ? 'Floor / 0 pads' : `${pads} pad${pads === 1 ? '' : 's'}`;
 }
 
+/**
+ * Distinct Press HS progression across every single phase (P1 ≠ P2 ≠ P3..P6).
+ */
 function getPressExercisePair(
   profile: AthleteProfile,
   phaseNumber: number
-): {
-  primaryId: string;
-  primaryRung: number;
-  companionId: string;
-  companionRung: number;
-} {
+): { primaryId: string; primaryRung: number; companionId: string; companionRung: number } {
   if (needsPressNegatives(profile)) {
-    if (phaseNumber <= 2) {
+    if (phaseNumber === 1) {
       return {
         primaryId: 'press_ctw_straddle_neg',
         primaryRung: 2,
@@ -344,7 +275,15 @@ function getPressExercisePair(
         companionRung: 1,
       };
     }
-    if (phaseNumber <= 4) {
+    if (phaseNumber === 2) {
+      return {
+        primaryId: 'press_band_straddle_liftoff',
+        primaryRung: 2,
+        companionId: 'press_ctw_straddle_neg',
+        companionRung: 2,
+      };
+    }
+    if (phaseNumber === 3) {
       return {
         primaryId: 'press_box_straddle_press',
         primaryRung: 3,
@@ -352,31 +291,79 @@ function getPressExercisePair(
         companionRung: 2,
       };
     }
+    if (phaseNumber === 4) {
+      return {
+        primaryId: 'press_box_straddle_press',
+        primaryRung: 3,
+        companionId: 'press_wall_tiptoe_float',
+        companionRung: 1,
+      };
+    }
+    if (phaseNumber === 5) {
+      return {
+        primaryId: 'press_wall_straddle_press',
+        primaryRung: 4,
+        companionId: 'press_box_straddle_press',
+        companionRung: 3,
+      };
+    }
     return {
-      primaryId: 'press_wall_straddle_press',
-      primaryRung: 4,
-      companionId: 'press_box_straddle_press',
-      companionRung: 3,
+      primaryId: 'press_floor_straddle_press',
+      primaryRung: 5,
+      companionId: 'press_wall_straddle_press',
+      companionRung: 4,
     };
   }
 
   const rung = getPhaseRung(profile, 'press_hs', phaseNumber);
   const companionRung = Math.max(0, rung - 1);
   return {
-    primaryId:
-      getLadderRung('press_hs', rung)?.exerciseId ?? 'press_wall_straddle_press',
+    primaryId: getLadderRung('press_hs', rung)?.exerciseId ?? 'press_wall_straddle_press',
     primaryRung: rung,
-    companionId:
-      getLadderRung('press_hs', companionRung)?.exerciseId ??
-      'press_box_straddle_press',
+    companionId: getLadderRung('press_hs', companionRung)?.exerciseId ?? 'press_box_straddle_press',
     companionRung,
   };
+}
+
+function getCalibratedMaxHold(
+  profile: AthleteProfile,
+  skillId: SkillId,
+  clampedRung: number
+): number {
+  const evalData = profile.evaluations[skillId];
+  const rungData = getLadderRung(skillId, clampedRung);
+  if (evalData && typeof evalData.maxHoldSec === 'number' && evalData.maxHoldSec > 0) {
+    const rungDiff = clampedRung - evalData.currentRung;
+    if (rungDiff === 0) return evalData.maxHoldSec;
+    if (rungDiff > 0) {
+      return Math.max(4, Math.round(evalData.maxHoldSec * Math.pow(0.85, rungDiff)));
+    }
+    return Math.min(45, Math.round(evalData.maxHoldSec * Math.pow(1.15, Math.abs(rungDiff))));
+  }
+  return Math.max(6, Math.round((rungData?.targetHoldSec ?? 12) * 0.78));
+}
+
+function getCalibratedMaxReps(
+  profile: AthleteProfile,
+  skillId: SkillId,
+  clampedRung: number
+): number {
+  const evalData = profile.evaluations[skillId];
+  const rungData = getLadderRung(skillId, clampedRung);
+  if (evalData && typeof evalData.maxReps === 'number' && evalData.maxReps > 0) {
+    const rungDiff = clampedRung - evalData.currentRung;
+    if (rungDiff === 0) return evalData.maxReps;
+    if (rungDiff > 0) {
+      return Math.max(1, Math.round(evalData.maxReps * Math.pow(0.82, rungDiff)));
+    }
+    return Math.min(20, Math.round(evalData.maxReps * Math.pow(1.18, Math.abs(rungDiff))));
+  }
+  return Math.max(2, rungData?.targetReps ?? 5);
 }
 
 function resolveExerciseName(exerciseId: string): string {
   return (
     EXERCISE_DB[exerciseId]?.name ??
-    FALLBACK_EXERCISE_META[exerciseId]?.name ??
     exerciseId
       .split('_')
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
@@ -388,9 +375,8 @@ function resolveKeyCue(exerciseId: string, override?: string): string {
   if (override && override.trim().length > 0) return override;
   return (
     EXERCISE_DB[exerciseId]?.keyCue ??
-    FALLBACK_EXERCISE_META[exerciseId]?.keyCue ??
     EXERCISE_DB[exerciseId]?.defaultCue ??
-    'Control full range with stacked posture and 0° wasted motion.'
+    'Control full range with stacked posture and zero wasted motion.'
   );
 }
 
@@ -398,34 +384,52 @@ function resolveProgressionTrigger(exerciseId: string, override?: string): strin
   if (override && override.trim().length > 0) return override;
   return (
     EXERCISE_DB[exerciseId]?.progressionTrigger ??
-    FALLBACK_EXERCISE_META[exerciseId]?.progressionTrigger ??
     'Hit all prescribed sets/reps cleanly → progress rung or load.'
   );
 }
 
 function resolveCervicalSwap(exerciseId: string): string {
-  return (
-    EXERCISE_DB[exerciseId]?.cervicalSafeSwapId ??
-    FALLBACK_CERVICAL_SWAPS[exerciseId] ??
-    exerciseId
-  );
+  return EXERCISE_DB[exerciseId]?.cervicalSafeSwapId ?? CERVICAL_SAFE_MAP[exerciseId] ?? exerciseId;
 }
 
-function restCueForBlock(
-  blockLabel: string,
-  pairGroup: 'A' | 'B' | 'C'
+function applyEquipmentFallback(
+  exerciseId: string,
+  equipmentAvailable: EquipmentTag[]
 ): string {
-  const num = blockLabel.endsWith('1') ? '2' : '1';
-  if (pairGroup === 'C') {
-    return `Pair w/ C${num} · 2m alt`;
+  if (!equipmentAvailable || equipmentAvailable.length === 0) return exerciseId;
+  const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
+  const def = EXERCISE_DB[exerciseId];
+  if (def && def.equipment.every((tag) => available.has(tag))) {
+    return exerciseId;
   }
-  return `Pair w/ ${pairGroup}${num} · 90s alt`;
+  // Prefer canonical altSwapIds whose equipment is fully available
+  if (def?.altSwapIds) {
+    for (const altId of def.altSwapIds) {
+      const altDef = EXERCISE_DB[altId];
+      if (altDef && altDef.equipment.every((tag) => available.has(tag))) {
+        return altId;
+      }
+    }
+  }
+  const rules = EQUIPMENT_FALLBACKS[exerciseId];
+  if (rules) {
+    for (const rule of rules) {
+      if (!available.has(rule.requires) && EXERCISE_DB[rule.swapId]) {
+        return rule.swapId;
+      }
+    }
+  }
+  return exerciseId;
 }
 
-function waveIntensityLabel(
-  waveStage: WaveStage,
-  prefix?: string
-): string {
+function restCueForBlock(blockLabel: string, pairGroup: 'A' | 'B' | 'C'): string {
+  const num = blockLabel.endsWith('1') ? '2' : '1';
+  return pairGroup === 'C'
+    ? `Pair w/ C${num} · 2m alt`
+    : `Pair w/ ${pairGroup}${num} · 90s alt`;
+}
+
+function waveIntensityLabel(waveStage: WaveStage, prefix?: string): string {
   const base =
     waveStage === 'accumulation'
       ? 'RPE 8'
@@ -470,10 +474,7 @@ function cloneScopedPrescriptions(
   items: ExercisePrescription[],
   prefix: string
 ): ExercisePrescription[] {
-  return items.map((item, idx) => ({
-    ...item,
-    id: `${prefix}_${idx + 1}`,
-  }));
+  return items.map((item, idx) => ({ ...item, id: `${prefix}_${idx + 1}` }));
 }
 
 interface RawPrescriptionSpec {
@@ -498,8 +499,8 @@ interface RawPrescriptionSpec {
 }
 
 /**
- * Generates wave-differentiated specs for any skill ladder rung so W1, W2, and W3
- * strictly progress in reps/hold, tempo, or intensity.
+ * Generates wave-differentiated specs for any skill ladder rung.
+ * Isometric W3 peak holds are strictly capped at <= 82% of calibrated max hold!
  */
 function skillSpec(
   profile: AthleteProfile,
@@ -515,44 +516,43 @@ function skillSpec(
 ): RawPrescriptionSpec {
   const clampedRung = clamp(rung, 0, 7);
   const rungData = getLadderRung(skillId, clampedRung);
-  const evalData = profile.evaluations[skillId];
   const isIso = rungData?.isIsometric ?? false;
   const exerciseId = rungData?.exerciseId ?? (isIso ? 'fl_tuck' : 'hspu_pike_elevated');
   const isDeload = waveStage === 'deload';
 
   if (isIso) {
-    const estimatedMax =
-      evalData && evalData.currentRung === clampedRung && evalData.maxHoldSec
-        ? evalData.maxHoldSec
-        : Math.max(6, Math.round((rungData?.targetHoldSec ?? 12) * 0.78));
+    const estimatedMax = getCalibratedMaxHold(profile, skillId, clampedRung);
     const prilepin = calculatePrilepin(estimatedMax, true, 'strength');
-    const holdDelta =
-      waveStage === 'accumulation'
-        ? 0
-        : waveStage === 'volume'
-          ? 2
-          : waveStage === 'peak'
-            ? 4
-            : 0;
-    const holdSec = Math.max(4, prilepin.perSetTarget + holdDelta);
+    const baseHold = Math.max(4, prilepin.perSetTarget);
+    const peakCap = Math.max(baseHold, Math.floor(estimatedMax * 0.82));
+
+    let holdSec = baseHold;
+    if (waveStage === 'volume') {
+      holdSec = Math.min(peakCap, baseHold + 1);
+    } else if (waveStage === 'peak') {
+      holdSec = Math.min(peakCap, baseHold <= 8 ? baseHold + 1 : baseHold + 2);
+    }
+
+    const actualPct = Math.round((holdSec / Math.max(1, estimatedMax)) * 100);
     const pctLabel =
-      waveStage === 'accumulation'
-        ? '65% Max'
-        : waveStage === 'volume'
-          ? '70% Max'
-          : waveStage === 'peak'
-            ? '75% Max'
-            : '60% Max';
+      waveStage === 'deload'
+        ? `${Math.min(65, actualPct)}% Max`
+        : `${Math.min(82, actualPct)}% Max`;
+
     const tempoOrHold =
       skillId === 'planche'
         ? `0° Lock · Lean ${leanCmForPhase(phaseNumber, weekInPhase)}`
         : skillId === 'front_lever' || skillId === 'back_lever'
           ? waveStage === 'peak'
             ? '0° Lock · Peak PPT Hold'
-            : '0° Lock · Depress + PPT'
+            : waveStage === 'volume'
+              ? '0° Lock · Density Hold'
+              : '0° Lock · Depress + PPT'
           : waveStage === 'peak'
             ? 'Quiet Line · Peak Tension'
-            : 'Stacked Line · Static';
+            : waveStage === 'volume'
+              ? 'Quiet Line · Density'
+              : 'Stacked Line · Static';
 
     return {
       blockLabel,
@@ -569,26 +569,16 @@ function skillSpec(
     };
   }
 
-  const baseReps =
-    evalData && evalData.currentRung === clampedRung && evalData.maxReps
-      ? Math.max(
-          1,
-          Math.min(
-            rungData?.targetReps ?? 6,
-            calculatePrilepin(evalData.maxReps, false, 'strength').perSetTarget
-          )
-        )
-      : Math.max(1, (rungData?.targetReps ?? 5) - 1);
-
-  const repDelta =
-    waveStage === 'accumulation'
-      ? 0
-      : waveStage === 'volume'
-        ? 1
-        : waveStage === 'peak'
-          ? 2
-          : 0;
-  const reps = Math.max(1, baseReps + repDelta);
+  const estimatedMaxReps = getCalibratedMaxReps(profile, skillId, clampedRung);
+  const baseReps = Math.max(
+    1,
+    Math.min(
+      rungData?.targetReps ?? 6,
+      calculatePrilepin(estimatedMaxReps, false, 'strength').perSetTarget
+    )
+  );
+  const repDelta = waveStage === 'volume' ? 1 : waveStage === 'peak' ? 2 : 0;
+  const reps = isDeload ? Math.max(1, baseReps) : Math.max(1, baseReps + repDelta);
   const tempoOrHold =
     skillId === 'hspu' && exerciseId === 'hspu_wall_partial'
       ? `Dead-Stop · ${padStackForPhase(phaseNumber, weekInPhase)}`
@@ -606,125 +596,13 @@ function skillSpec(
     exerciseId,
     baseSets,
     isIsometric: false,
-    targetReps: isDeload ? Math.max(1, baseReps) : reps,
+    targetReps: reps,
     tempoOrHold,
     intensity: waveIntensityLabel(waveStage),
     skillId,
     rung: clampedRung,
     ...extra,
   };
-}
-
-function finalizePrescription(
-  spec: RawPrescriptionSpec,
-  weekNumber: number,
-  slotType: DaySlotType,
-  intensityMode: IntensityMode,
-  waveStage: WaveStage,
-  exerciseOverrides?: Record<string, string>
-): ExercisePrescription {
-  const id = `w${weekNumber}_${slotType}_${spec.blockLabel}`;
-  const isDeload = waveStage === 'deload';
-  const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(spec.exerciseId);
-
-  let finalExerciseId = spec.exerciseId;
-  let swappedForCervical = false;
-
-  if (intensityMode === 'cervical_safe') {
-    const candidate = resolveCervicalSwap(spec.exerciseId);
-    if (candidate !== spec.exerciseId) {
-      finalExerciseId = candidate;
-      swappedForCervical = true;
-    }
-  }
-
-  const overrideCandidate = exerciseOverrides?.[id];
-  if (overrideCandidate && EXERCISE_DB[overrideCandidate]) {
-    finalExerciseId = overrideCandidate;
-  }
-
-  const sets = adjustSets(
-    spec.baseSets,
-    intensityMode,
-    isDeload,
-    isNeckAdjacent || swappedForCervical
-  );
-
-  const exerciseDef = EXERCISE_DB[finalExerciseId];
-  const isIsometric = exerciseDef ? exerciseDef.isIsometric : spec.isIsometric;
-
-  let holdSec = isIsometric ? spec.targetHoldSec ?? 12 : undefined;
-  let reps = !isIsometric ? spec.targetReps ?? 8 : undefined;
-  if (swappedForCervical && !isIsometric && spec.isIsometric) {
-    reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
-    holdSec = undefined;
-  }
-  if (swappedForCervical && finalExerciseId === 'db_overhead_press') {
-    reps =
-      waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
-  }
-  if (swappedForCervical && finalExerciseId === 'press_seated_compression') {
-    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
-  }
-  if (swappedForCervical && finalExerciseId === 'bar_hang_hollow') {
-    holdSec = waveStage === 'volume' ? 30 : waveStage === 'peak' ? 35 : 25;
-  }
-  if (swappedForCervical && finalExerciseId === 'mob_pike_compression') {
-    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
-  }
-
-  const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, spec.suffix);
-  const name = resolveExerciseName(finalExerciseId);
-  const restCue = spec.restCue ?? restCueForBlock(spec.blockLabel, spec.pairGroup);
-  const keyCue = resolveKeyCue(
-    finalExerciseId,
-    finalExerciseId === spec.exerciseId ? spec.keyCue : undefined
-  );
-  const progressionTrigger = isDeload
-    ? 'Deload check: crisp pain-free form → attempt Phase Gate test.'
-    : resolveProgressionTrigger(
-        finalExerciseId,
-        finalExerciseId === spec.exerciseId ? spec.progressionTrigger : undefined
-      );
-
-  return {
-    id,
-    blockLabel: spec.blockLabel,
-    exerciseId: finalExerciseId,
-    name,
-    sets,
-    setsReps,
-    tempoOrHold: spec.tempoOrHold,
-    intensity: spec.intensity,
-    restCue,
-    keyCue,
-    progressionTrigger,
-    isIsometric,
-    targetHoldSec: holdSec,
-    targetReps: reps,
-    pairGroup: spec.pairGroup,
-    restMobilityNote: spec.restMobilityNote,
-    restMobilityExerciseId: spec.restMobilityExerciseId,
-    skillId: spec.skillId,
-    rung: spec.rung,
-    bandAssistance: spec.bandAssistance,
-  };
-}
-
-function estimateGymMinutes(
-  prescriptions: ExercisePrescription[],
-  intensityMode: IntensityMode,
-  isDeload: boolean
-): number {
-  const totalSets = prescriptions.reduce((sum, p) => sum + p.sets, 0);
-  const raw = 6 + totalSets * 2.4;
-  if (isDeload) {
-    return clamp(Math.round(raw), 34, 48);
-  }
-  if (intensityMode === 'moderate') {
-    return clamp(Math.round(raw), 46, 54);
-  }
-  return clamp(Math.round(raw), 50, 58);
 }
 
 function buildDynamicWaveSpec(
@@ -734,18 +612,10 @@ function buildDynamicWaveSpec(
   baseSets: number,
   baseReps: number,
   waveStage: WaveStage,
-  opts?: {
+  opts?: Partial<RawPrescriptionSpec> & {
     tempoBase?: string;
     tempoVol?: string;
     tempoPeak?: string;
-    suffix?: string;
-    keyCue?: string;
-    progressionTrigger?: string;
-    bandAssistance?: string;
-    restMobilityNote?: string;
-    restMobilityExerciseId?: string;
-    skillId?: SkillId;
-    rung?: number;
     intensityPrefix?: string;
   }
 ): RawPrescriptionSpec {
@@ -792,27 +662,21 @@ function buildIsoWaveSpec(
   baseSets: number,
   baseHoldSec: number,
   waveStage: WaveStage,
-  opts?: {
+  opts?: Partial<RawPrescriptionSpec> & {
     tempoBase?: string;
     tempoVol?: string;
     tempoPeak?: string;
-    keyCue?: string;
-    progressionTrigger?: string;
-    bandAssistance?: string;
-    restMobilityNote?: string;
-    restMobilityExerciseId?: string;
-    skillId?: SkillId;
-    rung?: number;
     intensityPrefix?: string;
   }
 ): RawPrescriptionSpec {
+  const step = baseHoldSec <= 8 ? 1 : 2;
   const holdSec =
     waveStage === 'accumulation'
       ? baseHoldSec
       : waveStage === 'volume'
-        ? baseHoldSec + 2
+        ? baseHoldSec + step
         : waveStage === 'peak'
-          ? baseHoldSec + 4
+          ? baseHoldSec + step * 2
           : Math.max(4, baseHoldSec);
   const tempoOrHold =
     waveStage === 'accumulation'
@@ -841,12 +705,221 @@ function buildIsoWaveSpec(
   };
 }
 
+function getHipMobility(profile: AthleteProfile): {
+  restMobilityNote: string;
+  restMobilityExerciseId: string;
+} {
+  if (profile.benchmarks.hipFlexorTight === false) {
+    return {
+      restMobilityNote: 'Thoracic Extension — 30s active opener',
+      restMobilityExerciseId: 'thoracic_extension_bench',
+    };
+  }
+  return {
+    restMobilityNote: 'PNF Couch Stretch — 45s / side',
+    restMobilityExerciseId: 'mob_couch_stretch',
+  };
+}
+
+function getHamstringMobility(profile: AthleteProfile): {
+  restMobilityNote: string;
+  restMobilityExerciseId: string;
+} {
+  if (profile.benchmarks.hamstringsFlexible === false) {
+    return {
+      restMobilityNote: 'Jefferson Curl — 5 slow reps during rest',
+      restMobilityExerciseId: 'jefferson_curl',
+    };
+  }
+  return {
+    restMobilityNote: 'Pancake Stretch — 45s chest-forward',
+    restMobilityExerciseId: 'mob_pancake_stretch',
+  };
+}
+
+function finalizePrescription(
+  spec: RawPrescriptionSpec,
+  weekNumber: number,
+  slotType: DaySlotType,
+  profile: AthleteProfile,
+  waveStage: WaveStage,
+  exerciseOverrides?: Record<string, string>,
+  slotOverrides?: Record<string, string>
+): ExercisePrescription {
+  const id = `w${weekNumber}_${slotType}_${spec.blockLabel}`;
+  const slotKey = `${slotType}_${spec.blockLabel}`;
+  const isDeload = waveStage === 'deload';
+  const intensityMode = profile.intensityMode;
+  const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(spec.exerciseId);
+
+  let finalExerciseId = applyEquipmentFallback(
+    spec.exerciseId,
+    profile.equipmentAvailable
+  );
+  let swappedForCervical = false;
+
+  if (intensityMode === 'cervical_safe') {
+    const candidate = resolveCervicalSwap(finalExerciseId);
+    if (candidate !== finalExerciseId) {
+      finalExerciseId = candidate;
+      swappedForCervical = true;
+    }
+  }
+
+  // Override precedence: exact week override > phase/slot override > compiled default
+  const overrideCandidate = exerciseOverrides?.[id] ?? slotOverrides?.[slotKey];
+  if (overrideCandidate && EXERCISE_DB[overrideCandidate]) {
+    finalExerciseId = overrideCandidate;
+  }
+
+  const sets = adjustSets(
+    spec.baseSets,
+    intensityMode,
+    isDeload,
+    isNeckAdjacent || swappedForCervical
+  );
+
+  const exerciseDef = EXERCISE_DB[finalExerciseId];
+  const isIsometric = exerciseDef ? exerciseDef.isIsometric : spec.isIsometric;
+
+  let holdSec = isIsometric ? spec.targetHoldSec ?? 12 : undefined;
+  let reps = !isIsometric ? spec.targetReps ?? 8 : undefined;
+  if (swappedForCervical && !isIsometric && spec.isIsometric) {
+    reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
+    holdSec = undefined;
+  }
+  if (swappedForCervical && finalExerciseId === 'db_overhead_press') {
+    reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
+  }
+  if (swappedForCervical && finalExerciseId === 'press_seated_compression') {
+    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
+  }
+  if (swappedForCervical && finalExerciseId === 'bar_hang_hollow') {
+    holdSec = waveStage === 'volume' ? 30 : waveStage === 'peak' ? 35 : 25;
+  }
+  if (swappedForCervical && finalExerciseId === 'mob_pike_compression') {
+    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
+  }
+  if (swappedForCervical && finalExerciseId === 'mob_pancake_stretch') {
+    holdSec = waveStage === 'volume' ? 40 : waveStage === 'peak' ? 45 : 35;
+  }
+  if (swappedForCervical && finalExerciseId === 'lsit_parallettes') {
+    holdSec = waveStage === 'volume' ? 14 : waveStage === 'peak' ? 16 : 12;
+  }
+
+  const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, spec.suffix);
+  const name = resolveExerciseName(finalExerciseId);
+  const restCue = spec.restCue ?? restCueForBlock(spec.blockLabel, spec.pairGroup);
+  const keyCue = resolveKeyCue(
+    finalExerciseId,
+    finalExerciseId === spec.exerciseId ? spec.keyCue : undefined
+  );
+  const progressionTrigger = isDeload
+    ? 'Deload check: crisp pain-free form → attempt Phase Gate test.'
+    : resolveProgressionTrigger(
+        finalExerciseId,
+        finalExerciseId === spec.exerciseId ? spec.progressionTrigger : undefined
+      );
+
+  return {
+    id,
+    blockLabel: spec.blockLabel,
+    exerciseId: finalExerciseId,
+    name,
+    sets,
+    setsReps,
+    tempoOrHold: spec.tempoOrHold,
+    intensity: spec.intensity,
+    restCue,
+    keyCue,
+    progressionTrigger,
+    isIsometric,
+    targetHoldSec: holdSec,
+    targetReps: reps,
+    pairGroup: spec.pairGroup,
+    restMobilityNote: spec.restMobilityNote,
+    restMobilityExerciseId: spec.restMobilityExerciseId,
+    skillId: spec.skillId,
+    rung: spec.rung,
+    bandAssistance: spec.bandAssistance,
+  };
+}
+
+/**
+ * Ensures cervical-safe swaps never duplicate the same exercise inside a day/pair.
+ */
+function dedupeCervicalDay(
+  prescriptions: ExercisePrescription[],
+  waveStage: WaveStage
+): ExercisePrescription[] {
+  const seen = new Set<string>();
+  return prescriptions.map((rx) => {
+    if (!seen.has(rx.exerciseId)) {
+      seen.add(rx.exerciseId);
+      return rx;
+    }
+    const pool = CERVICAL_DEDUPE_POOLS[rx.exerciseId] ?? [
+      'hollow_body_rock',
+      'scapula_pushup',
+      'mob_pancake_stretch',
+      'thoracic_extension_bench',
+      'lsit_parallettes',
+    ];
+    const replacement = pool.find((id) => !seen.has(id) && Boolean(EXERCISE_DB[id]));
+    if (!replacement) {
+      seen.add(rx.exerciseId);
+      return rx;
+    }
+    seen.add(replacement);
+    const def = EXERCISE_DB[replacement];
+    const isIso = def?.isIsometric ?? rx.isIsometric;
+    const holdSec = isIso
+      ? waveStage === 'volume'
+        ? 22
+        : waveStage === 'peak'
+          ? 25
+          : 20
+      : undefined;
+    const reps = !isIso
+      ? waveStage === 'volume'
+        ? 9
+        : waveStage === 'peak'
+          ? 10
+          : 8
+      : undefined;
+    return {
+      ...rx,
+      exerciseId: replacement,
+      name: resolveExerciseName(replacement),
+      isIsometric: isIso,
+      targetHoldSec: holdSec,
+      targetReps: reps,
+      setsReps: buildSetsReps(rx.sets, isIso, holdSec, reps),
+      keyCue: resolveKeyCue(replacement),
+      progressionTrigger: resolveProgressionTrigger(replacement),
+    };
+  });
+}
+
+function estimateGymMinutes(
+  prescriptions: ExercisePrescription[],
+  intensityMode: IntensityMode,
+  isDeload: boolean
+): number {
+  const totalSets = prescriptions.reduce((sum, p) => sum + p.sets, 0);
+  const raw = 6 + totalSets * 2.4;
+  if (isDeload) return clamp(Math.round(raw), 30, 44);
+  if (intensityMode === 'moderate') return clamp(Math.round(raw), 38, 48);
+  return clamp(Math.round(raw), 48, 58);
+}
+
 function buildGymDaySpecs(
   profile: AthleteProfile,
   slotType: 'sa_a' | 'ba_a' | 'sa_b' | 'ba_b',
   phaseNumber: number,
   weekInPhase: number,
-  waveStage: WaveStage
+  waveStage: WaveStage,
+  bandLevels?: Partial<Record<SkillId, BandLevel>>
 ): {
   title: string;
   subtitle: string;
@@ -855,8 +928,12 @@ function buildGymDaySpecs(
 } {
   const goal: PrimaryGoalId = profile.primaryGoal;
   const press = getPressExercisePair(profile, phaseNumber);
-  const isPressNegPhase = needsPressNegatives(profile) && phaseNumber <= 2;
-  const bandStep = bandForPhase(phaseNumber, weekInPhase);
+  const isPressNegP1 = needsPressNegatives(profile) && phaseNumber === 1;
+  const isPressBandP2 = needsPressNegatives(profile) && phaseNumber === 2;
+  const pressBand = bandForPhase('press_hs', phaseNumber, weekInPhase, profile, bandLevels);
+  const flBand = bandForPhase('front_lever', phaseNumber, weekInPhase, profile, bandLevels);
+  const hipMob = getHipMobility(profile);
+  const hamMob = getHamstringMobility(profile);
 
   const hspuRung = getPhaseRung(profile, 'hspu', phaseNumber);
   const flRung = getPhaseRung(profile, 'front_lever', phaseNumber);
@@ -865,59 +942,75 @@ function buildGymDaySpecs(
   const hsRung = getPhaseRung(profile, 'handstand', phaseNumber);
   const muRung = getPhaseRung(profile, 'muscle_up', phaseNumber);
 
-  const pullKg = profile.benchmarks.weightedPullUpKg;
-  const dipKg = profile.benchmarks.weightedDipKg;
-  const decKg = profile.benchmarks.weightedDeclinePushUpKg;
-  const pullSuffix = pullKg ? `(+${pullKg} kg)` : undefined;
-  const dipSuffix = dipKg ? `(+${dipKg} kg)` : undefined;
-  const decSuffix = decKg ? `(+${decKg} kg)` : undefined;
+  const pullSuffix = profile.benchmarks.weightedPullUpKg
+    ? `(+${profile.benchmarks.weightedPullUpKg} kg)`
+    : undefined;
+  const dipSuffix = profile.benchmarks.weightedDipKg
+    ? `(+${profile.benchmarks.weightedDipKg} kg)`
+    : undefined;
+  const decSuffix = profile.benchmarks.weightedDeclinePushUpKg
+    ? `(+${profile.benchmarks.weightedDeclinePushUpKg} kg)`
+    : undefined;
 
-  // Pillar 1 & 2 helpers
   const pressPrimarySpec = (blockLabel: string, pairGroup: 'A' | 'B', baseSets: number) =>
-    isPressNegPhase
+    isPressNegP1
       ? buildDynamicWaveSpec(blockLabel, pairGroup, press.primaryId, baseSets, 3, waveStage, {
           tempoBase: 'Tempo 4-1-X (Lower)',
           tempoVol: 'Tempo 5-0-X (Lower)',
           tempoPeak: 'Tempo 6-0-X (Lower)',
-          keyCue: 'Stack shoulders past wrists, 0° elbows, straddle low and slow.',
-          progressionTrigger: 'All 4×3 @ 5s lower → progress to box straddle press.',
           restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
           restMobilityExerciseId: 'press_seated_compression',
           skillId: 'press_hs',
           rung: press.primaryRung,
         })
-      : skillSpec(profile, 'press_hs', press.primaryRung, blockLabel, pairGroup, baseSets, weekInPhase, waveStage, phaseNumber, {
-          restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
-          restMobilityExerciseId: 'press_seated_compression',
-        });
+      : isPressBandP2
+        ? buildDynamicWaveSpec(blockLabel, pairGroup, press.primaryId, baseSets, 4, waveStage, {
+            tempoBase: '1s Top Float · Pause',
+            tempoVol: '2s Top Float · Control',
+            tempoPeak: '2s Hover · Lighter Band',
+            bandAssistance: pressBand,
+            intensityPrefix: pressBand,
+            restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
+            restMobilityExerciseId: 'press_seated_compression',
+            skillId: 'press_hs',
+            rung: press.primaryRung,
+          })
+        : skillSpec(profile, 'press_hs', press.primaryRung, blockLabel, pairGroup, baseSets, weekInPhase, waveStage, phaseNumber, {
+            restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
+            restMobilityExerciseId: 'press_seated_compression',
+          });
 
   const pressCompanionSpec = (blockLabel: string, pairGroup: 'A' | 'B', baseSets: number) =>
-    isPressNegPhase
-      ? buildIsoWaveSpec(blockLabel, pairGroup, press.companionId, baseSets, 10, waveStage, {
-          tempoBase: 'Stacked Float · Tip-Toe',
-          tempoVol: 'Stacked Float · Light Toes',
-          tempoPeak: 'Stacked Float · Micro Hover',
-          keyCue: 'Push floor hard, hips high over wrists until toes feel weightless.',
-          progressionTrigger: 'All 4×12s silent float → begin unassisted liftoffs.',
-          restMobilityNote: 'Pancake Stretch — 45s chest-forward during rest',
-          restMobilityExerciseId: 'mob_pancake_stretch',
-          skillId: 'press_hs',
-          rung: press.companionRung,
+    isPressNegP1
+      ? skillSpec(profile, 'press_hs', press.companionRung, blockLabel, pairGroup, baseSets, weekInPhase, waveStage, phaseNumber, {
+          tempoOrHold:
+            waveStage === 'accumulation'
+              ? 'Stacked Float · Tip-Toe'
+              : waveStage === 'volume'
+                ? 'Stacked Float · Light Toes'
+                : waveStage === 'peak'
+                  ? 'Stacked Float · Micro Hover'
+                  : 'Stacked Float · Crisp',
+          ...hamMob,
         })
-      : skillSpec(profile, 'press_hs', press.companionRung, blockLabel, pairGroup, baseSets, weekInPhase, waveStage, phaseNumber, {
-          restMobilityNote: 'Pancake Stretch — 45s chest-forward during rest',
-          restMobilityExerciseId: 'mob_pancake_stretch',
-        });
+      : isPressBandP2
+        ? buildDynamicWaveSpec(blockLabel, pairGroup, 'press_ctw_straddle_neg', baseSets, 3, waveStage, {
+            tempoBase: 'Tempo 5-1-X (Lower)',
+            tempoVol: 'Tempo 6-0-X (Lower)',
+            tempoPeak: 'Tempo 6-1-X · Pause Bottom',
+            ...hamMob,
+            skillId: 'press_hs',
+            rung: 2,
+          })
+        : skillSpec(profile, 'press_hs', press.companionRung, blockLabel, pairGroup, baseSets, weekInPhase, waveStage, phaseNumber, hamMob);
 
   const pressBandSpec = (blockLabel: string, pairGroup: 'A' | 'B' | 'C', baseSets: number) =>
     buildDynamicWaveSpec(blockLabel, pairGroup, 'press_band_straddle_liftoff', baseSets, 4, waveStage, {
       tempoBase: '1s Top Float · Pause',
       tempoVol: '2s Top Float · Control',
       tempoPeak: '2s Hover · Lighter Band',
-      bandAssistance: bandStep,
-      intensityPrefix: bandStep,
-      keyCue: 'Drive hips over wrists smoothly before feet leave the ground.',
-      progressionTrigger: 'All 4×5 quiet liftoffs → drop 1 band thickness.',
+      bandAssistance: pressBand,
+      intensityPrefix: pressBand,
       restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
       restMobilityExerciseId: 'press_seated_compression',
     });
@@ -927,132 +1020,119 @@ function buildGymDaySpecs(
       tempoBase: '0° Lock · Full Line',
       tempoVol: '0° Lock · Tight Glutes',
       tempoPeak: '0° Lock · Peak PPT',
-      bandAssistance: bandStep,
-      intensityPrefix: bandStep,
-      keyCue: 'Keep head-to-ankle line flat horizontal; depress blades into back pockets.',
-      progressionTrigger: 'All 4×10s clean → drop 1 band thickness.',
+      bandAssistance: flBand,
+      intensityPrefix: flBand,
     });
 
+  const maintFlSpec = (label: string, group: 'A' | 'B', baseSets: number) =>
+    isSkillOff(profile, 'front_lever')
+      ? buildIsoWaveSpec(label, group, 'lsit_parallettes', baseSets, 14, waveStage)
+      : skillSpec(profile, 'front_lever', flRung, label, group, baseSets, weekInPhase, waveStage, phaseNumber, {
+          restMobilityNote: 'Pike Compression — 20s active lifts',
+          restMobilityExerciseId: 'mob_pike_compression',
+        });
+
+  const maintBlSpec = (label: string, group: 'A' | 'B', baseSets: number) =>
+    isSkillOff(profile, 'back_lever')
+      ? buildDynamicWaveSpec(label, group, 'hollow_body_rock', baseSets, 8, waveStage)
+      : skillSpec(profile, 'back_lever', blRung, label, group, baseSets, weekInPhase, waveStage, phaseNumber);
+
   const hspuPikeTransferSpec = (blockLabel: string, pairGroup: 'A' | 'B' | 'C', baseSets: number) =>
-    buildDynamicWaveSpec(blockLabel, pairGroup, 'hspu_parallette_box_pike', baseSets, 5, waveStage, {
-      tempoBase: '1s Dead-Stop Bottom',
-      tempoVol: '1.5s Dead-Stop Bottom',
-      tempoPeak: '2s Dead-Stop · Tripod',
-      keyCue: 'Shift nose far forward past parallettes; press straight through scapulae.',
-      progressionTrigger: 'All 4×6 @ 2s dead-stop → progress to wall HSPU eccentrics.',
-      restMobilityNote: 'PNF Couch Stretch — 45s / side',
-      restMobilityExerciseId: 'mob_couch_stretch',
-    });
+    buildDynamicWaveSpec(
+      blockLabel,
+      pairGroup,
+      phaseNumber >= 5 ? 'hspu_banded' : 'hspu_parallette_box_pike',
+      baseSets,
+      5,
+      waveStage,
+      {
+        tempoBase: '1s Dead-Stop Bottom',
+        tempoVol: '1.5s Dead-Stop Bottom',
+        tempoPeak: '2s Dead-Stop · Tripod',
+        ...hipMob,
+      }
+    );
 
   const plancheLeanSpec = (blockLabel: string, pairGroup: 'A' | 'B' | 'C', baseSets: number) =>
     buildIsoWaveSpec(blockLabel, pairGroup, 'pl_planche_lean', baseSets, 18, waveStage, {
       tempoBase: `Lean ${leanCmForPhase(phaseNumber, 1)}`,
       tempoVol: `Lean ${leanCmForPhase(phaseNumber, 2)}`,
       tempoPeak: `Lean ${leanCmForPhase(phaseNumber, 3)}`,
-      keyCue: 'Protract hard, squeeze glutes into PPT, elbows 0° locked over fingers.',
-      progressionTrigger: 'All 3×22s steady → advance forward lean +2 cm.',
     });
 
-  // Pillar 3: Heavy mechanical tension Block C finishers (strictly 2–3 × 6–10 @ RPE 8–9)
-  const blockCSaStandard = (c1: RawPrescriptionSpec, c2: RawPrescriptionSpec) => [c1, c2];
-
-  const cWeightedDip = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'w_dip', baseSets, 6, waveStage, {
+  // Heavy mechanical tension Block C finishers (strictly 2–3 × 6–10 @ RPE 8–9)
+  const cWeightedDip = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'w_dip', 3, 6, waveStage, {
       suffix: dipSuffix,
       tempoBase: 'Tempo 3-1-X',
       tempoVol: 'Tempo 3-1-X · Control',
       tempoPeak: 'Tempo 4-1-X · Heavy',
-      keyCue: 'Hit 90°+ shoulder depth smoothly and depress into clean lockout.',
-      progressionTrigger: 'All 3×8 clean @ RPE 8.5 → add +2.5 kg.',
       restMobilityNote: 'Pike Compression — 20s active lifts',
       restMobilityExerciseId: 'mob_pike_compression',
     });
 
-  const cDbOverhead = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'db_overhead_press', baseSets, 7, waveStage, {
+  const cDbOverhead = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'db_overhead_press', 3, 7, waveStage, {
       tempoBase: 'Tempo 3-0-X',
       tempoVol: 'Tempo 3-1-X',
       tempoPeak: 'Tempo 3-1-X · Top Lock',
-      keyCue: 'Press strictly in scapular plane; keep lower ribs stacked over hips.',
-      progressionTrigger: 'All 3×9 clean → add +1–2 kg per hand.',
     });
 
-  const cWeightedPullup = (label: string, baseSets = 3, explosive = false) =>
-    buildDynamicWaveSpec(label, 'C', 'w_pullup', baseSets, 6, waveStage, {
+  const cWeightedPullup = (label: string, explosive = false) =>
+    buildDynamicWaveSpec(label, 'C', 'w_pullup', 3, 6, waveStage, {
       suffix: pullSuffix,
       tempoBase: explosive ? 'Explosive C2B · 2-1-X' : 'Tempo 3-1-X',
       tempoVol: explosive ? 'High Pull · 2-1-X' : 'Tempo 3-1-X · Control',
       tempoPeak: explosive ? 'Sternum Pull · Peak' : 'Tempo 4-1-X · Heavy',
-      keyCue: explosive
-        ? 'Drive bar explosively toward lower sternum from full dead-hang.'
-        : 'Depress shoulders cleanly at bottom and clear chin without neck crane.',
-      progressionTrigger: 'All 3×8 clean @ RPE 8.5 → add +2.5 kg.',
-      restMobilityNote: 'PNF Couch Stretch — 45s / side',
-      restMobilityExerciseId: 'mob_couch_stretch',
+      ...hipMob,
     });
 
-  const cWeightedDeclinePushup = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'w_decline_pushup', baseSets, 8, waveStage, {
+  const cWeightedDeclinePushup = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'w_decline_pushup', 3, 8, waveStage, {
       suffix: decSuffix,
       tempoBase: 'Tempo 3-1-X',
       tempoVol: 'Tempo 3-1-X · Hollow',
       tempoPeak: 'Tempo 4-1-X · Protract',
-      keyCue: 'Hold hollow PPT line and push into 1s protraction cap at top.',
-      progressionTrigger: 'All 3×10 crisp → add +2.5 kg plate.',
     });
 
-  const cSaPulldown = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'sa_pulldown_straight_arm', baseSets, 8, waveStage, {
+  const cSaPulldown = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'sa_pulldown_straight_arm', 3, 8, waveStage, {
       tempoBase: '1s Hip Pause · 0° Elbow',
       tempoVol: '1.5s Hip Pause · Heavy',
       tempoPeak: '2s Hip Squeeze · Peak',
-      keyCue: 'Hinge 30°, arms dead straight, sweep handle tightly into upper thighs.',
-      progressionTrigger: 'All 3×10 crisp pause → add +2.5 kg.',
     });
 
-  const cZanettiRaise = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'pl_zanetti_raise', baseSets, 7, waveStage, {
+  const cZanettiRaise = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'pl_zanetti_raise', 3, 7, waveStage, {
       tempoBase: '1s Shoulder-Line Hold',
       tempoVol: '1.5s Top Hold · Control',
       tempoPeak: '2s Top Hold · Peak',
-      keyCue: 'Elbows locked 0°; drive forward delts smooth to parallel.',
-      progressionTrigger: 'All 3×9 clean → add +1–2 kg DB.',
     });
 
-  const cPppu = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'pseudo_planche_pushup', baseSets, 6, waveStage, {
+  const cPppu = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'pseudo_planche_pushup', 3, 6, waveStage, {
       tempoBase: '2s Top Protract Pause',
       tempoVol: '2s Top · +1 Rep',
       tempoPeak: '2s Top · Lean +2 cm',
-      keyCue: `Hold ${leanCmForPhase(phaseNumber, weekInPhase)} lean through the entire press.`,
-      progressionTrigger: 'All 3×8 @ 2s top protraction → lean +2–3 cm further.',
-      restMobilityNote: 'Pancake Stretch — 45s chest-forward',
-      restMobilityExerciseId: 'mob_pancake_stretch',
+      ...hamMob,
     });
 
-  const cFacePull = (label: string, baseSets = 3) =>
-    buildDynamicWaveSpec(label, 'C', 'face_pull_band', baseSets, 8, waveStage, {
+  const cFacePull = (label: string) =>
+    buildDynamicWaveSpec(label, 'C', 'face_pull_band', 3, 8, waveStage, {
       tempoBase: '2s External-Rot Hold',
       tempoVol: '2s Hold · Step Back',
       tempoPeak: '3s Hold · Peak Tension',
-      keyCue: 'Lead thumbs back past ears keeping ribs stacked and neck relaxed.',
-      progressionTrigger: 'All 3×10 @ 2s pause → increase band thickness.',
-      restMobilityNote: 'PNF Couch Stretch — 45s / side',
-      restMobilityExerciseId: 'mob_couch_stretch',
+      ...hipMob,
     });
 
-  // Goal-specific workout architecture across ALL 5 Primary Goals
   if (goal === 'front_lever') {
     if (slotType === 'sa_a') {
       return {
         title: 'Straight-Arm A · Front Lever Primary',
         subtitle: 'Prilepin FL static + band-assisted full line + FL raises',
-        focusSkills: ['front_lever', 'planche', 'back_lever'],
+        focusSkills: ['front_lever', 'back_lever'],
         specs: [
-          skillSpec(profile, 'front_lever', flRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, {
-            restMobilityNote: 'Pancake Stretch — 45s during rest',
-            restMobilityExerciseId: 'mob_pancake_stretch',
-          }),
+          skillSpec(profile, 'front_lever', flRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, hamMob),
           flBandSpec('A2', 'A', 4),
           buildDynamicWaveSpec('B1', 'B', 'fl_raise_pull', 3, 4, waveStage, {
             tempoBase: 'Tempo 3-1-X',
@@ -1060,8 +1140,9 @@ function buildGymDaySpecs(
             tempoPeak: 'Tempo 5-1-X · Control',
             skillId: 'front_lever',
           }),
-          skillSpec(profile, 'back_lever', blRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          ...blockCSaStandard(cSaPulldown('C1'), cFacePull('C2')),
+          maintBlSpec('B2', 'B', 3),
+          cSaPulldown('C1'),
+          cFacePull('C2'),
         ],
       };
     }
@@ -1080,7 +1161,8 @@ function buildGymDaySpecs(
             skillId: 'front_lever',
           }),
           skillSpec(profile, 'handstand', hsRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          ...blockCSaStandard(cPppu('C1'), cSaPulldown('C2')),
+          cPppu('C1'),
+          cSaPulldown('C2'),
         ],
       };
     }
@@ -1094,16 +1176,11 @@ function buildGymDaySpecs(
             tempoBase: 'Tempo 2-1-X',
             tempoVol: 'Tempo 3-1-X',
             tempoPeak: 'Tempo 3-2-X · Top Hold',
-            restMobilityNote: 'PNF Couch Stretch — 45s / side',
-            restMobilityExerciseId: 'mob_couch_stretch',
+            ...hipMob,
           }),
           hspuPikeTransferSpec('A2', 'A', 3),
           skillSpec(profile, 'muscle_up', muRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          buildDynamicWaveSpec('B2', 'B', 'fl_ice_cream_maker', 3, 5, waveStage, {
-            tempoBase: '1s Pause',
-            tempoVol: '1.5s Pause',
-            tempoPeak: '2s Pause',
-          }),
+          buildDynamicWaveSpec('B2', 'B', 'dragon_flag_neg', 3, 4, waveStage),
           cWeightedPullup('C1'),
           cSaPulldown('C2'),
         ],
@@ -1114,11 +1191,7 @@ function buildGymDaySpecs(
       subtitle: 'Dynamic FL pulls + overhead strength + weighted C-block',
       focusSkills: ['front_lever', 'muscle_up'],
       specs: [
-        buildDynamicWaveSpec('A1', 'A', 'fl_row_tuck', 4, 6, waveStage, {
-          tempoBase: 'Tempo 2-1-X',
-          tempoVol: 'Tempo 3-1-X',
-          tempoPeak: 'Tempo 3-2-X',
-        }),
+        buildDynamicWaveSpec('A1', 'A', 'ring_or_cable_row', 4, 7, waveStage),
         skillSpec(profile, 'hspu', hspuRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
         buildDynamicWaveSpec('B1', 'B', 'mu_explosive_pullup', 3, 4, waveStage),
         buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
@@ -1135,10 +1208,7 @@ function buildGymDaySpecs(
         subtitle: 'Prilepin planche holds + lean-to-tuck press + FL/BL maint',
         focusSkills: ['planche', 'front_lever', 'back_lever'],
         specs: [
-          skillSpec(profile, 'planche', plRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, {
-            restMobilityNote: 'Pancake Stretch — 45s during rest',
-            restMobilityExerciseId: 'mob_pancake_stretch',
-          }),
+          skillSpec(profile, 'planche', plRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, hamMob),
           buildDynamicWaveSpec('A2', 'A', 'pl_tuck_press', 4, 3, waveStage, {
             tempoBase: '1s Tuck Float',
             tempoVol: '2s Tuck Float',
@@ -1146,8 +1216,9 @@ function buildGymDaySpecs(
             skillId: 'planche',
           }),
           plancheLeanSpec('B1', 'B', 3),
-          skillSpec(profile, 'front_lever', flRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          ...blockCSaStandard(cZanettiRaise('C1'), cFacePull('C2')),
+          maintFlSpec('B2', 'B', 3),
+          cZanettiRaise('C1'),
+          cFacePull('C2'),
         ],
       };
     }
@@ -1160,27 +1231,30 @@ function buildGymDaySpecs(
           skillSpec(profile, 'planche', Math.max(0, plRung - 1), 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber),
           pressPrimarySpec('A2', 'A', 3),
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          skillSpec(profile, 'back_lever', blRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          ...blockCSaStandard(cPppu('C1'), cFacePull('C2')),
+          maintBlSpec('B2', 'B', 3),
+          cPppu('C1'),
+          cFacePull('C2'),
         ],
       };
     }
     if (slotType === 'ba_a') {
       return {
         title: 'Bent-Arm A · Planche Pushing Drive',
-        subtitle: 'PPPU 2s protraction + FL row + Zanetti & weighted push',
+        subtitle: 'Tuck planche push-ups + ring rows + Zanetti & weighted push',
         focusSkills: ['planche', 'hspu'],
         specs: [
-          buildDynamicWaveSpec('A1', 'A', 'pseudo_planche_pushup', 4, 6, waveStage, {
+          buildDynamicWaveSpec('A1', 'A', phaseNumber >= 3 ? 'pl_tuck_pushup' : 'pseudo_planche_pushup', 4, 6, waveStage, {
             tempoBase: '2s Top Protract Pause',
             tempoVol: '2s Top · Density',
             tempoPeak: '3s Top · Peak Lean',
-            restMobilityNote: 'PNF Couch Stretch — 45s / side',
-            restMobilityExerciseId: 'mob_couch_stretch',
+            ...hipMob,
           }),
-          buildDynamicWaveSpec('A2', 'A', 'fl_row_tuck', 4, 7, waveStage),
+          buildDynamicWaveSpec('A2', 'A', 'ring_or_cable_row', 4, 7, waveStage),
           hspuPikeTransferSpec('B1', 'B', 3),
-          buildDynamicWaveSpec('B2', 'B', 'fl_row_adv_tuck', 3, 6, waveStage),
+          buildDynamicWaveSpec('B2', 'B', 'ring_support_rto', 3, 20, waveStage, {
+            isIsometric: true,
+            targetHoldSec: 20,
+          }),
           cZanettiRaise('C1'),
           cWeightedDeclinePushup('C2'),
         ],
@@ -1188,13 +1262,13 @@ function buildGymDaySpecs(
     }
     return {
       title: 'Bent-Arm B · Anterior Delt Tension',
-      subtitle: 'Overhead/incline pressing + MU + weighted dips & Zanetti',
+      subtitle: 'Ring/overhead pressing + MU + weighted dips & Zanetti',
       focusSkills: ['planche', 'muscle_up'],
       specs: [
         buildDynamicWaveSpec('A1', 'A', 'db_overhead_press', 4, 7, waveStage),
         skillSpec(profile, 'muscle_up', muRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
-        buildDynamicWaveSpec('B1', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
-        buildDynamicWaveSpec('B2', 'B', 'ring_or_cable_row', 3, 8, waveStage),
+        buildDynamicWaveSpec('B1', 'B', 'ring_pushup_rto', 3, 7, waveStage),
+        buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
         cWeightedDip('C1'),
         cZanettiRaise('C2'),
       ],
@@ -1210,42 +1284,38 @@ function buildGymDaySpecs(
         specs: [
           pressPrimarySpec('A1', 'A', 4),
           pressBandSpec('A2', 'A', 4),
-          skillSpec(profile, 'front_lever', flRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          skillSpec(profile, 'back_lever', blRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          ...blockCSaStandard(cSaPulldown('C1'), cFacePull('C2')),
+          maintFlSpec('B1', 'B', 3),
+          maintBlSpec('B2', 'B', 3),
+          cSaPulldown('C1'),
+          cFacePull('C2'),
         ],
       };
     }
     if (slotType === 'sa_b') {
       return {
         title: 'Straight-Arm B · Press Float & Compression',
-        subtitle: 'Tip-toe float specificity + HS line + Planche support',
+        subtitle: 'Press progression + HS line + Planche support',
         focusSkills: ['press_hs', 'handstand', 'planche'],
         specs: [
           pressPrimarySpec('A1', 'A', 4),
           pressCompanionSpec('A2', 'A', 3),
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
-          skillSpec(profile, 'planche', plRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber, {
-            restMobilityNote: 'Pancake Stretch — 45s during rest',
-            restMobilityExerciseId: 'mob_pancake_stretch',
-          }),
-          ...blockCSaStandard(cPppu('C1'), cFacePull('C2')),
+          skillSpec(profile, 'planche', plRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber, hamMob),
+          cPppu('C1'),
+          cFacePull('C2'),
         ],
       };
     }
     if (slotType === 'ba_a') {
       return {
         title: 'Bent-Arm A · Overhead Press Carryover',
-        subtitle: 'HSPU transfer + FL row + weighted dip & DB overhead',
+        subtitle: 'HSPU transfer + ring row + weighted dip & DB overhead',
         focusSkills: ['hspu', 'press_hs'],
         specs: [
-          skillSpec(profile, 'hspu', hspuRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, {
-            restMobilityNote: 'PNF Couch Stretch — 45s / side',
-            restMobilityExerciseId: 'mob_couch_stretch',
-          }),
-          buildDynamicWaveSpec('A2', 'A', phaseNumber >= 3 ? 'fl_row_adv_tuck' : 'fl_row_tuck', 4, 7, waveStage),
+          skillSpec(profile, 'hspu', hspuRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, hipMob),
+          buildDynamicWaveSpec('A2', 'A', 'ring_or_cable_row', 4, 7, waveStage),
           hspuPikeTransferSpec('B1', 'B', 3),
-          buildDynamicWaveSpec('B2', 'B', 'ring_or_cable_row', 3, 8, waveStage),
+          buildIsoWaveSpec('B2', 'B', 'lsit_parallettes', 3, 14, waveStage),
           cWeightedDip('C1'),
           cDbOverhead('C2'),
         ],
@@ -1270,6 +1340,12 @@ function buildGymDaySpecs(
   }
 
   if (goal === 'muscle_up') {
+    const baBMuRung = muRung >= 4 ? Math.max(2, muRung - 1) : 2;
+    const baBMuId =
+      muRung >= 4
+        ? getLadderRung('muscle_up', baBMuRung)?.exerciseId ?? 'mu_transition_neg'
+        : 'mu_transition_neg';
+
     if (slotType === 'sa_a') {
       return {
         title: 'Straight-Arm A · Lever & Press Maint',
@@ -1277,24 +1353,26 @@ function buildGymDaySpecs(
         focusSkills: ['press_hs', 'front_lever', 'back_lever'],
         specs: [
           pressPrimarySpec('A1', 'A', 3),
-          skillSpec(profile, 'front_lever', flRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
-          skillSpec(profile, 'back_lever', blRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
+          maintFlSpec('A2', 'A', 3),
+          maintBlSpec('B1', 'B', 3),
           pressBandSpec('B2', 'B', 3),
-          ...blockCSaStandard(cSaPulldown('C1'), cFacePull('C2')),
+          cSaPulldown('C1'),
+          cFacePull('C2'),
         ],
       };
     }
     if (slotType === 'sa_b') {
       return {
         title: 'Straight-Arm B · Tendon Armor & HS',
-        subtitle: 'SA balance + FL band line + freestanding HS',
-        focusSkills: ['front_lever', 'planche', 'handstand'],
+        subtitle: 'RTO support + planche + freestanding HS & compression',
+        focusSkills: ['planche', 'handstand'],
         specs: [
-          flBandSpec('A1', 'A', 3),
+          buildIsoWaveSpec('A1', 'A', 'ring_support_rto', 3, 18, waveStage),
           skillSpec(profile, 'planche', plRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           buildIsoWaveSpec('B2', 'B', 'press_seated_compression', 3, 16, waveStage),
-          ...blockCSaStandard(cPppu('C1'), cFacePull('C2')),
+          cPppu('C1'),
+          cFacePull('C2'),
         ],
       };
     }
@@ -1304,10 +1382,7 @@ function buildGymDaySpecs(
         subtitle: 'Strict MU skill + explosive pull & weighted C2B/dip',
         focusSkills: ['muscle_up', 'hspu'],
         specs: [
-          skillSpec(profile, 'muscle_up', muRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, {
-            restMobilityNote: 'PNF Couch Stretch — 45s / side',
-            restMobilityExerciseId: 'mob_couch_stretch',
-          }),
+          skillSpec(profile, 'muscle_up', muRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, hipMob),
           hspuPikeTransferSpec('A2', 'A', 3),
           buildDynamicWaveSpec('B1', 'B', 'mu_explosive_pullup', 3, 4, waveStage, {
             tempoBase: 'Explosive Sternum Pull',
@@ -1315,64 +1390,62 @@ function buildGymDaySpecs(
             tempoPeak: 'Explosive · Peak Height',
           }),
           buildDynamicWaveSpec('B2', 'B', 'mu_straight_bar_dip', 3, 6, waveStage),
-          cWeightedPullup('C1', 3, true),
+          cWeightedPullup('C1', true),
           cWeightedDip('C2'),
         ],
       };
     }
     return {
       title: 'Bent-Arm B · Transition & Power',
-      subtitle: 'MU transition negatives + rows + weighted pull-up/push',
+      subtitle: 'Scaled MU progression + rows + weighted pull-up/push',
       focusSkills: ['muscle_up'],
       specs: [
-        buildDynamicWaveSpec('A1', 'A', 'mu_transition_neg', 4, 3, waveStage, {
-          tempoBase: 'Tempo 4-0-1',
-          tempoVol: 'Tempo 5-0-1',
-          tempoPeak: 'Tempo 6-0-1 · Slow Catch',
-          skillId: 'muscle_up',
-          rung: 2,
-        }),
-        buildDynamicWaveSpec('A2', 'A', 'db_overhead_press', 3, 7, waveStage),
+        baBMuId === 'mu_transition_neg'
+          ? buildDynamicWaveSpec('A1', 'A', baBMuId, 4, 3, waveStage, {
+              tempoBase: 'Tempo 4-0-1',
+              tempoVol: 'Tempo 5-0-1',
+              tempoPeak: 'Tempo 6-0-1 · Slow Catch',
+              skillId: 'muscle_up',
+              rung: baBMuRung,
+            })
+          : skillSpec(profile, 'muscle_up', baBMuRung, 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber),
+        buildDynamicWaveSpec('A2', 'A', 'ring_dip', 3, 6, waveStage),
         buildDynamicWaveSpec('B1', 'B', 'fl_row_adv_tuck', 3, 6, waveStage),
         buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
-        cWeightedPullup('C1', 3, true),
+        cWeightedPullup('C1', true),
         cWeightedDeclinePushup('C2'),
       ],
     };
   }
 
-  // Default Primary Goal: 'hspu' (with Press HS secondary + FL/BL maintenance)
+  // Default Primary Goal: 'hspu' (Press HS secondary + 1x/wk FL & BL maint)
   if (slotType === 'sa_a') {
     return {
       title: 'Straight-Arm A · Press & Lever',
-      subtitle: 'Press negatives / floats + band liftoffs + 1×/wk FL & BL',
+      subtitle: 'Press negatives / floats + 1×/wk FL & BL maintenance',
       focusSkills: ['press_hs', 'front_lever', 'back_lever'],
       specs: [
         pressPrimarySpec('A1', 'A', 4),
         pressCompanionSpec('A2', 'A', 4),
-        skillSpec(profile, 'front_lever', flRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber, {
-          restMobilityNote: 'Pike Compression — 20s active lifts',
-          restMobilityExerciseId: 'mob_pike_compression',
-        }),
-        skillSpec(profile, 'back_lever', blRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
-        ...blockCSaStandard(cSaPulldown('C1'), cFacePull('C2')),
+        maintFlSpec('B1', 'B', 3),
+        maintBlSpec('B2', 'B', 3),
+        cSaPulldown('C1'),
+        cFacePull('C2'),
       ],
     };
   }
   if (slotType === 'sa_b') {
     return {
       title: 'Straight-Arm B · Press Band & Planche',
-      subtitle: 'Band liftoff specificity + Planche lean/tuck + FL rows',
+      subtitle: 'Band liftoff specificity + Planche lean/tuck + RTO support',
       focusSkills: ['press_hs', 'planche'],
       specs: [
         pressBandSpec('A1', 'A', 4),
         pressCompanionSpec('A2', 'A', 3),
-        skillSpec(profile, 'planche', plRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber, {
-          restMobilityNote: 'Pancake Stretch — 45s during rest',
-          restMobilityExerciseId: 'mob_pancake_stretch',
-        }),
-        flBandSpec('B2', 'B', 3),
-        ...blockCSaStandard(cPppu('C1'), cFacePull('C2')),
+        skillSpec(profile, 'planche', plRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber, hamMob),
+        buildIsoWaveSpec('B2', 'B', 'ring_support_rto', 3, 18, waveStage),
+        cPppu('C1'),
+        cFacePull('C2'),
       ],
     };
   }
@@ -1383,7 +1456,7 @@ function buildGymDaySpecs(
       focusSkills: ['hspu', 'handstand'],
       specs: [
         hspuPikeTransferSpec('A1', 'A', 4),
-        buildDynamicWaveSpec('A2', 'A', phaseNumber >= 3 ? 'fl_row_adv_tuck' : 'fl_row_tuck', 4, 6, waveStage, {
+        buildDynamicWaveSpec('A2', 'A', 'ring_or_cable_row', 4, 7, waveStage, {
           tempoBase: 'Tempo 2-1-X',
           tempoVol: 'Tempo 3-1-X',
           tempoPeak: 'Tempo 3-2-X · Top Pause',
@@ -1397,13 +1470,10 @@ function buildGymDaySpecs(
   }
   return {
     title: 'Bent-Arm B · HSPU Volume & MU',
-    subtitle: 'Wall HSPU/eccentrics + MU skill + weighted decline & pull-up',
+    subtitle: 'Volume HSPU rung + MU skill + weighted decline & pull-up',
     focusSkills: ['hspu', 'muscle_up'],
     specs: [
-      skillSpec(profile, 'hspu', Math.max(0, hspuRung), 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, {
-        restMobilityNote: 'PNF Couch Stretch — 45s / side',
-        restMobilityExerciseId: 'mob_couch_stretch',
-      }),
+      skillSpec(profile, 'hspu', Math.max(0, hspuRung - 1), 'A1', 'A', 4, weekInPhase, waveStage, phaseNumber, hipMob),
       skillSpec(profile, 'muscle_up', muRung, 'A2', 'A', 3, weekInPhase, waveStage, phaseNumber),
       buildDynamicWaveSpec('B1', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
       buildDynamicWaveSpec('B2', 'B', 'fl_row_tuck', 3, 7, waveStage),
@@ -1413,12 +1483,9 @@ function buildGymDaySpecs(
   };
 }
 
-function buildPhaseGates(
-  profile: AthleteProfile,
-  phaseNumber: number
-): GraduationGate[] {
+function buildPhaseGates(profile: AthleteProfile, phaseNumber: number): GraduationGate[] {
   const candidates: SkillId[] = [];
-  const pushUnique = (skillId?: SkillId) => {
+  const pushUnique = (skillId?: SkillId | null) => {
     if (
       skillId &&
       !candidates.includes(skillId) &&
@@ -1429,7 +1496,7 @@ function buildPhaseGates(
   };
 
   pushUnique(profile.primaryGoal);
-  pushUnique(profile.secondaryGoal);
+  pushUnique(profile.secondaryGoal ?? undefined);
   for (const skillId of Object.keys(profile.goals) as SkillId[]) {
     if (getSkillRole(profile, skillId) === 'maintenance') {
       pushUnique(skillId);
@@ -1437,14 +1504,19 @@ function buildPhaseGates(
   }
 
   return candidates.slice(0, 4).map((skillId) => {
+    // Phase 1 always starts directly at the athlete's real evaluated rung so gates are unlockable immediately
     const fromRung =
-      skillId === 'press_hs' && needsPressNegatives(profile)
-        ? phaseNumber <= 2
-          ? 2
-          : phaseNumber <= 4
-            ? 3
-            : 4
-        : getPhaseRung(profile, skillId, phaseNumber);
+      phaseNumber === 1
+        ? getBaseRung(profile, skillId)
+        : skillId === 'press_hs' && needsPressNegatives(profile)
+          ? phaseNumber === 2
+            ? 2
+            : phaseNumber <= 4
+              ? 3
+              : phaseNumber === 5
+                ? 4
+                : 5
+          : getPhaseRung(profile, skillId, phaseNumber);
     const toRung = Math.min(7, fromRung + 1);
     const rungData = getLadderRung(skillId, fromRung);
     const skillName = SKILL_LADDERS[skillId]?.shortName ?? skillId;
@@ -1557,10 +1629,7 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
         targetHoldSec: 20,
       },
     ],
-    cooldown: cloneScopedPrescriptions(
-      PM_PHYSIO_CHECKLIST,
-      `d${dayIndex}_rest_ph`
-    ),
+    cooldown: cloneScopedPrescriptions(PM_PHYSIO_CHECKLIST, `d${dayIndex}_rest_ph`),
     notes:
       'No heavy loading today. Light walking, sleep, and optional hip/shoulder decompression only.',
   };
@@ -1568,17 +1637,21 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
 
 /**
  * Compiles a full 6-phase × 4-week (24-week) SA/BA + GtG + Football program
- * implementing all 4 elite methodology pillars with strict 3:1 weekly waves.
+ * with sub-failure Prilepin dosing (W3 <= 82% max), equipment & role filtering,
+ * de-duplicated cervical-safe swaps, phase-distinct progressions, and strict 3:1 waves.
  */
 export function compileProgram(
   profile: AthleteProfile,
   dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>,
-  exerciseOverrides?: Record<string, string>
+  exerciseOverrides?: Record<string, string>,
+  options?: CompileProgramOptions
 ): CompiledProgram {
+  const safeSecondaryGoal: PrimaryGoalId | undefined =
+    profile.secondaryGoal ?? undefined;
   const primaryName =
     SKILL_LADDERS[profile.primaryGoal]?.name ?? profile.primaryGoal;
-  const secondaryName = profile.secondaryGoal
-    ? SKILL_LADDERS[profile.secondaryGoal]?.name ?? profile.secondaryGoal
+  const secondaryName = safeSecondaryGoal
+    ? SKILL_LADDERS[safeSecondaryGoal]?.name ?? safeSecondaryGoal
     : undefined;
 
   const phases: PhasePlan[] = PHASE_META.map((meta, idx) => {
@@ -1637,19 +1710,25 @@ export function compileProgram(
         slotType,
         phaseNumber,
         weekInPhase,
-        waveStage
+        waveStage,
+        options?.bandLevels
       );
 
-      const prescriptions = raw.specs.map((spec) =>
+      let prescriptions = raw.specs.map((spec) =>
         finalizePrescription(
           spec,
           weekNumber,
           slotType,
-          profile.intensityMode,
+          profile,
           waveStage,
-          exerciseOverrides
+          exerciseOverrides,
+          options?.slotOverrides
         )
       );
+
+      if (profile.intensityMode === 'cervical_safe') {
+        prescriptions = dedupeCervicalDay(prescriptions, waveStage);
+      }
 
       const isSa = slotType === 'sa_a' || slotType === 'sa_b';
       days[dayIndex] = {
@@ -1704,9 +1783,9 @@ export function compileProgram(
 
   return {
     schemaVersion: SCHEMA_VERSION,
-    generatedAt: new Date().toISOString(),
+    generatedAt: profile.updatedAt || '2026-01-01T00:00:00.000Z',
     primaryGoal: profile.primaryGoal,
-    secondaryGoal: profile.secondaryGoal,
+    secondaryGoal: safeSecondaryGoal,
     intensityMode: profile.intensityMode,
     totalWeeks: 24,
     phases,

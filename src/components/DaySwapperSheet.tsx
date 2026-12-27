@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeftRight, RotateCcw, X } from 'lucide-react';
-import type { DayIndex, DaySlotType } from '../types/training';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeftRight, RotateCcw, X } from 'lucide-react';
+import type { DayIndex, DaySlotType, ScheduleWarning } from '../types/training';
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
 
 export interface DaySwapperSheetProps {
@@ -12,6 +12,7 @@ export interface DaySwapperSheetProps {
   onAssignSlot: (dayIndex: DayIndex, slotType: DaySlotType) => void;
   onResetSchedule?: () => void;
   hasOverrides?: boolean;
+  warnings?: ScheduleWarning[];
 }
 
 const DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
@@ -81,6 +82,14 @@ const SLOT_META: Record<
   },
 };
 
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null);
+}
+
 export function DaySwapperSheet({
   isOpen,
   onClose,
@@ -90,8 +99,12 @@ export function DaySwapperSheet({
   onAssignSlot,
   onResetSchedule,
   hasOverrides = false,
+  warnings = [],
 }: DaySwapperSheetProps) {
   const [activeDay, setActiveDay] = useState<DayIndex>(selectedDayIndex);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -104,19 +117,43 @@ export function DaySwapperSheet({
       return;
     }
 
-    const previousOverflow = document.body.style.overflow;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
+
+    closeBtnRef.current?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+
+      if (event.key === 'Tab' && sheetRef.current) {
+        const focusable = getFocusableElements(sheetRef.current);
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
     };
   }, [isOpen, onClose]);
 
@@ -136,6 +173,7 @@ export function DaySwapperSheet({
       aria-label="Swap or reassign training days"
     >
       <div
+        ref={sheetRef}
         className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
@@ -152,6 +190,7 @@ export function DaySwapperSheet({
               </p>
             </div>
             <button
+              ref={closeBtnRef}
               type="button"
               onClick={onClose}
               aria-label="Close day swapper"
@@ -163,6 +202,31 @@ export function DaySwapperSheet({
         </div>
 
         <div className="pb-safe min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4">
+          {/* Live schedule interference warnings */}
+          {warnings.length > 0 && (
+            <div className="space-y-1.5">
+              {warnings.map((w, idx) => (
+                <div
+                  key={`${w.title}-${idx}`}
+                  role="status"
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-[12px] ${
+                    w.severity === 'warn'
+                      ? 'border-deload/45 bg-deload/10 text-deload'
+                      : 'border-sa/35 bg-sa/10 text-sa'
+                  }`}
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} />
+                  <div className="min-w-0">
+                    <div className="font-semibold leading-snug">{w.title}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-ink-muted">
+                      {w.detail}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* 7-day selector + 1-tap swap */}
           <div className="space-y-1.5">
             {DAY_INDICES.map((dayIdx) => {

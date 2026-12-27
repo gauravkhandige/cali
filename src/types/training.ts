@@ -25,6 +25,10 @@ export type DayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export type TabId = 'workout' | 'gtg' | 'program' | 'evaluate';
 
+export type SessionFeel = 'crisp' | 'solid' | 'grind';
+
+export type BandLevel = 'heavy' | 'medium' | 'light' | 'none';
+
 export type ExerciseCategory =
   | 'sa_push'
   | 'sa_pull'
@@ -88,6 +92,28 @@ export interface DiagramProps {
   box?: { x: number; y: number; w: number; h: number };
   bench?: { x: number; y: number; w: number; h: number };
   dumbbell?: boolean;
+  band?: {
+    anchor: Point;
+    target?: Point;
+    style?: 'pull' | 'push' | 'waist' | 'lateral';
+  };
+  rings?: {
+    anchorY?: number;
+    strapX?: number;
+    rightStrapX?: number;
+  };
+  weightBelt?: boolean | { kg?: number };
+  foot?: {
+    angleDeg?: number;
+    backAngleDeg?: number;
+  };
+  comPlumb?: boolean | { x?: number };
+  annotations?: Array<{
+    x: number;
+    y: number;
+    text: string;
+    color?: string;
+  }>;
 }
 
 export interface DiagramFrame {
@@ -125,6 +151,7 @@ export interface ExerciseDef {
   neckSafetyCue?: string;
   youtubeQuery: string;
   cervicalSafeSwapId?: string;
+  altSwapIds?: string[];
   diagram: ExerciseDiagramSpec;
 }
 
@@ -188,6 +215,7 @@ export interface SkillEvaluation {
   rpe?: number;
   cleanForm?: boolean;
   readyToGraduate?: boolean;
+  bandLevel?: BandLevel;
   evaluatedAt: string;
   notes?: string;
 }
@@ -196,7 +224,7 @@ export interface AthleteProfile {
   name?: string;
   goals: Record<SkillId, GoalConfig>;
   primaryGoal: PrimaryGoalId;
-  secondaryGoal?: PrimaryGoalId;
+  secondaryGoal?: PrimaryGoalId | null;
   intensityMode: IntensityMode;
   equipmentAvailable: EquipmentTag[];
   benchmarks: AthleteBenchmarks;
@@ -345,6 +373,10 @@ export interface DayWorkoutLog {
   completed: boolean;
   sets: Record<string, SetLogEntry[]>;
   notes?: string;
+  weekNumber?: number;
+  phaseNumber?: number;
+  sessionFeel?: SessionFeel;
+  completedAtMs?: number;
   updatedAtMs: number;
 }
 
@@ -361,6 +393,8 @@ export interface PersistedState {
   lastOpenedDateKey: string;
   dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>;
   exerciseOverrides?: Record<string, string>;
+  slotOverrides?: Record<string, string>;
+  bandLevels?: Partial<Record<SkillId, BandLevel>>;
   gateChecks?: Record<string, boolean>;
   physioChecks?: Record<string, Record<string, boolean>>;
   lastExportedAt?: string;
@@ -390,4 +424,40 @@ export interface FootballTemplate {
   warmup?: ExercisePrescription[];
   prescriptions: ExercisePrescription[];
   notes?: string;
+}
+
+export interface ScheduleWarning {
+  severity: 'warn' | 'info';
+  dayIndices: DayIndex[];
+  title: string;
+  detail: string;
+}
+
+export interface WeeklyLoadMap {
+  straightArm: number;
+  bentArm: number;
+  core: number;
+  lowerFootball: number;
+  cervical: number;
+  pushPullRatio: number;
+  totalSets: number;
+  days: Record<DayIndex, { sa: number; ba: number; football: number; physio: number }>;
+}
+
+export interface HeatmapDay {
+  dateKey: string;
+  count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+  isToday: boolean;
+  hasWorkout: boolean;
+  hasGtg: boolean;
+}
+
+export interface WavePoint {
+  weekNumber: number;
+  phaseNumber: number;
+  waveStage: 'accumulation' | 'volume' | 'peak' | 'deload';
+  totalSets: number;
+  isDeload: boolean;
+  avgIntensityScore: number;
 }

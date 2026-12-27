@@ -9,12 +9,22 @@ export default defineConfig({
       ignored: ['**/.gemini/**', '**/.android/**', '**/.gradle/**'],
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) return 'vendor';
+          if (id.includes('src/data/exerciseDb')) return 'exercise-db';
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+      includeAssets: [],
       manifest: {
         name: 'Calisthenics OS — SA/BA & GtG',
         short_name: 'Calisthenics OS',
@@ -47,7 +57,13 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,json,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff2}'],
+        navigateFallbackDenylist: [
+          /^\/sw\.js$/,
+          /^\/registerSW\.js$/,
+          /^\/manifest\.webmanifest$/,
+          /^\/healthz$/,
+        ],
         runtimeCaching: [],
       },
     }),

@@ -12,7 +12,7 @@ describe('calculatePrilepin', () => {
       expect(res.intensityZone).toBe('strength');
       expect(res.maxValue).toBe(maxHold);
       expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
-      expect(res.sets).toBeGreaterThanOrEqual(3);
+      expect(res.sets).toBeGreaterThanOrEqual(maxHold >= 25 ? 2 : 3);
       expect(res.sets).toBeLessThanOrEqual(6);
       expect(res.restCue.trim().length).toBeGreaterThan(0);
       expect('restSec' in res).toBe(false);
@@ -24,8 +24,8 @@ describe('calculatePrilepin', () => {
       expect(res.label).toBe(`${res.sets} × ${res.perSetTarget}s`);
     });
 
-    it('hits 40–60s quality volume across 10s–30s holds and respects [3..6] set bounds at 8s/45s', () => {
-      for (const maxHold of [10, 12, 15, 20, 30]) {
+    it('hits 40–60s quality volume across 10s–45s holds (including 45s -> 2 × 29s = 58s)', () => {
+      for (const maxHold of [10, 12, 15, 20, 30, 45]) {
         const res = calculatePrilepin(maxHold, true, 'strength');
         expect(
           res.totalVolume,
@@ -37,15 +37,15 @@ describe('calculatePrilepin', () => {
         ).toBeLessThanOrEqual(60);
       }
 
+      const longHold = calculatePrilepin(45, true, 'strength');
+      expect(longHold.sets).toBe(2);
+      expect(longHold.perSetTarget).toBe(29);
+      expect(longHold.totalVolume).toBe(58);
+
       const shortHold = calculatePrilepin(8, true, 'strength');
       expect(shortHold.sets).toBe(6);
       expect(shortHold.perSetTarget).toBe(5);
       expect(shortHold.totalVolume).toBe(30);
-
-      const longHold = calculatePrilepin(45, true, 'strength');
-      expect(longHold.sets).toBe(3);
-      expect(longHold.perSetTarget).toBe(29);
-      expect(longHold.totalVolume).toBe(87);
     });
   });
 
@@ -68,6 +68,16 @@ describe('calculatePrilepin', () => {
         expect(ratio).toBeLessThanOrEqual(0.6);
       }
     );
+
+    it('caps tiny GtG isometric holds (4s, 5s) strictly at <= 60%', () => {
+      for (const maxHold of [4, 5, 6]) {
+        const res = calculatePrilepin(maxHold, true, 'grease_the_groove');
+        expect(res.perSetTarget / maxHold, `${maxHold}s GtG pct`).toBeLessThanOrEqual(0.6);
+        expect(res.perSetTarget).toBeGreaterThanOrEqual(1);
+        expect(res.sets).toBeGreaterThanOrEqual(4);
+        expect(res.sets).toBeLessThanOrEqual(6);
+      }
+    });
   });
 
   describe('isometric power and endurance modes', () => {
@@ -220,6 +230,41 @@ describe('isGateMet', () => {
     expect(isGateMet(isoGate, baseEval({ currentRung: 5, cleanForm: false }))).toBe(true);
   });
 
+  it('unlocks P1 press_hs gate from currentRung 1 once lift or target threshold is met', () => {
+    const pressGate: GraduationGate = {
+      id: 'gate_p1_press_hs',
+      skillId: 'press_hs',
+      fromRung: 2,
+      toRung: 3,
+      criterion: 'CTW straddle negatives',
+      targetReps: 3,
+    };
+
+    expect(
+      isGateMet(
+        pressGate,
+        { skillId: 'press_hs', currentRung: 1, maxReps: 1, cleanForm: true, evaluatedAt: '2026-12-27' },
+        { canStraddlePressLift: false }
+      )
+    ).toBe(false);
+
+    expect(
+      isGateMet(
+        pressGate,
+        { skillId: 'press_hs', currentRung: 1, maxReps: 1, cleanForm: true, evaluatedAt: '2026-12-27' },
+        { canStraddlePressLift: true }
+      )
+    ).toBe(true);
+
+    expect(
+      isGateMet(
+        pressGate,
+        { skillId: 'press_hs', currentRung: 1, maxReps: 3, cleanForm: true, evaluatedAt: '2026-12-27' },
+        { canStraddlePressLift: false }
+      )
+    ).toBe(true);
+  });
+
   it('fails when evaluation rung is below fromRung or form is not clean', () => {
     expect(isGateMet(isoGate, baseEval({ currentRung: 1, maxHoldSec: 30 }))).toBe(false);
     expect(isGateMet(isoGate, baseEval({ currentRung: 2, maxHoldSec: 20, cleanForm: false }))).toBe(
@@ -329,6 +374,15 @@ describe('evaluateReadiness', () => {
     expect(ready.readyToGraduate).toBe(true);
     expect(ready.progressPct).toBe(100);
     expect(ready.nextTargetLabel).toContain('Wall HSPU Eccentric');
+  });
+
+  it('evaluates handstand R3 kick-up drill via hsCatchRatePct / freestandingHandstandSec benchmarks', () => {
+    const res = evaluateReadiness('handstand', 3, undefined, undefined, {
+      hsCatchRatePct: 75,
+      freestandingHandstandSec: 5,
+    });
+    expect(res.progressPct).toBeGreaterThan(0);
+    expect(res.progressPct).toBe(94); // 75 / 80 = 93.75% -> 94%
   });
 
   it('marks peak rung 7 mastery and clamps out-of-range rungs', () => {

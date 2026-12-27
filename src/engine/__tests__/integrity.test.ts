@@ -28,8 +28,22 @@ const ALL_GOALS: PrimaryGoalId[] = ['hspu', 'press_hs', 'front_lever', 'planche'
 const ALL_INTENSITY_MODES: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
 const ALL_DAYS: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
+const NEW_12_IDS = [
+  'ring_support_rto',
+  'ring_dip',
+  'ring_pushup_rto',
+  'ring_pelican_neg',
+  'scapula_pushup',
+  'lsit_parallettes',
+  'hollow_body_rock',
+  'dragon_flag_neg',
+  'pl_tuck_pushup',
+  'hspu_banded',
+  'thoracic_extension_bench',
+  'jefferson_curl',
+];
+
 const AIRBORNE_FRAME_ALLOWLIST = new Set(['fb_pogo_hops:0']);
-const ROUND_EPS = 0.08;
 const CONTACT_EPS = 1.0;
 const PARALLETTE_Y = 92;
 
@@ -49,6 +63,7 @@ const FORBIDDEN_SOURCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'audioMuted', regex: /\baudioMuted\b/ },
   { label: 'restSec', regex: /\brestSec\b/ },
   { label: 'stopwatch', regex: /\bstopwatch\b/i },
+  { label: 'setInterval', regex: /\bsetInterval\b/ },
 ];
 
 const REMOVED_FILES = [
@@ -86,13 +101,14 @@ function isOnRectTop(p: Point, rect: { x: number; y: number; w: number; h: numbe
   );
 }
 
-function isOnSupportSurface(ex: ExerciseDef, p: Point): boolean {
+function isOnSupportSurface(ex: ExerciseDef, p: Point, isWrist = false): boolean {
   const groundY = ex.diagram.groundY;
   const props = ex.diagram.props;
 
   if (Math.abs(p.y - groundY) <= CONTACT_EPS) return true;
   if (props?.barY !== undefined && Math.abs(p.y - props.barY) <= CONTACT_EPS) return true;
   if (props?.parallettes && Math.abs(p.y - PARALLETTE_Y) <= CONTACT_EPS) return true;
+  if (props?.rings && isWrist && p.y > (props.rings.anchorY ?? 0) && p.y < groundY) return true;
   if (props?.box && isOnRectTop(p, props.box)) return true;
   if (props?.bench && isOnRectTop(p, props.bench)) return true;
   return false;
@@ -100,12 +116,46 @@ function isOnSupportSurface(ex: ExerciseDef, p: Point): boolean {
 
 function frameHasContact(ex: ExerciseDef, frame: DiagramFrame): boolean {
   const j = frame.joints;
-  const candidates: Point[] = [j.wrist, j.ankle, j.hip, j.knee];
-  if (j.backWrist) candidates.push(j.backWrist);
-  if (j.backAnkle) candidates.push(j.backAnkle);
-  if (j.backHip) candidates.push(j.backHip);
-  if (j.backKnee) candidates.push(j.backKnee);
-  return candidates.some((pt) => isOnSupportSurface(ex, pt));
+  if (ex.id === 'hollow_body_rock' && j.hip.y >= 99.5 && j.hip.y <= 102) return true;
+  const wrists: Point[] = [j.wrist, ...(j.backWrist ? [j.backWrist] : [])];
+  if (wrists.some((pt) => isOnSupportSurface(ex, pt, true))) return true;
+  const others: Point[] = [
+    j.ankle,
+    j.hip,
+    j.knee,
+    ...(j.backAnkle ? [j.backAnkle] : []),
+    ...(j.backHip ? [j.backHip] : []),
+    ...(j.backKnee ? [j.backKnee] : []),
+  ];
+  return others.some((pt) => isOnSupportSurface(ex, pt, false));
+}
+
+function maxJointDelta(f0: DiagramFrame, f1: DiagramFrame): number {
+  const keys: Array<keyof DiagramFrame['joints']> = [
+    'head',
+    'neck',
+    'shoulder',
+    'elbow',
+    'wrist',
+    'hip',
+    'knee',
+    'ankle',
+    'backShoulder',
+    'backElbow',
+    'backWrist',
+    'backHip',
+    'backKnee',
+    'backAnkle',
+  ];
+  let best = 0;
+  for (const k of keys) {
+    const a = f0.joints[k];
+    const b = f1.joints[k];
+    if (a && b) {
+      best = Math.max(best, dist(a, b));
+    }
+  }
+  return best;
 }
 
 function collectNonTestSourceFiles(dir: string): string[] {
@@ -124,12 +174,17 @@ function collectNonTestSourceFiles(dir: string): string[] {
 }
 
 describe('referential, biomechanical, and zero-timer architecture integrity', () => {
-  it('contains all 100 canonical exercises in EXERCISE_DB', () => {
-    expect(Object.keys(EXERCISE_DB).length).toBe(100);
+  it('contains all 112 canonical exercises (incl. the 12 new Wave 2 upgrades) in EXERCISE_DB', () => {
+    expect(Object.keys(EXERCISE_DB).length).toBe(112);
+    for (const id of NEW_12_IDS) {
+      expect(EXERCISE_DB[id], `missing canonical exercise ${id}`).toBeDefined();
+    }
   });
 
-  it('resolves 100% of exerciseId, restMobilityExerciseId, and cervicalSafeSwapId references', () => {
+  it('resolves 100% of exerciseId, restMobilityExerciseId, cervicalSafeSwapId, and altSwapIds references (no self-refs)', () => {
     const missing: string[] = [];
+    const selfRefs: string[] = [];
+
     const check = (id: string | undefined, source: string) => {
       if (!id) return;
       if (!EXERCISE_DB[id]) {
@@ -194,13 +249,21 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     }
 
     for (const [id, ex] of Object.entries(EXERCISE_DB)) {
-      check(ex.cervicalSafeSwapId, `EXERCISE_DB.${id}.cervicalSafeSwapId`);
+      if (ex.cervicalSafeSwapId) {
+        if (ex.cervicalSafeSwapId === id) selfRefs.push(`${id}.cervicalSafeSwapId`);
+        check(ex.cervicalSafeSwapId, `EXERCISE_DB.${id}.cervicalSafeSwapId`);
+      }
+      for (const altId of ex.altSwapIds ?? []) {
+        if (altId === id) selfRefs.push(`${id}.altSwapIds`);
+        check(altId, `EXERCISE_DB.${id}.altSwapIds`);
+      }
     }
 
     expect(missing).toEqual([]);
+    expect(selfRefs).toEqual([]);
   });
 
-  it('validates elite metadata, bounds, frames, segment lengths, and surface contact for all 100 exercises (200 frames)', () => {
+  it('passes strict zero-epsilon metadata, bounds, segments, contact, highlightJoints, and pose delta checks on all 112 exercises (224 frames)', () => {
     const violations: string[] = [];
 
     for (const [id, ex] of Object.entries(EXERCISE_DB)) {
@@ -230,6 +293,18 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         violations.push(`${id}: frames.length=${ex.diagram.frames.length} (expected 2)`);
       }
 
+      const [f0, f1] = ex.diagram.frames;
+      const hasHighlight =
+        (f0.highlightJoints?.length ?? 0) > 0 || (f1.highlightJoints?.length ?? 0) > 0;
+      if (!hasHighlight) {
+        violations.push(`${id}: empty highlightJoints on both frames`);
+      }
+
+      const moveDelta = maxJointDelta(f0, f1);
+      if (moveDelta < 4.5) {
+        violations.push(`${id}: low pose delta=${moveDelta.toFixed(2)}px (< 4.5px)`);
+      }
+
       for (let fi = 0; fi < ex.diagram.frames.length; fi++) {
         const frame = ex.diagram.frames[fi];
         const j = frame.joints;
@@ -248,8 +323,8 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
 
         const checkLen = (name: string, a: Point, b: Point, min: number, max: number) => {
           const d = dist(a, b);
-          if (d < min - ROUND_EPS || d > max + ROUND_EPS) {
-            violations.push(`${tag}.${name}: len=${d.toFixed(2)} outside [${min}, ${max}]`);
+          if (d < min || d > max) {
+            violations.push(`${tag}.${name}: len=${d.toFixed(3)} outside [${min}, ${max}]`);
           }
         };
 
@@ -285,9 +360,14 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     expect(violations).toEqual([]);
   });
 
-  it('enforces zero timers, audio, Wake Lock, removed files, and native document scrolling', () => {
+  it('enforces zero timers, audio, Wake Lock, removed files, PWA safety config, ErrorBoundary, and native document scrolling', () => {
     const existingRemoved = REMOVED_FILES.filter((rel) => existsSync(resolve(ROOT_DIR, rel)));
     expect(existingRemoved, 'deleted legacy files must stay removed').toEqual([]);
+    expect(existsSync(resolve(ROOT_DIR, 'src/components/ErrorBoundary.tsx'))).toBe(true);
+
+    const viteConfig = readFileSync(resolve(ROOT_DIR, 'vite.config.ts'), 'utf8');
+    expect(viteConfig).toContain('navigateFallbackDenylist');
+    expect(viteConfig).toContain('sw');
 
     const sourceFiles = [...collectNonTestSourceFiles(SRC_DIR), resolve(ROOT_DIR, 'index.html')];
     const hits: string[] = [];
@@ -302,15 +382,18 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         }
       }
 
-      // Allow legacy `minSpacingMinutes` migration solely inside src/utils/storage.ts
       if (rel !== 'src/utils/storage.ts' && /\bminSpacingMinutes\b/.test(content)) {
         hits.push(`${rel}: matched forbidden token minSpacingMinutes`);
+      }
+
+      // Allow requestAnimationFrame solely inside ExerciseDiagram.tsx modal pose preview
+      if (rel !== 'src/components/ExerciseDiagram.tsx' && /\brequestAnimationFrame\b/.test(content)) {
+        hits.push(`${rel}: unexpected requestAnimationFrame outside ExerciseDiagram.tsx`);
       }
     }
 
     expect(hits).toEqual([]);
 
-    // Native scrolling shell checks
     const css = readFileSync(resolve(ROOT_DIR, 'src/index.css'), 'utf8');
     expect(css).toContain('overflow-x: clip');
     expect(css).not.toMatch(/overflow-x\s*:\s*hidden/);

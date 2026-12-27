@@ -42,14 +42,14 @@ export function HeaderBar({
 
   return (
     <header className="pt-safe sticky top-0 z-30 border-b border-border-dim bg-canvas/95 backdrop-blur-md">
-      <div className="mx-auto flex h-14 w-full max-w-[430px] items-center justify-between gap-2 px-4">
+      <div className="mx-auto flex h-[55px] w-full max-w-[430px] items-center justify-between gap-2 px-4">
         <button
           type="button"
           onClick={onOpenProgram}
           aria-label={`Phase ${phaseNumber}, Week ${weekNumber}${
             isDeload ? ', Deload' : ''
           }. Open Program roadmap.`}
-          className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3 font-mono text-[12px] font-bold leading-none tabular-nums transition active:scale-[0.96] ${
+          className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 font-mono text-[12px] font-bold leading-none tabular-nums transition active:scale-[0.96] ${
             isDeload
               ? 'border-deload/55 bg-deload/15 text-deload'
               : 'border-border-dim bg-surface text-ink hover:border-sa/40'
@@ -72,7 +72,7 @@ export function HeaderBar({
           type="button"
           onClick={onCycleIntensityMode}
           aria-label={intensity.aria}
-          className={`inline-flex min-h-[38px] min-w-[68px] items-center justify-center rounded-full border px-3 font-mono text-[12px] font-bold leading-none tracking-tight tabular-nums transition active:scale-[0.96] ${intensity.className}`}
+          className={`inline-flex min-h-[44px] min-w-[74px] items-center justify-center rounded-full border px-3.5 font-mono text-[12px] font-bold leading-none tracking-tight tabular-nums transition active:scale-[0.96] ${intensity.className}`}
         >
           {intensity.label}
         </button>

@@ -1,13 +1,21 @@
 import { createDefaultState } from '../data/defaults';
+import { EXERCISE_DB } from '../data/exerciseDb';
 import {
   SCHEMA_VERSION,
   STORAGE_KEY,
+  type BandLevel,
   type DayIndex,
   type DaySlotType,
+  type DayWorkoutLog,
+  type EquipmentTag,
+  type GtGLogEntry,
   type GtGSkillItem,
   type IntensityMode,
   type PersistedState,
   type PrimaryGoalId,
+  type SessionFeel,
+  type SetLogEntry,
+  type SkillEvaluation,
   type SkillId,
   type TabId,
 } from '../types/training';
@@ -21,10 +29,42 @@ const VALID_PRIMARY_GOALS = new Set<PrimaryGoalId>([
   'muscle_up',
 ]);
 
+const VALID_SKILLS = new Set<SkillId>([
+  'hspu',
+  'press_hs',
+  'front_lever',
+  'planche',
+  'back_lever',
+  'handstand',
+  'muscle_up',
+]);
+
 const VALID_INTENSITY_MODES = new Set<IntensityMode>([
   'full',
   'moderate',
   'cervical_safe',
+]);
+
+const VALID_BAND_LEVELS = new Set<BandLevel>([
+  'heavy',
+  'medium',
+  'light',
+  'none',
+]);
+
+const VALID_SESSION_FEELS = new Set<SessionFeel>(['crisp', 'solid', 'grind']);
+
+const VALID_EQUIPMENT = new Set<EquipmentTag>([
+  'floor',
+  'wall',
+  'bar',
+  'rings',
+  'parallettes',
+  'box',
+  'bench',
+  'band',
+  'dumbbell',
+  'none',
 ]);
 
 const VALID_TABS = new Set<TabId>(['workout', 'gtg', 'program', 'evaluate']);
@@ -53,6 +93,34 @@ const VALID_GOAL_ROLES = new Set([
   'gtg',
   'off',
 ]);
+
+const NUMERIC_BENCHMARK_KEYS = [
+  'maxPullUps',
+  'maxDips',
+  'maxPushUps',
+  'wallHandstandSec',
+  'freestandingHandstandSec',
+  'hollowBodyHoldSec',
+  'lSitHoldSec',
+  'pikePushUpReps',
+  'wallHspuReps',
+  'skinTheCatReps',
+  'ringSupportHoldSec',
+  'germanHangSec',
+  'deadHangSec',
+  'weightedPullUpKg',
+  'weightedPullUpReps',
+  'weightedDeclinePushUpKg',
+  'weightedDipKg',
+  'weightedDipReps',
+  'hsCatchRatePct',
+] as const;
+
+const BOOLEAN_BENCHMARK_KEYS = [
+  'canStraddlePressLift',
+  'hipFlexorTight',
+  'hamstringsFlexible',
+] as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -109,6 +177,240 @@ function sanitizeBoolRecord(raw: unknown): Record<string, boolean> {
   return result;
 }
 
+function sanitizeBandLevels(
+  raw: unknown,
+  fallback: Partial<Record<SkillId, BandLevel>>
+): Partial<Record<SkillId, BandLevel>> {
+  if (!isPlainObject(raw)) return { ...fallback };
+  const result: Partial<Record<SkillId, BandLevel>> = { ...fallback };
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      VALID_SKILLS.has(k as SkillId) &&
+      typeof v === 'string' &&
+      VALID_BAND_LEVELS.has(v as BandLevel)
+    ) {
+      result[k as SkillId] = v as BandLevel;
+    }
+  }
+  return result;
+}
+
+function sanitizeBenchmarks(
+  raw: unknown,
+  fallback: PersistedState['profile']['benchmarks']
+): PersistedState['profile']['benchmarks'] {
+  if (!isPlainObject(raw)) return { ...fallback };
+  const out: Record<string, unknown> = { ...fallback };
+  for (const key of NUMERIC_BENCHMARK_KEYS) {
+    if (key in raw) {
+      const v = raw[key];
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        out[key] = v;
+      } else if (v === undefined) {
+        delete out[key];
+      }
+    }
+  }
+  for (const key of BOOLEAN_BENCHMARK_KEYS) {
+    if (key in raw && typeof raw[key] === 'boolean') {
+      out[key] = raw[key];
+    }
+  }
+  return out as PersistedState['profile']['benchmarks'];
+}
+
+function sanitizeEvaluations(
+  raw: unknown,
+  fallback: PersistedState['profile']['evaluations'],
+  fallbackDateKey: string
+): PersistedState['profile']['evaluations'] {
+  if (!isPlainObject(raw)) return { ...fallback };
+  const out: Partial<Record<SkillId, SkillEvaluation>> = { ...fallback };
+  for (const [k, v] of Object.entries(raw)) {
+    if (!VALID_SKILLS.has(k as SkillId) || !isPlainObject(v)) continue;
+    const skillId = k as SkillId;
+    const currentRung =
+      typeof v.currentRung === 'number' && Number.isFinite(v.currentRung)
+        ? Math.min(7, Math.max(0, Math.round(v.currentRung)))
+        : out[skillId]?.currentRung ?? 0;
+
+    out[skillId] = {
+      skillId,
+      currentRung,
+      maxHoldSec:
+        typeof v.maxHoldSec === 'number' && Number.isFinite(v.maxHoldSec) && v.maxHoldSec >= 0
+          ? v.maxHoldSec
+          : out[skillId]?.maxHoldSec,
+      maxReps:
+        typeof v.maxReps === 'number' && Number.isFinite(v.maxReps) && v.maxReps >= 0
+          ? v.maxReps
+          : out[skillId]?.maxReps,
+      rpe:
+        typeof v.rpe === 'number' && Number.isFinite(v.rpe) && v.rpe >= 1 && v.rpe <= 10
+          ? v.rpe
+          : out[skillId]?.rpe,
+      cleanForm:
+        typeof v.cleanForm === 'boolean' ? v.cleanForm : out[skillId]?.cleanForm,
+      readyToGraduate:
+        typeof v.readyToGraduate === 'boolean'
+          ? v.readyToGraduate
+          : out[skillId]?.readyToGraduate,
+      bandLevel:
+        typeof v.bandLevel === 'string' && VALID_BAND_LEVELS.has(v.bandLevel as BandLevel)
+          ? (v.bandLevel as BandLevel)
+          : out[skillId]?.bandLevel,
+      evaluatedAt:
+        typeof v.evaluatedAt === 'string' && v.evaluatedAt.length >= 8
+          ? v.evaluatedAt
+          : out[skillId]?.evaluatedAt ?? fallbackDateKey,
+      notes: typeof v.notes === 'string' ? v.notes : out[skillId]?.notes,
+    };
+  }
+  return out;
+}
+
+function sanitizeSetEntry(raw: unknown): SetLogEntry | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    typeof raw.exerciseId !== 'string' ||
+    typeof raw.prescriptionId !== 'string' ||
+    typeof raw.setIndex !== 'number' ||
+    !Number.isInteger(raw.setIndex) ||
+    raw.setIndex < 0
+  ) {
+    return null;
+  }
+  return {
+    exerciseId: raw.exerciseId,
+    prescriptionId: raw.prescriptionId,
+    setIndex: raw.setIndex,
+    completed: Boolean(raw.completed),
+    holdSec:
+      typeof raw.holdSec === 'number' && Number.isFinite(raw.holdSec)
+        ? raw.holdSec
+        : undefined,
+    reps:
+      typeof raw.reps === 'number' && Number.isFinite(raw.reps)
+        ? raw.reps
+        : undefined,
+    rpe:
+      typeof raw.rpe === 'number' && Number.isFinite(raw.rpe)
+        ? raw.rpe
+        : undefined,
+    timestampMs:
+      typeof raw.timestampMs === 'number' && Number.isFinite(raw.timestampMs)
+        ? raw.timestampMs
+        : Date.now(),
+  };
+}
+
+function sanitizeWorkoutLogs(raw: unknown): Record<string, DayWorkoutLog> {
+  if (!isPlainObject(raw)) return {};
+  const result: Record<string, DayWorkoutLog> = {};
+  for (const [key, entry] of Object.entries(raw)) {
+    if (!isPlainObject(entry)) continue;
+    if (
+      typeof entry.slotType !== 'string' ||
+      !VALID_DAY_SLOTS.has(entry.slotType as DaySlotType)
+    ) {
+      continue;
+    }
+    const setsOut: Record<string, SetLogEntry[]> = {};
+    if (isPlainObject(entry.sets)) {
+      for (const [rxId, list] of Object.entries(entry.sets)) {
+        if (!Array.isArray(list)) continue;
+        const cleanList = list
+          .map(sanitizeSetEntry)
+          .filter((item): item is SetLogEntry => item !== null);
+        if (cleanList.length > 0) {
+          setsOut[rxId] = cleanList;
+        }
+      }
+    }
+    result[key] = {
+      dateKey: typeof entry.dateKey === 'string' ? entry.dateKey : key,
+      slotType: entry.slotType as DaySlotType,
+      completed: Boolean(entry.completed),
+      sets: setsOut,
+      notes: typeof entry.notes === 'string' ? entry.notes : undefined,
+      weekNumber:
+        typeof entry.weekNumber === 'number' &&
+        Number.isInteger(entry.weekNumber) &&
+        entry.weekNumber >= 1 &&
+        entry.weekNumber <= 24
+          ? entry.weekNumber
+          : undefined,
+      phaseNumber:
+        typeof entry.phaseNumber === 'number' &&
+        Number.isInteger(entry.phaseNumber) &&
+        entry.phaseNumber >= 1 &&
+        entry.phaseNumber <= 6
+          ? entry.phaseNumber
+          : undefined,
+      sessionFeel:
+        typeof entry.sessionFeel === 'string' &&
+        VALID_SESSION_FEELS.has(entry.sessionFeel as SessionFeel)
+          ? (entry.sessionFeel as SessionFeel)
+          : undefined,
+      completedAtMs:
+        typeof entry.completedAtMs === 'number' && Number.isFinite(entry.completedAtMs)
+          ? entry.completedAtMs
+          : undefined,
+      updatedAtMs:
+        typeof entry.updatedAtMs === 'number' && Number.isFinite(entry.updatedAtMs)
+          ? entry.updatedAtMs
+          : Date.now(),
+    };
+  }
+  return result;
+}
+
+function sanitizeGtgLogs(raw: unknown): Record<string, GtGLogEntry[]> {
+  if (!isPlainObject(raw)) return {};
+  const result: Record<string, GtGLogEntry[]> = {};
+  for (const [dateKey, list] of Object.entries(raw)) {
+    if (!Array.isArray(list)) continue;
+    const clean: GtGLogEntry[] = [];
+    for (const item of list) {
+      if (!isPlainObject(item)) continue;
+      if (
+        typeof item.id !== 'string' ||
+        typeof item.itemId !== 'string' ||
+        typeof item.exerciseId !== 'string'
+      ) {
+        continue;
+      }
+      clean.push({
+        id: item.id,
+        itemId: item.itemId,
+        exerciseId: item.exerciseId,
+        dateKey: typeof item.dateKey === 'string' ? item.dateKey : dateKey,
+        timestampMs:
+          typeof item.timestampMs === 'number' && Number.isFinite(item.timestampMs)
+            ? item.timestampMs
+            : Date.now(),
+        holdSec:
+          typeof item.holdSec === 'number' && Number.isFinite(item.holdSec)
+            ? item.holdSec
+            : undefined,
+        reps:
+          typeof item.reps === 'number' && Number.isFinite(item.reps)
+            ? item.reps
+            : undefined,
+        rpe:
+          typeof item.rpe === 'number' && Number.isFinite(item.rpe)
+            ? item.rpe
+            : undefined,
+        clean: typeof item.clean === 'boolean' ? item.clean : undefined,
+      });
+    }
+    if (clean.length > 0) {
+      result[dateKey] = clean;
+    }
+  }
+  return result;
+}
+
 function sanitizePhysioChecks(
   raw: unknown
 ): Record<string, Record<string, boolean>> {
@@ -137,9 +439,14 @@ function migrateGtgItems(raw: unknown, fallback: GtGSkillItem[]): GtGSkillItem[]
     if (
       typeof item.id !== 'string' ||
       typeof item.skillId !== 'string' ||
+      !VALID_SKILLS.has(item.skillId as SkillId) ||
       typeof item.exerciseId !== 'string' ||
       typeof item.label !== 'string'
     ) {
+      continue;
+    }
+    // Skip stale/unknown exercise IDs that no longer exist in EXERCISE_DB
+    if (!EXERCISE_DB[item.exerciseId]) {
       continue;
     }
 
@@ -196,6 +503,13 @@ function normalizePersistedState(
     return { ok: false, error: 'Missing or invalid schemaVersion field.' };
   }
 
+  if (raw.schemaVersion > SCHEMA_VERSION) {
+    return {
+      ok: false,
+      error: `Backup schema v${raw.schemaVersion} is newer than this app (v${SCHEMA_VERSION}). Update the app before importing.`,
+    };
+  }
+
   if (!isPlainObject(raw.profile)) {
     return { ok: false, error: 'Missing or invalid profile object.' };
   }
@@ -220,11 +534,11 @@ function normalizePersistedState(
     return { ok: false, error: 'Missing or invalid profile.goals object.' };
   }
 
-  const defaults = createDefaultState(
+  const fallbackDateKey =
     typeof raw.lastOpenedDateKey === 'string' && raw.lastOpenedDateKey.length >= 8
       ? raw.lastOpenedDateKey
-      : getLocalDateKey()
-  );
+      : getLocalDateKey();
+  const defaults = createDefaultState(fallbackDateKey);
 
   const mergedGoals = { ...defaults.profile.goals };
   for (const skillKey of Object.keys(mergedGoals) as Array<keyof typeof mergedGoals>) {
@@ -246,18 +560,21 @@ function normalizePersistedState(
     }
   }
 
-  const mergedBenchmarks = isPlainObject(raw.profile.benchmarks)
-    ? { ...defaults.profile.benchmarks, ...raw.profile.benchmarks }
-    : defaults.profile.benchmarks;
+  const mergedBenchmarks = sanitizeBenchmarks(
+    raw.profile.benchmarks,
+    defaults.profile.benchmarks
+  );
 
-  const mergedEvaluations = isPlainObject(raw.profile.evaluations)
-    ? { ...defaults.profile.evaluations, ...raw.profile.evaluations }
-    : defaults.profile.evaluations;
+  const mergedEvaluations = sanitizeEvaluations(
+    raw.profile.evaluations,
+    defaults.profile.evaluations,
+    fallbackDateKey
+  );
 
   const equipmentAvailable = Array.isArray(raw.profile.equipmentAvailable)
     ? raw.profile.equipmentAvailable.filter(
-        (item): item is (typeof defaults.profile.equipmentAvailable)[number] =>
-          typeof item === 'string'
+        (item): item is EquipmentTag =>
+          typeof item === 'string' && VALID_EQUIPMENT.has(item as EquipmentTag)
       )
     : defaults.profile.equipmentAvailable;
 
@@ -285,12 +602,26 @@ function normalizePersistedState(
 
   const gtgItems = migrateGtgItems(raw.gtgItems, defaults.gtgItems);
 
+  // Preserve explicit null (user cleared Secondary Goal to "None")!
+  const hasSecondaryKey = 'secondaryGoal' in raw.profile;
   const rawSecondaryGoal = raw.profile.secondaryGoal;
-  const secondaryGoal =
+  let secondaryGoal: PrimaryGoalId | null | undefined;
+  if (rawSecondaryGoal === null) {
+    secondaryGoal = null;
+  } else if (
     typeof rawSecondaryGoal === 'string' &&
-    VALID_PRIMARY_GOALS.has(rawSecondaryGoal as PrimaryGoalId)
-      ? (rawSecondaryGoal as PrimaryGoalId)
-      : undefined;
+    VALID_PRIMARY_GOALS.has(rawSecondaryGoal as PrimaryGoalId) &&
+    rawSecondaryGoal !== rawPrimaryGoal
+  ) {
+    secondaryGoal = rawSecondaryGoal as PrimaryGoalId;
+  } else if (hasSecondaryKey && rawSecondaryGoal === undefined) {
+    secondaryGoal = null;
+  } else {
+    secondaryGoal =
+      defaults.profile.secondaryGoal !== (rawPrimaryGoal as PrimaryGoalId)
+        ? defaults.profile.secondaryGoal
+        : null;
+  }
 
   const matchDay =
     raw.profile.matchDay === null
@@ -312,20 +643,16 @@ function normalizePersistedState(
           : defaults.profile.name,
       goals: mergedGoals,
       primaryGoal: rawPrimaryGoal as PrimaryGoalId,
-      secondaryGoal:
-        secondaryGoal && secondaryGoal !== (rawPrimaryGoal as PrimaryGoalId)
-          ? secondaryGoal
-          : defaults.profile.secondaryGoal !== (rawPrimaryGoal as PrimaryGoalId)
-            ? defaults.profile.secondaryGoal
-            : undefined,
+      secondaryGoal,
       intensityMode: rawIntensityMode as IntensityMode,
       equipmentAvailable,
       benchmarks: mergedBenchmarks,
-      evaluations: mergedEvaluations as PersistedState['profile']['evaluations'],
+      evaluations: mergedEvaluations,
       footballDays,
       matchDay,
       sessionsPerWeek:
-        typeof raw.profile.sessionsPerWeek === 'number'
+        typeof raw.profile.sessionsPerWeek === 'number' &&
+        Number.isFinite(raw.profile.sessionsPerWeek)
           ? raw.profile.sessionsPerWeek
           : defaults.profile.sessionsPerWeek,
       programStartDate:
@@ -340,23 +667,18 @@ function normalizePersistedState(
     currentWeek: rawWeek,
     activeTab,
     selectedDayIndex,
-    workoutLogs: isPlainObject(raw.workoutLogs)
-      ? (raw.workoutLogs as PersistedState['workoutLogs'])
-      : {},
+    workoutLogs: sanitizeWorkoutLogs(raw.workoutLogs),
     gtgItems,
-    gtgLogs: isPlainObject(raw.gtgLogs)
-      ? (raw.gtgLogs as PersistedState['gtgLogs'])
-      : {},
+    gtgLogs: sanitizeGtgLogs(raw.gtgLogs),
     footballTemplateId:
       typeof raw.footballTemplateId === 'string'
         ? raw.footballTemplateId
         : defaults.footballTemplateId,
-    lastOpenedDateKey:
-      typeof raw.lastOpenedDateKey === 'string'
-        ? raw.lastOpenedDateKey
-        : getLocalDateKey(),
+    lastOpenedDateKey: fallbackDateKey,
     dayScheduleOverride: sanitizeDayScheduleOverride(raw.dayScheduleOverride),
     exerciseOverrides: sanitizeStringRecord(raw.exerciseOverrides),
+    slotOverrides: sanitizeStringRecord(raw.slotOverrides),
+    bandLevels: sanitizeBandLevels(raw.bandLevels, defaults.bandLevels ?? {}),
     gateChecks: sanitizeBoolRecord(raw.gateChecks),
     physioChecks: sanitizePhysioChecks(raw.physioChecks),
     lastExportedAt:
@@ -423,8 +745,8 @@ export function exportStateJson(state: PersistedState): string {
 }
 
 /**
- * Parses and validates an imported JSON backup string, migrating legacy fields
- * and merging optional defaults cleanly.
+ * Parses and validates an imported JSON backup string, rejecting newer schema
+ * versions, preserving explicit secondaryGoal=null, and sanitizing nested fields.
  */
 export function importStateJson(
   json: string

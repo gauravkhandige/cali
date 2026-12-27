@@ -10,8 +10,6 @@ import {
 } from '../types/training';
 import { getLocalDateKey, getLocalDayIndex } from '../utils/dateUtils';
 
-const INITIAL_DATE_KEY = getLocalDateKey();
-
 export const DEFAULT_DAY_SCHEDULE: Record<DayIndex, DaySlotType> = {
   0: 'sa_a',
   1: 'ba_a',
@@ -75,7 +73,8 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxReps: 8,
       cleanForm: true,
       readyToGraduate: true,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'none',
+      evaluatedAt: '2026-01-01',
     },
     press_hs: {
       skillId: 'press_hs',
@@ -83,7 +82,8 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxHoldSec: 8,
       cleanForm: true,
       readyToGraduate: false,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'medium',
+      evaluatedAt: '2026-01-01',
     },
     front_lever: {
       skillId: 'front_lever',
@@ -91,7 +91,8 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxHoldSec: 12,
       cleanForm: true,
       readyToGraduate: false,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'medium',
+      evaluatedAt: '2026-01-01',
     },
     back_lever: {
       skillId: 'back_lever',
@@ -99,7 +100,8 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxHoldSec: 15,
       cleanForm: true,
       readyToGraduate: true,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'none',
+      evaluatedAt: '2026-01-01',
     },
     planche: {
       skillId: 'planche',
@@ -107,15 +109,18 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxHoldSec: 10,
       cleanForm: true,
       readyToGraduate: false,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'none',
+      evaluatedAt: '2026-01-01',
     },
     handstand: {
       skillId: 'handstand',
       currentRung: 3,
       maxHoldSec: 5,
+      maxReps: 4,
       cleanForm: true,
       readyToGraduate: false,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'none',
+      evaluatedAt: '2026-01-01',
     },
     muscle_up: {
       skillId: 'muscle_up',
@@ -123,11 +128,12 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
       maxReps: 1,
       cleanForm: true,
       readyToGraduate: false,
-      evaluatedAt: INITIAL_DATE_KEY,
+      bandLevel: 'none',
+      evaluatedAt: '2026-01-01',
     },
   },
-  programStartDate: INITIAL_DATE_KEY,
-  updatedAt: new Date().toISOString(),
+  programStartDate: '2026-01-01',
+  updatedAt: '2026-01-01T00:00:00.000Z',
 };
 
 export const DEFAULT_GTG_ITEMS: GtGSkillItem[] = [
@@ -168,7 +174,7 @@ export const DEFAULT_GTG_ITEMS: GtGSkillItem[] = [
     targetReps: 1,
     spacingHint: 'Space 90m+ · zero grind',
     maxRpe: 6,
-    cue: '1 explosive strict single; zero chicken-wing, crisp top lockout every rep.',
+    cue: '1 crisp single · sub-max neural groove · stop if any kip or grind.',
     enabled: true,
   },
 ];
@@ -596,12 +602,12 @@ export const FOOTBALL_TEMPLATES: FootballTemplate[] = [
   },
   {
     id: 'football_match',
-    name: 'Match / Active Recovery',
-    shortName: 'Match Day',
+    name: 'Match (~90m) · Light Recovery Drills (~10m)',
+    shortName: 'Match + Flush',
     description:
-      'Primary football match or hard pitch session paired with a light ankle primer and post-match hip-flexor decompression flush.',
+      '90-min primary football match or pitch session, plus 3 optional ~10m ankle primer and post-match hip flush drills.',
     slotType: 'football_match',
-    durationMinutes: 90,
+    durationMinutes: 10,
     intensity: 'high',
     prescriptions: [
       {
@@ -654,7 +660,7 @@ export const FOOTBALL_TEMPLATES: FootballTemplate[] = [
   },
 ];
 
-function cloneProfile(profile: AthleteProfile, dateKey: string): AthleteProfile {
+function cloneProfile(profile: AthleteProfile, dateKey: string, nowIso: string): AthleteProfile {
   return {
     ...profile,
     goals: {
@@ -676,15 +682,16 @@ function cloneProfile(profile: AthleteProfile, dateKey: string): AthleteProfile 
       ])
     ) as AthleteProfile['evaluations'],
     programStartDate: dateKey,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   };
 }
 
 export function createDefaultState(todayDateKey?: string): PersistedState {
   const dateKey = todayDateKey ?? getLocalDateKey();
+  const nowIso = new Date().toISOString();
   return {
     schemaVersion: SCHEMA_VERSION,
-    profile: cloneProfile(DEFAULT_ATHLETE_PROFILE, dateKey),
+    profile: cloneProfile(DEFAULT_ATHLETE_PROFILE, dateKey, nowIso),
     currentWeek: 1,
     activeTab: 'workout',
     selectedDayIndex: getLocalDayIndex(),
@@ -695,8 +702,16 @@ export function createDefaultState(todayDateKey?: string): PersistedState {
     lastOpenedDateKey: dateKey,
     dayScheduleOverride: {},
     exerciseOverrides: {},
+    slotOverrides: {},
+    bandLevels: {
+      front_lever: 'medium',
+      press_hs: 'medium',
+      hspu: 'none',
+      muscle_up: 'none',
+      planche: 'none',
+    },
     gateChecks: {},
     physioChecks: {},
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   };
 }
