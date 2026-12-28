@@ -9,6 +9,7 @@ import type {
   SkillId,
   EquipmentTag,
 } from '../types/training';
+import { SKILL_LADDERS } from './skillLadders';
 
 // ---------------------------------------------------------------------------
 // Parametric Biomechanical Pose Engine (viewBox="0 0 160 120", groundY = 102)
@@ -495,11 +496,947 @@ interface ExerciseInput {
   altSwapIds?: string[];
   contraindications?: string[];
   gripTag?: ExerciseDef['gripTag'];
+  defaultRole?: string;
+  stopRule?: string;
+  unlockRule?: string;
+  microSteps?: string[];
   props?: DiagramProps;
   frames: [DiagramFrame, DiagramFrame];
 }
 
+interface ExerciseCoachMeta {
+  defaultRole: string;
+  stopRule: string;
+  unlockRule: string;
+  microSteps?: string[];
+}
+
+const EXERCISE_COACH_META: Record<string, ExerciseCoachMeta> = {
+  // 1. HSPU Ladder (R0–R7) — microSteps inherited from SKILL_LADDERS
+  hspu_pike_floor: {
+    defaultRole: 'Overhead Press Base',
+    stopRule: 'Stop set when elbows flare past 45° or crown drops straight between palms.',
+    unlockRule: '4 × 10 @ 3-1-1 steep pike → unlock Elevated Pike Push-Up.',
+  },
+  hspu_pike_elevated: {
+    defaultRole: 'Vertical Press Builder',
+    stopRule: 'End set if hips drift back behind wrists or lower back arches.',
+    unlockRule: '4 × 8 @ 3-1-X stacked hips → unlock Wall HSPU Eccentric.',
+  },
+  hspu_wall_eccentric: {
+    defaultRole: 'Bottom-Position Control',
+    stopRule: 'Stop when descent drops under 3s or ribs collapse onto wall.',
+    unlockRule: '4 × 4 @ 5-0-X zero-bounce lowers → unlock Partial Wall HSPU.',
+  },
+  hspu_wall_partial: {
+    defaultRole: 'Sticking-Point Press',
+    stopRule: 'End set if head bounces off pad or elbows flare outward on drive.',
+    unlockRule: '4 × 6 off single thin pad → unlock Full-ROM Wall HSPU.',
+  },
+  hspu_wall_full: {
+    defaultRole: 'Primary Vertical Press',
+    stopRule: 'Stop when lumbar arches into wall or turnaround loses control.',
+    unlockRule: '4 × 5 nose-to-floor @ 3-1-X → unlock Deficit Wall HSPU.',
+  },
+  hspu_wall_deficit: {
+    defaultRole: 'Deep-Range Press Power',
+    stopRule: 'End set if shoulder pinches below parallel or body twists off center.',
+    unlockRule: '4 × 5 deep parallettes @ 3-1-X → unlock Freestanding Negatives.',
+  },
+  hspu_freestanding_neg: {
+    defaultRole: 'Balanced Descent Control',
+    stopRule: 'Stop session attempts once 2 lowers rush into early bail.',
+    unlockRule: '5 × 3 @ 4s calm lowers → unlock Freestanding HSPU.',
+  },
+  hspu_freestanding_full: {
+    defaultRole: 'Peak Vertical Skill Press',
+    stopRule: 'Stop set if catch loses stacked line or rep turns into a grind.',
+    unlockRule: '4 × 3 strict freestanding @ 3-1-X with calm top lockout.',
+  },
+
+  // 2. Press HS Ladder (R0–R7)
+  press_seated_compression: {
+    defaultRole: 'Hip-Flexor Compression',
+    stopRule: 'End hold if torso leans back behind hips or knees unlock.',
+    unlockRule: '4 × 20s hands past mid-thigh → unlock Wall Tiptoe Float.',
+  },
+  press_wall_tiptoe_float: {
+    defaultRole: 'Stacked Wrist-Shift Entry',
+    stopRule: 'Stop when elbows soften or toes jump instead of floating light.',
+    unlockRule: '5 × 12s quiet floats → unlock CTW Straddle Negative.',
+  },
+  press_ctw_straddle_neg: {
+    defaultRole: 'Eccentric Press Control',
+    stopRule: 'Stop set if elbows bend or feet slam the floor before 4s.',
+    unlockRule: '5 × 3 @ 5-1-X silent lowers → unlock Box-Elevated Press.',
+  },
+  press_box_straddle_press: {
+    defaultRole: 'Concentric Liftoff Bridge',
+    stopRule: 'End set if knees bend, arms unlock, or hips hop off box.',
+    unlockRule: '4 × 4 @ 3-1-3 off low plates → unlock Back-to-Wall Press.',
+  },
+  press_wall_straddle_press: {
+    defaultRole: 'Vertical Hip-Stack Press',
+    stopRule: 'Stop when toes kick off floor or elbows break straight lock.',
+    unlockRule: '5 × 3 unassisted off wall → unlock Floor Straddle Press.',
+  },
+  press_floor_straddle_press: {
+    defaultRole: 'Freestanding Press Skill',
+    stopRule: 'Stop rep if body jumps off floor or rushes past stacked line.',
+    unlockRule: '4 × 2 @ 3-2-3 freestanding → unlock Floor Pike Press.',
+  },
+  press_floor_pike_press: {
+    defaultRole: 'Peak Compression Press',
+    stopRule: 'End set if thighs separate off ribs or knees bend during lift.',
+    unlockRule: '4 × 2 @ 4-1-3 straight-arm pike → unlock Stalder Press.',
+  },
+  press_stalder_press: {
+    defaultRole: 'Elite Straddle-L Press',
+    stopRule: 'Stop if heels graze floor mid-sweep or elbows bend under load.',
+    unlockRule: '3 × 2 clean stalder-to-HS @ 3-2-3 with quiet 2s lockout.',
+  },
+
+  // 3. Front Lever Ladder (R0–R7)
+  fl_scap_depress_hang: {
+    defaultRole: 'Lat-Depression Anchor',
+    stopRule: 'Stop hold when shoulders creep to ears or grip slips off hollow.',
+    unlockRule: '4 × 25s active hollow hang → unlock Tuck Front Lever.',
+  },
+  fl_tuck: {
+    defaultRole: 'SA Pull Base Isometric',
+    stopRule: 'End hold the second elbows bend or hips dip below bar plane.',
+    unlockRule: '4 × 20s flat back @ 0° arms → unlock Advanced Tuck FL.',
+  },
+  fl_adv_tuck: {
+    defaultRole: 'Horizontal Lever Tension',
+    stopRule: 'Stop hold when lumbar rounds, hips sag >10°, or arms bend.',
+    unlockRule: '4 × 15s flat 90° @ 0° arms → unlock One-Leg Front Lever.',
+  },
+  fl_one_leg: {
+    defaultRole: 'Asymmetric Lever Bridge',
+    stopRule: 'End hold if pelvis rotates sideways or free hip drops low.',
+    unlockRule: '4 × 12s/side square hips → unlock Half-Lay Front Lever.',
+  },
+  fl_half_lay: {
+    defaultRole: 'Long-Lever Line Hold',
+    stopRule: 'Stop hold once glutes drop or lower back arches out of PPT.',
+    unlockRule: '4 × 10s level 180° PPT → unlock Straddle Front Lever.',
+  },
+  fl_straddle: {
+    defaultRole: 'Near-Full Lever Strength',
+    stopRule: 'End hold immediately if hips sag below shoulder-bar line.',
+    unlockRule: '5 × 8s flat horizontal @ 0° arms → unlock Full Front Lever.',
+  },
+  fl_full: {
+    defaultRole: 'Peak SA Pulling Skill',
+    stopRule: 'Stop hold at first elbow bend, pike break, or shoulder shrug.',
+    unlockRule: '5 × 8s flat horizontal RPE ≤ 8.5 → unlock Full FL Pull.',
+  },
+  fl_full_pull: {
+    defaultRole: 'Dynamic Full-Lever Power',
+    stopRule: 'End set if elbows bend or swing replaces slow lat pull.',
+    unlockRule: '4 × 3 dead-hang-to-flat @ 3-1-3 with strict locked arms.',
+  },
+
+  // 4. Planche Ladder (R0–R7)
+  pl_planche_lean: {
+    defaultRole: 'SA Protraction Lean Base',
+    stopRule: 'Stop hold if elbows soften, scapulae retract, or wrists pinch.',
+    unlockRule: '4 × 25s @ +10 cm lean + dome → unlock Frog Stand.',
+  },
+  pl_frog_stand: {
+    defaultRole: 'Wrist-Balance Transfer',
+    stopRule: 'End hold if palms dump weight backward or fingers stop gripping.',
+    unlockRule: '4 × 25s calm finger balance → unlock Tuck Planche.',
+  },
+  pl_tuck: {
+    defaultRole: 'SA Planche Entry Hold',
+    stopRule: 'Stop hold once elbows bend, dome flattens, or shoulders lag back.',
+    unlockRule: '4 × 15s @ 0° lock + level hips → unlock Adv Tuck Planche.',
+  },
+  pl_adv_tuck: {
+    defaultRole: 'Horizontal Push Tension',
+    stopRule: 'End hold if lower back arches, elbows unlock, or hips pike up.',
+    unlockRule: '5 × 12s flat back @ +3 cm lean → unlock One-Leg Planche.',
+  },
+  pl_one_leg: {
+    defaultRole: 'Extended-Lever Bridge',
+    stopRule: 'Stop hold when hips twist or extended leg drops beneath level.',
+    unlockRule: '4 × 10s/side square PPT → unlock Straddle Planche.',
+  },
+  pl_straddle: {
+    defaultRole: 'High-Torque Planche Skill',
+    stopRule: 'End hold if scapulae retract or anterior elbow ache rises.',
+    unlockRule: '5 × 8s horizontal @ 0° lock → unlock Full Planche.',
+  },
+  pl_full: {
+    defaultRole: 'Peak SA Pushing Skill',
+    stopRule: 'Stop hold the instant lean recedes or elbow pits turn inward.',
+    unlockRule: '5 × 6s glued-ankle horizontal → unlock Full Planche PU.',
+  },
+  pl_full_pushup: {
+    defaultRole: 'Elite Dynamic Planche',
+    stopRule: 'End set if lean drops back during press or shoulders collapse.',
+    unlockRule: '4 × 2 strict @ 3-1-X holding constant forward lean.',
+  },
+
+  // 5. Back Lever Ladder (R0–R7)
+  bl_german_hang: {
+    defaultRole: 'Shoulder-Ext Conditioning',
+    stopRule: 'Stop hold immediately on any anterior shoulder or bicep pinch.',
+    unlockRule: '4 × 25s calm pain-free @ 0° arms → unlock Skin the Cat.',
+  },
+  bl_skin_the_cat: {
+    defaultRole: 'Dynamic Shoulder Mobility',
+    stopRule: 'End set if exit drops fast into bottom hang or twists asymmetrically.',
+    unlockRule: '4 × 5 @ 3-2-3 strict → unlock Tuck Back Lever.',
+  },
+  bl_tuck: {
+    defaultRole: 'Biceps-Tendon SA Prep',
+    stopRule: 'Stop hold at any sharp distal-biceps/elbow ache or shrug.',
+    unlockRule: '4 × 18s flat horizontal @ 0° arms → unlock Adv Tuck BL.',
+  },
+  bl_adv_tuck: {
+    defaultRole: 'Horizontal Ext Tension',
+    stopRule: 'End hold if lumbar hyperextends or elbows feel strained.',
+    unlockRule: '4 × 15s flat 90° pain-free → unlock One-Leg Back Lever.',
+  },
+  bl_one_leg: {
+    defaultRole: 'Unilateral BL Lever Step',
+    stopRule: 'Stop hold if pelvis drops on straight side or shoulders roll forward.',
+    unlockRule: '4 × 12s/side square hips → unlock Straddle Back Lever.',
+  },
+  bl_straddle: {
+    defaultRole: 'Long-Lever BL Strength',
+    stopRule: 'End hold if elbows unlock or ribs flare out of PPT.',
+    unlockRule: '4 × 10s level PPT @ 0° arms → unlock Full Back Lever.',
+  },
+  bl_full: {
+    defaultRole: 'Full SA Extension Skill',
+    stopRule: 'Stop hold on arch break or any elbow/biceps tightness.',
+    unlockRule: '4 × 10s glued-ankle PPT → unlock Hefesto Negative.',
+  },
+  bl_hefesto_neg: {
+    defaultRole: 'Supinated Elbow Power',
+    stopRule: 'Stop set immediately if descent drops fast or elbows ache.',
+    unlockRule: '4 × 3 @ 4s slow lowers with zero bottom drop.',
+  },
+
+  // 6. Handstand Ladder (R0–R7)
+  hs_wall_chest: {
+    defaultRole: 'Line & Hollow Stack Base',
+    stopRule: 'Stop hold when ribs flare off stack or wrists feel fatigued.',
+    unlockRule: '4 × 40s stacked PPT → unlock Wall Heel Pulls.',
+  },
+  hs_wall_heel_pull: {
+    defaultRole: 'Fingertip Save Reflex',
+    stopRule: 'End set if hips peel off wall via arch instead of wrist torque.',
+    unlockRule: '4 × 8 quiet 2s fingertip floats → unlock Wall Toe Pulls.',
+  },
+  hs_wall_toe_pull: {
+    defaultRole: 'Palm-Heel Balance Control',
+    stopRule: 'Stop set once shoulders shift forward instead of pressing palms.',
+    unlockRule: '4 × 8 calm 2s toe floats → unlock Kick-Up Drill.',
+  },
+  hs_kickup_drill: {
+    defaultRole: 'Consistent Entry Groove',
+    stopRule: 'Stop session attempts once forearms pump or catches lose calm.',
+    unlockRule: '5 × 5 quiet catches @ ≥ 80% stick → unlock Freestanding HS.',
+  },
+  hs_freestanding_hold: {
+    defaultRole: 'Primary Balance Hold',
+    stopRule: 'Stop set when saves turn frantic or line breaks into banana arch.',
+    unlockRule: '5 × 20s quiet stacked holds → unlock Shape Changes.',
+  },
+  hs_shape_changes: {
+    defaultRole: 'Dynamic CoM Control',
+    stopRule: 'End set if shoulders leave wrist stack while folding hips.',
+    unlockRule: '4 × 6 Tuck ↔ Straddle @ 2s pause → unlock Parallettes HS.',
+  },
+  hs_parallettes_hold: {
+    defaultRole: 'Neutral-Grip HS Balance',
+    stopRule: 'Stop hold when torque saves degrade into shoulder wobbles.',
+    unlockRule: '5 × 20s still parallettes holds → unlock One-Arm Shifts.',
+  },
+  hs_one_arm_shift: {
+    defaultRole: 'Unilateral Stack Strength',
+    stopRule: 'Stop set when hips twist open or loaded shoulder sinks down.',
+    unlockRule: '4 × 4/side 2s square shifts w/ calm fingertip lighten.',
+  },
+
+  // 7. Muscle-Up Ladder (R0–R7)
+  mu_explosive_pullup: {
+    defaultRole: 'High-Pull Power Engine',
+    stopRule: 'Stop set the rep chest fails to clear bar height cleanly.',
+    unlockRule: '5 × 4 sternum-to-bar zero kip → unlock Straight-Bar Dip.',
+  },
+  mu_straight_bar_dip: {
+    defaultRole: 'Top-Support Press Strength',
+    stopRule: 'End set if elbows flare wide or shoulders dip ahead of safe depth.',
+    unlockRule: '4 × 10 deep bar-touch @ 3-1-X → unlock Transition Negative.',
+  },
+  mu_transition_neg: {
+    defaultRole: 'Turnover Groove Control',
+    stopRule: 'Stop set at first drop-through or asymmetric elbow chicken-wing.',
+    unlockRule: '4 × 4 @ 4-1-X even catch → unlock Banded Bar Muscle-Up.',
+  },
+  mu_banded: {
+    defaultRole: 'Full-Pattern Power Groove',
+    stopRule: 'End set if knees kip forward or one arm clears bar late.',
+    unlockRule: '5 × 3 Light Red band strict → unlock Strict Single MU.',
+  },
+  mu_strict_single: {
+    defaultRole: 'Strict Bar MU Benchmark',
+    stopRule: 'Stop set immediately on any kip swing or chicken-wing press.',
+    unlockRule: '5 × 1 dead-stop w/ 1s top hold → unlock Strict MU Reps.',
+  },
+  mu_strict_reps: {
+    defaultRole: 'Repeatable MU Capacity',
+    stopRule: 'End set if turnover stalls or momentum creeps between reps.',
+    unlockRule: '4 × 3 unbroken @ 2-1-X → unlock Weighted Bar MU.',
+  },
+  mu_weighted: {
+    defaultRole: 'Overload Pulling Power',
+    stopRule: 'Stop set if weight plate swings or shoulders shrug through pull.',
+    unlockRule: '4 × 2 @ +5–10 kg zero swing → unlock Slow False-Grip MU.',
+  },
+  mu_slow_false_grip: {
+    defaultRole: 'Peak Strict Turnover Skill',
+    stopRule: 'End set immediately if false grip slips or kip initiates pull.',
+    unlockRule: '4 × 2 unbroken slow @ 3-2-3 with quiet momentum-free roll.',
+  },
+
+  // 8. Accessories, Weighted, Core & Ring Variations (non-ladder)
+  fl_row_tuck: {
+    defaultRole: 'Horizontal Lever Pull',
+    stopRule: 'End set when hips sag below bar or shoulders roll forward.',
+    unlockRule: '4 × 8 paused 1s at hip → step to Adv Tuck FL Row.',
+    microSteps: [
+      'Tight tuck, partial pull to mid-range @ 2-0-2 (3 × 6)',
+      'Full bar-to-ribs pull, 0s pause @ 2-0-1 (3 × 8)',
+      '1s top scapular retract pause, flat back (4 × 6)',
+      'Strict 4 × 8 w/ 1s retract & slow lower',
+    ],
+  },
+  fl_row_adv_tuck: {
+    defaultRole: 'Mid-Range Pull Transfer',
+    stopRule: 'Stop set if knees tuck closer to cheat or lumbar rounds.',
+    unlockRule: '4 × 6 @ 90° flat back → progress to One-Leg FL rows.',
+    microSteps: [
+      'Open hips to 90°, band-assisted pulls (3 × 6)',
+      'Unassisted half-range pulls keeping flat back (4 × 5)',
+      'Full rib touch, 1s top squeeze (4 × 5)',
+      'Strict 4 × 6 paused flat horizontal',
+    ],
+  },
+  w_pullup: {
+    defaultRole: 'Vertical Pull Strength',
+    stopRule: 'Stop set when chin strains past bar or body swings from legs.',
+    unlockRule: '4 × 5 crisp @ 2-1-X → +2.5 kg dip-belt micro-load.',
+    microSteps: [
+      'Start load w/ 1s dead-hang pause (4 × 4)',
+      'Add volume at same kg, zero kip (4 × 5)',
+      'Strict 4 × 6 w/ collarbone-high pull',
+      '+2.5 kg belt jump back to 4 × 4',
+    ],
+  },
+  w_dip: {
+    defaultRole: 'Vertical Press Strength',
+    stopRule: 'End set if shoulders dump forward or depth cuts short of 90°.',
+    unlockRule: '4 × 6 clean @ 3-1-X → +2.5 kg dip-belt increment.',
+    microSteps: [
+      'Start load, controlled 3s lower (4 × 4)',
+      '1s dead-stop pause at bottom 90° (4 × 5)',
+      'Full lockout volume @ 3-1-X (4 × 6)',
+      '+2.5 kg jump returning to 4 × 4',
+    ],
+  },
+  w_decline_pushup: {
+    defaultRole: 'Upper-Chest Press Load',
+    stopRule: 'Stop set if lower back sags or neck drops ahead of chest.',
+    unlockRule: '4 × 8 @ 3-1-1 w/ dome top → +2.5 kg plate step.',
+    microSteps: [
+      'Box-elevated plate base @ 3-1-1 (4 × 6)',
+      '2s peak protraction dome at top (4 × 6)',
+      'Full crisp volume, hollow PPT (4 × 8)',
+      '+2.5 kg plate step back to 4 × 6',
+    ],
+  },
+  db_overhead_press: {
+    defaultRole: 'Cervical-Safe Press Builder',
+    stopRule: 'End set if lower ribs flare or head juts forward under load.',
+    unlockRule: '4 × 8 strict scapular-plane → +1–2 kg per hand.',
+    microSteps: [
+      'Moderate weight, neutral neck @ 3-1-1 (4 × 6)',
+      'Add 1s pause at collarbone level (4 × 6)',
+      'Crisp overhead lockout volume (4 × 8)',
+      '+1–2 kg per DB returning to 4 × 6',
+    ],
+  },
+  landmine_or_incline_press: {
+    defaultRole: 'Joint-Friendly Press Volume',
+    stopRule: 'Stop set if shoulders shrug upward or torso arches off pad.',
+    unlockRule: '4 × 8 @ 3-1-1 symmetric drive → +2.5 kg step.',
+    microSteps: [
+      'Smooth 30–45° path @ 3-0-1 (4 × 6)',
+      'Add 1s bottom stretch pause (4 × 6)',
+      'Consistent crisp lockout @ 3-1-1 (4 × 8)',
+      '+2.5 kg increment back to 4 × 6',
+    ],
+  },
+  face_pull_band: {
+    defaultRole: 'Cuff & Mid-Trap Prehab',
+    stopRule: 'Stop when elbows drop below wrists or neck cranes forward.',
+    unlockRule: '3 × 15 paused 2s external rotate → thicker band.',
+    microSteps: [
+      'Light band, focus on high-wrist ER (3 × 12)',
+      '2s end-range retract pause (3 × 12)',
+      'Full crisp volume, zero torso sway (3 × 15)',
+      'Step back 30 cm or bump band tension',
+    ],
+  },
+  pseudo_planche_pushup: {
+    defaultRole: 'BA-to-Planche Carryover',
+    stopRule: 'End set the rep lean shifts back or elbows flare outward.',
+    unlockRule: '4 × 8 @ marked lean + 2s dome → +2 cm lean.',
+    microSteps: [
+      '+4 cm tape lean, full dome top (4 × 5)',
+      'Add 1s bottom hover @ 3-1-X (4 × 6)',
+      '+6 cm lean holding 2s top dome (4 × 6)',
+      'Clean 4 × 8 → move wrist line +2 cm',
+    ],
+  },
+  ring_or_cable_row: {
+    defaultRole: 'Horizontal Pull Balance',
+    stopRule: 'Stop set if hips sag or chest drops shy of hand height.',
+    unlockRule: '4 × 10 @ 2s retract → lower straps/walk feet forward.',
+    microSteps: [
+      '45° body angle, 1s top retract (3 × 8)',
+      '2s squeeze w/ depressed shoulders (4 × 8)',
+      'Walk feet 15 cm lower @ flat line (4 × 8)',
+      'Near-horizontal strict 4 × 10',
+    ],
+  },
+  bar_hang_hollow: {
+    defaultRole: 'Grip & Rib-Stack Core',
+    stopRule: 'End hold when ribs flare, shoulders shrug, or grip fails.',
+    unlockRule: '3 × 40s calm PPT active hollow hang → add ankle weight.',
+    microSteps: [
+      'Bent-knee hollow hang, active lats (3 × 20s)',
+      'Straight-leg PPT hang, toes forward (3 × 25s)',
+      'Quiet nasal breaths, zero sway (3 × 30s)',
+      '3 × 40s locked straight-arm hollow',
+    ],
+  },
+  fl_raise_pull: {
+    defaultRole: 'SA Straight-Arm Pull Power',
+    stopRule: 'Stop set immediately if elbows unlock or hips drop off swing.',
+    unlockRule: '4 × 4 controlled lowers & lifts → extend leg leverage.',
+    microSteps: [
+      'Tuck inverted-to-horizontal @ 3-1-2 (4 × 3)',
+      'Adv tuck lowers @ 4s eccentric (4 × 3)',
+      'One-leg controlled raise singles (4 × 2/side)',
+      'Straddle full range @ 3-1-2 (4 × 4)',
+    ],
+  },
+  fl_ice_cream_maker: {
+    defaultRole: 'Dynamic Lever Torque',
+    stopRule: 'End set if elbows bend mid-extension or hips bounce up.',
+    unlockRule: '4 × 5 w/ crisp 1s horizontal pause → extend lever.',
+    microSteps: [
+      'Tuck pull-up top to horizontal pause (4 × 4)',
+      'Adv tuck 1s flat hold per rep (4 × 4)',
+      'Adv tuck controlled 2s hold (4 × 5)',
+      'One-leg alternate 1s horizontal lock (4 × 4/side)',
+    ],
+  },
+  fl_band_full: {
+    defaultRole: 'Specific Full-Line Pattern',
+    stopRule: 'Stop hold when lumbar arches or band whips body out of line.',
+    unlockRule: '4 × 12s horizontal @ 0° arms → drop one band thickness.',
+    microSteps: [
+      'Medium band waist support, flat PPT (4 × 10s)',
+      'Medium band, 15s crisp locked arms (4 × 12s)',
+      'Light red band, 0° elbows, zero sag (4 × 10s)',
+      'Light red band 4 × 12s → test unassisted',
+    ],
+  },
+  pl_tuck_press: {
+    defaultRole: 'Planche Lean-to-Lift Entry',
+    stopRule: 'Stop rep if elbows bend or toes jump off ground.',
+    unlockRule: '5 × 3 silent 2s float-offs → graduate to Tuck Hold.',
+    microSteps: [
+      'Band-assisted slow rock to toe-light (4 × 4)',
+      'Unassisted 1s quiet knee-tuck float (5 × 2)',
+      '2s float hold @ full protraction dome (5 × 3)',
+      'Controlled 3s eccentric touchdown (5 × 3)',
+    ],
+  },
+  pl_zanetti_raise: {
+    defaultRole: 'Anterior Delt SA Isolation',
+    stopRule: 'End set if elbows unlock past slight micro-bend or wrists curl.',
+    unlockRule: '3 × 8 w/ 2s top hold → +1 kg per dumbbell.',
+    microSteps: [
+      'Light DB, 1s squeeze above chest (3 × 6)',
+      '2s isometric pause at peak tension (3 × 6)',
+      'Slow 3s lower back to hip line (3 × 8)',
+      '+1 kg micro-load returning to 3 × 6',
+    ],
+  },
+  press_band_straddle_liftoff: {
+    defaultRole: 'Press Liftoff Specificity',
+    stopRule: 'Stop rep if band launches hips fast or knees bend.',
+    unlockRule: '4 × 4 controlled slow liftoffs → drop one band thickness.',
+    microSteps: [
+      'Heavy purple band, slow hip peel (4 × 3)',
+      'Pause 1s hovering feet 5 cm off floor (4 × 4)',
+      'Light red band, 0° locked elbows (4 × 3)',
+      'Light red band 4 × 4 → box unassisted',
+    ],
+  },
+  sa_pulldown_straight_arm: {
+    defaultRole: 'Pure SA Lat Strength',
+    stopRule: 'End set when elbows bend past 5° or torso hunches down.',
+    unlockRule: '4 × 10 @ 2s bottom pause → heavier band/stack.',
+    microSteps: [
+      'Light resistance, 0° lock groove (3 × 10)',
+      '2s isometric hip-line pause (4 × 8)',
+      'Slow 3s eccentric rise overhead (4 × 8)',
+      '4 × 10 strict → step tension heavier',
+    ],
+  },
+  hspu_parallette_box_pike: {
+    defaultRole: 'Deficit Pike Bridge',
+    stopRule: 'Stop set if wrists break neutral or hips shift off vertical.',
+    unlockRule: '4 × 8 deep deficit @ 3-1-X → Wall HSPU Eccentric.',
+    microSteps: [
+      'Low box (~35 cm), crown to bar line (4 × 5)',
+      'Medium box (~50 cm), crown below bar (4 × 6)',
+      '1s dead-stop pause in deficit hole (4 × 6)',
+      'Full 4 × 8 deep deficit @ 3-1-X',
+    ],
+  },
+  ring_support_rto: {
+    defaultRole: 'Ring Stability & Tendons',
+    stopRule: 'Stop hold when elbows bend, rings drift out, or shoulders shrug.',
+    unlockRule: '4 × 30s steady 30° RTO → progress to Ring Dip.',
+    microSteps: [
+      'Neutral parallel straps, locked tall (4 × 20s)',
+      '15° outward turn, zero ring shake (4 × 25s)',
+      '30° RTO w/ depressed scapulae (4 × 25s)',
+      'Clean 4 × 30s 30–45° RTO hold',
+    ],
+  },
+  ring_dip: {
+    defaultRole: 'Unstable Vertical Press',
+    stopRule: 'End set if elbows flare sharply or top RTO turn disappears.',
+    unlockRule: '4 × 8 full depth + RTO top → add light dip belt.',
+    microSteps: [
+      'Controlled depth, neutral lockout (3 × 5)',
+      'Full bicep-to-ring touch @ 3-1-1 (4 × 5)',
+      '1s RTO hold at top of every rep (4 × 6)',
+      'Full 4 × 8 deep RTO dips',
+    ],
+  },
+  ring_pushup_rto: {
+    defaultRole: 'Ring Protraction Press',
+    stopRule: 'Stop set if core sags or straps rub upper arms heavily.',
+    unlockRule: '4 × 10 w/ 2s RTO dome → lower rings closer to floor.',
+    microSteps: [
+      'High rings (~45° angle), RTO lockout (3 × 8)',
+      'Mid rings (~30°), 1s bottom stretch (4 × 8)',
+      'Low rings (~15°), 2s RTO dome top (4 × 8)',
+      'Floor-height RTO 4 × 10 strict PPT',
+    ],
+  },
+  ring_pelican_neg: {
+    defaultRole: 'Biceps/Elbow SA Conditioning',
+    stopRule: 'Stop set immediately on anterior elbow tension or fast drop.',
+    unlockRule: '3 × 5 slow 4s lowers → walk feet lower on straps.',
+    microSteps: [
+      'High straps (~60° torso), gentle 3s lower (3 × 4)',
+      'Mid straps (~45°), full elbow extension (3 × 4)',
+      '4s smooth negative w/ zero shrug (3 × 5)',
+      'Lower straps 15 cm back to 3 × 4',
+    ],
+  },
+  scapula_pushup: {
+    defaultRole: 'Serratus Dome Control',
+    stopRule: 'Stop if elbows bend or lower back drops out of hollow line.',
+    unlockRule: '3 × 12 @ 2s dome pause → elevate feet on box.',
+    microSteps: [
+      'Quadruped base, 0° locked elbows (2 × 10)',
+      'High plank, 1s protraction dome (3 × 10)',
+      '2s full dome hold, quiet head (3 × 10)',
+      'Strict 3 × 12 → elevate feet 30 cm',
+    ],
+  },
+  lsit_parallettes: {
+    defaultRole: 'Depression & Core Hold',
+    stopRule: 'End hold when hips sink behind palms or knees bend off lock.',
+    unlockRule: '4 × 20s level locked L-sit → progress to V-sit prep.',
+    microSteps: [
+      'Tuck L-sit, tall depressed shoulders (4 × 15s)',
+      'One-leg extended alternating (4 × 10s/side)',
+      'Full straight-leg @ 60% wave (4 × 12s)',
+      'Crisp 4 × 20s quads tight + pointed toes',
+    ],
+  },
+  hollow_body_rock: {
+    defaultRole: 'PPT Midline Anchor',
+    stopRule: 'Stop hold/rock the moment lower back peels off the floor.',
+    unlockRule: '3 × 35s tight arms-overhead hollow rock.',
+    microSteps: [
+      'Tuck hollow, lower back glued flat (3 × 25s)',
+      'Arms by sides, straight glued legs (3 × 25s)',
+      'Arms overhead static hollow hold (3 × 30s)',
+      'Controlled overhead hollow rocks (3 × 35s)',
+    ],
+  },
+  dragon_flag_neg: {
+    defaultRole: 'Full-Body Lever Core',
+    stopRule: 'End set immediately if hips pike or lower back arches.',
+    unlockRule: '4 × 4 slow 5s rigid lowers → partial concentric lift.',
+    microSteps: [
+      'Tuck-leg slow 4s lower to bench (3 × 4)',
+      'Straddle-leg rigid 4s negative (4 × 3)',
+      'Full glued-ankle 4s descent (4 × 3)',
+      'Full 4 × 4 @ 5s lower zero hip break',
+    ],
+  },
+  pl_tuck_pushup: {
+    defaultRole: 'Dynamic Planche Carryover',
+    stopRule: 'Stop set when lean drops back or hips sink below shoulders.',
+    unlockRule: '4 × 5 strict @ 3-1-X → advance to Adv Tuck PU.',
+    microSteps: [
+      'Band-assisted tuck PU @ 3-1-X (4 × 3)',
+      'Unassisted half-ROM w/ full dome top (4 × 3)',
+      'Deep full ROM singles/doubles (4 × 3)',
+      'Strict 4 × 5 constant forward lean',
+    ],
+  },
+  hspu_banded: {
+    defaultRole: 'Assisted Full-ROM Groove',
+    stopRule: 'Stop set if band bounces hips or lower back arches off wall.',
+    unlockRule: '4 × 6 @ light red band → remove band for unassisted.',
+    microSteps: [
+      'Medium purple band, slow 3s lower (4 × 5)',
+      'Pause 1s hovering head off floor (4 × 6)',
+      'Light red band, hollow PPT line (4 × 5)',
+      'Light red band 4 × 6 → unassisted test',
+    ],
+  },
+
+  // 9. Pre-Workout Warm-Ups
+  wu_wrist_prep: {
+    defaultRole: 'Wrist Tendon Primer',
+    stopRule: 'Stop leaning before any sharp wrist pinch or palm heel lift.',
+    unlockRule: '90s pain-free loaded rocks across all 4 hand angles.',
+    microSteps: [
+      'Quadruped gentle palms-forward rocks (45s)',
+      'Add side-to-side & outward-finger lean (60s)',
+      'Add controlled reverse-palm pulse (75s)',
+      '90s smooth loaded 90° wrist prep',
+    ],
+  },
+  wu_scap_shrugs: {
+    defaultRole: 'Scapular Depression Primer',
+    stopRule: 'End set if elbows soften or neck cranes upward.',
+    unlockRule: '2 × 8 crisp 1s depressed pauses with locked elbows.',
+    microSteps: [
+      'Small controlled glides w/ zero shrug (1 × 8)',
+      'Full passive-to-depressed range (1 × 10)',
+      '1s isometric depressed lock @ top (2 × 8)',
+      'Smooth 2 × 10 priming SA/BA pulls',
+    ],
+  },
+  wu_rhomboid_row: {
+    defaultRole: 'Mid-Back Retraction Primer',
+    stopRule: 'Stop if upper traps lift shoulders toward ears.',
+    unlockRule: '2 × 12 smooth squeezes with relaxed neck.',
+    microSteps: [
+      'Light band, 1s mid-back squeeze (1 × 10)',
+      '2s end-range retract, ribs quiet (1 × 12)',
+      'Slow 2s eccentric release forward (2 × 10)',
+      'Crisp 2 × 12 zero forearm pump',
+    ],
+  },
+  wu_rotator_cuff: {
+    defaultRole: 'Rotator Cuff Primer',
+    stopRule: 'Stop if elbow leaves ribs or wrist bends backward.',
+    unlockRule: '2 × 12/side pain-free arcs with zero shrug.',
+    microSteps: [
+      'Mini band, small crisp pivot (1 × 10/side)',
+      'Full external range w/ 1s pause (1 × 10/side)',
+      'Tempo 2-1-2 zero torso twist (2 × 10/side)',
+      '2 × 12/side steady shoulder depression',
+    ],
+  },
+
+  // 10. PM Physio & Recovery
+  ph_heat_pack: {
+    defaultRole: 'Pre-Physio Tissue Prep',
+    stopRule: 'Remove immediately if heat spikes uncomfortable or irritates skin.',
+    unlockRule: '10 min calm warmth priming traps before neck isometrics.',
+    microSteps: [
+      'Check warm cloth barrier comfort',
+      'Settle upper traps relaxed 5 min',
+      'Full 10 min slow nasal breathing',
+    ],
+  },
+  ph_neck_iso_ext: {
+    defaultRole: 'Cervical Stability Care',
+    stopRule: 'Stop at any radiating ache, dizziness, or sharp neck pinch.',
+    unlockRule: '3 × 30s pain-free chin-tucked holds @ 50–55% effort.',
+    microSteps: [
+      'Gentle 30% pressure, tall neutral chin (2 × 20s)',
+      '40% steady isometric press (3 × 20s)',
+      '40–50% calm breaths (3 × 30s)',
+      'Pain-free 55% ceiling effort (3 × 30s)',
+    ],
+  },
+  ph_shoulder_shrugs: {
+    defaultRole: 'Upper-Trap Endurance Care',
+    stopRule: 'Stop if head juts forward or neck stiffness increases.',
+    unlockRule: '3 × 10 smooth pain-free @ 3-1-2 → +1 kg step.',
+    microSteps: [
+      'Light DB, slow elevation focus (2 × 10)',
+      '1s top hold + 3s full lower (3 × 10)',
+      'Smooth symmetry L/R (3 × 12)',
+      '+1 kg light micro-increment',
+    ],
+  },
+  ph_shoulder_press: {
+    defaultRole: 'Scapular-Plane Overhead Care',
+    stopRule: 'Stop immediately on neck pinch or lower-rib flare.',
+    unlockRule: '3 × 10 symmetric lockouts with relaxed long neck.',
+    microSteps: [
+      'Very light DB, partial 120° arc (2 × 10)',
+      'Full overhead scapular-plane reach (3 × 10)',
+      'Tempo 3-0-2 w/ ribs tucked (3 × 10)',
+      'Zero-pinch smooth 3 × 12 lockouts',
+    ],
+  },
+  ph_rhomboid_rows: {
+    defaultRole: 'Postural Retraction Care',
+    stopRule: 'Stop if upper traps hijack pull or elbows wing high.',
+    unlockRule: '3 × 10 paused clean @ 2s squeeze → slight band bump.',
+    microSteps: [
+      'Light band, elbow-to-ribs groove (2 × 10)',
+      '2s peak mid-back squeeze (3 × 10)',
+      'Slow 3s return to soft stretch (3 × 10)',
+      'Slightly thicker band @ 3 × 10',
+    ],
+  },
+  ph_rotator_cuff: {
+    defaultRole: 'Rotator Cuff Resilience',
+    stopRule: 'Stop if wrist breaks neutral or front shoulder hikes.',
+    unlockRule: '3 × 10/side controlled full arc zero shrug.',
+    microSteps: [
+      'Light band, elbow towel clamp (2 × 10/side)',
+      'Tempo 2-2-2 peak external lock (3 × 10/side)',
+      'Full symmetric pain-free arc (3 × 12/side)',
+      'Subtle band tension step-up',
+    ],
+  },
+  ph_lateral_raises: {
+    defaultRole: 'Deltoid Stabilizer Care',
+    stopRule: 'Lower weight if torso sways or shoulder pinches >80°.',
+    unlockRule: '3 × 12 @ 3-1-2 scapular plane → +0.5–1 kg load.',
+    microSteps: [
+      'Light DB, raise cleanly to 75° (2 × 10)',
+      'Full 85° scapular-plane arc (3 × 10)',
+      'Add 1s smooth top pause (3 × 12)',
+      '+0.5–1 kg light micro-load',
+    ],
+  },
+  ph_lat_stretch: {
+    defaultRole: 'Overhead Line Decompression',
+    stopRule: 'Ease out if front shoulder pinches or low back arches.',
+    unlockRule: '2 × 30s/side easy exhales with symmetric overhead reach.',
+    microSteps: [
+      'Gentle 3/10 sink, slow exhale (2 × 20s/side)',
+      'Ribs softly knitted, mild 4/10 pull (2 × 30s/side)',
+      'Deep overhead decompression (2 × 40s/side)',
+    ],
+  },
+  ph_trap_stretch: {
+    defaultRole: 'Cervical Tension Release',
+    stopRule: 'Stop on any tingling, sharp tug, or forceful hand pull.',
+    unlockRule: '2 × 30s/side even mild 4/10 release.',
+    microSteps: [
+      'Active drop only, zero hand weight (2 × 20s/side)',
+      'Gentle anchor + soft ear tilt (2 × 30s/side)',
+      'Symmetric calm exhale release (2 × 40s/side)',
+    ],
+  },
+  ph_cold_pack: {
+    defaultRole: 'Down-Regulation Cool-Down',
+    stopRule: 'Remove early if skin turns numb or uncomfortable.',
+    unlockRule: '10 min calm post-upper-session tissue settle.',
+    microSteps: [
+      'Wrap cloth barrier evenly',
+      'Relax shoulders & breathe 4-6 rhythm (5 min)',
+      'Complete 10 min calm flush',
+    ],
+  },
+
+  // 11. Mobility & Flexibility
+  mob_couch_stretch: {
+    defaultRole: 'Hip-Flexor Extension Open',
+    stopRule: 'Ease off on knee pressure or lumbar arch compensation.',
+    unlockRule: '2 × 45–60s/side upright PPT w/ glute locked.',
+    microSteps: [
+      'Hands on floor/blocks, PPT tuck (2 × 30s/side)',
+      'Hands on front knee, glute fired (2 × 40s/side)',
+      'Torso upright, rear shin vertical (2 × 45s/side)',
+      'Knee-to-wall tall stack (2 × 60s/side)',
+    ],
+  },
+  mob_pancake_stretch: {
+    defaultRole: 'Straddle Press Mobility',
+    stopRule: 'Stop hinge before lower back rounds or inner knees roll.',
+    unlockRule: '3 × 45s straight-back active fold past 60°.',
+    microSteps: [
+      'Cushion under hips, hands ahead (3 × 30s)',
+      'Flat spine reach, quads flexed (3 × 40s)',
+      'Walk fingertips forward past knees (3 × 45s)',
+      'Chest past 60° active hold (3 × 45s)',
+    ],
+  },
+  mob_pike_compression: {
+    defaultRole: 'Pike Press Active Fold',
+    stopRule: 'Stop immediately if knees unlock or hamstring feels sharp.',
+    unlockRule: '3 × 30s fold + 10s heel-lift pulses w/ palms flat.',
+    microSteps: [
+      'Hands beside thighs, flat fold (3 × 20s)',
+      'Hands beside knees, 10s quad pulse (3 × 25s)',
+      'Palms past ankles on exhale (3 × 30s)',
+      '30s fold + 10s active heel lifts',
+    ],
+  },
+  thoracic_extension_bench: {
+    defaultRole: 'Overhead T-Spine Opener',
+    stopRule: 'Ease up if shoulder pinches front or lumbar hyperextends.',
+    unlockRule: '3 × 45s calm breaths unlocking stacked overhead line.',
+    microSteps: [
+      'Light elbows on bench, soft tuck (2 × 30s)',
+      'Slow 4s in / 6s out sternum melt (3 × 35s)',
+      'Hands holding dowel narrow grip (3 × 40s)',
+      'Deep calm 3 × 45s PPT open',
+    ],
+  },
+  jefferson_curl: {
+    defaultRole: 'Segmental Posterior-Chain',
+    stopRule: 'Stop immediately on sharp lumbar pain or locked breath.',
+    unlockRule: '3 × 5 slow vertebrae-by-vertebrae @ light DB.',
+    microSteps: [
+      'Bodyweight slow roll to shins (3 × 5)',
+      '2–4 kg DB, 1s bottom breath (3 × 5)',
+      '4–6 kg DB reaching past toes (3 × 5)',
+      'Smooth 5s up/down segmental control',
+    ],
+  },
+
+  // 12. Football Lower-Body Conditioning
+  fb_pogo_hops: {
+    defaultRole: 'Ankle Stiffness & Rebound',
+    stopRule: 'End set when contact time slows or heels slap heavily.',
+    unlockRule: '3 × 20 crisp quiet bounces → single-leg pogos.',
+    microSteps: [
+      'Low easy cadence hops (2 × 15)',
+      'Snappy mid-height stiff ankles (3 × 15)',
+      'Fast GCT minimal knee bend (3 × 20)',
+      'Progress into single-leg pogos (2 × 10/side)',
+    ],
+  },
+  fb_lateral_bound: {
+    defaultRole: 'Lateral Cut & Decel Power',
+    stopRule: 'Stop set if landing knee collapses inward or hops wobble.',
+    unlockRule: '3 × 6/side silent 1s sticks → wider bound distance.',
+    microSteps: [
+      'Short lateral hops, 2s stick hold (3 × 5/side)',
+      'Moderate distance, outside-edge push (3 × 6/side)',
+      'Explosive crisp 1s stick landing (3 × 6/side)',
+      'Wider turf bound keeping stacked knee',
+    ],
+  },
+  fb_bulgarian_split_squat: {
+    defaultRole: 'Unilateral Sprint Force',
+    stopRule: 'End set if front knee caves or heel lifts off floor.',
+    unlockRule: '3 × 8/side @ 3-1-X clean → +2.5 kg load.',
+    microSteps: [
+      'Bodyweight tripod balance @ 3-1-1 (3 × 8/side)',
+      'Add light DB goblet/pair (3 × 6/side)',
+      '1s dead-stop bottom hover @ 3-1-X (3 × 8/side)',
+      '+2.5 kg load back to 3 × 6/side',
+    ],
+  },
+  fb_nordic_eccentric: {
+    defaultRole: 'Hamstring Sprint Armor',
+    stopRule: 'Stop immediately if hips fold backward or hamstrings cramp.',
+    unlockRule: '3 × 4 straight-hip 5s lowers → +1 rep or deeper catch.',
+    microSteps: [
+      'Band-assisted slow lower past 45° (3 × 4)',
+      '3s unassisted lower to pillow catch (3 × 3)',
+      '4s rigid-hip descent to mat (3 × 4)',
+      '5s deep eccentric catch (3 × 4)',
+    ],
+  },
+  fb_copenhagen_plank: {
+    defaultRole: 'Groin & Adductor Armor',
+    stopRule: 'End hold if top hip drops or pelvis twists open.',
+    unlockRule: '3 × 30s/side clean knee lever → ankle lever.',
+    microSteps: [
+      'Short knee lever, bottom knee assisted (3 × 20s/side)',
+      'Knee lever full hover, square hips (3 × 25s/side)',
+      'Knee lever steady hold (3 × 30s/side)',
+      'Long ankle lever straight line (3 × 20s/side)',
+    ],
+  },
+  fb_iso_split_squat: {
+    defaultRole: 'Patellar Tendon Tolerance',
+    stopRule: 'Stop hold when front knee shakes inward or heel rises.',
+    unlockRule: '2 × 40s/side steady 90° → light goblet load.',
+    microSteps: [
+      'High split stance, calm breathing (2 × 25s/side)',
+      'Rear knee hovering 2 cm off floor (2 × 30s/side)',
+      'Tall neutral ribs, steady quad burn (2 × 40s/side)',
+      'Add light goblet DB back to 2 × 30s/side',
+    ],
+  },
+  fb_tibialis_raise: {
+    defaultRole: 'Shin-Splint Resilience',
+    stopRule: 'Stop set when knees soften or top pause vanishes.',
+    unlockRule: '3 × 20 crisp paused reps → step heels 5 cm farther.',
+    microSteps: [
+      'Heels close (~25 cm), smooth tempo (2 × 15)',
+      'Mid stance (~35 cm), 1s top squeeze (2 × 20)',
+      'Strict straight knees (~40 cm) (3 × 20)',
+      'Step heels +5 cm farther out',
+    ],
+  },
+  fb_pallof_press: {
+    defaultRole: 'Anti-Rotation Core Transfer',
+    stopRule: 'Stop set if ribs flare or chest rotates toward band.',
+    unlockRule: '2 × 10/side zero twist @ 2s pause → step out 30 cm.',
+    microSteps: [
+      'Light tension, 1s press-out hold (2 × 8/side)',
+      '2s full straight-arm pause (2 × 10/side)',
+      'Slow 3s return resisting twist (3 × 10/side)',
+      'Step 30 cm wider for higher lever',
+    ],
+  },
+};
+
 function ex(input: ExerciseInput): ExerciseDef {
+  const meta = EXERCISE_COACH_META[input.id];
+  const ladderMicroSteps =
+    input.skillId !== undefined && input.rung !== undefined
+      ? SKILL_LADDERS[input.skillId]?.rungs.find((r) => r.rung === input.rung)?.microSteps
+      : undefined;
+  const microSteps = input.microSteps ?? meta?.microSteps ?? ladderMicroSteps;
+
   return {
     id: input.id,
     name: input.name,
@@ -512,6 +1449,13 @@ function ex(input: ExerciseInput): ExerciseDef {
     defaultCue: input.defaultCue,
     keyCue: input.keyCue,
     progressionTrigger: input.progressionTrigger,
+    defaultRole: input.defaultRole ?? meta?.defaultRole ?? 'Skill & Strength Support',
+    stopRule:
+      input.stopRule ??
+      meta?.stopRule ??
+      'End the set immediately when form breaks or joint discomfort appears.',
+    unlockRule: input.unlockRule ?? meta?.unlockRule ?? input.progressionTrigger,
+    ...(microSteps ? { microSteps } : {}),
     defaultTempoOrHold: input.defaultTempoOrHold,
     defaultIntensity: input.defaultIntensity,
     ...(input.methodologyTag ? { methodologyTag: input.methodologyTag } : {}),

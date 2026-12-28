@@ -27,6 +27,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 10,
         minSets: 4,
         prerequisites: 'Pain-free overhead elevation and 15 strict PPT push-ups',
+        microSteps: [
+          'Feet wide, shallow tripod touch @ 2-0-1 (4 × 6)',
+          'Hands shoulder-width, 1s bottom hover @ 3-1-1 (4 × 6)',
+          'Walk toes closer to steepen torso @ 3-1-1 (4 × 8)',
+          'Full steep pike, zero flare @ 3-1-1 (4 × 10)',
+        ],
       },
       {
         rung: 1,
@@ -37,6 +43,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 8,
         minSets: 4,
         prerequisites: 'Floor Pike PU 4 × 10 zero elbow flare (Calisrama tripod cue)',
+        microSteps: [
+          'Low step (~25 cm), head to 2 mats @ 3-1-X (4 × 5)',
+          'Knee-height box (~45 cm), floor touch @ 3-1-X (4 × 6)',
+          'Hip-height box (~60 cm), hips stacked @ 3-1-X (4 × 6)',
+          'Hip-height box, 1s dead-stop @ 3-1-X (4 × 8)',
+        ],
       },
       {
         rung: 2,
@@ -47,6 +59,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 4,
         minSets: 4,
         prerequisites: '30s CTW handstand and elevated/parallette box pike 4 × 8',
+        microSteps: [
+          '3s lower onto 2 thick mats (~10 cm stack) (4 × 3)',
+          '4s lower onto 1 firm pad (~5 cm) (4 × 3)',
+          '5s lower to thin mat (~2 cm), hollow PPT (4 × 3)',
+          '5s lower to floor kiss, zero bounce (4 × 4)',
+        ],
       },
       {
         rung: 3,
@@ -57,6 +75,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 6,
         minSets: 4,
         prerequisites: 'Controlled 5s CTW HSPU eccentrics + forward elbow drive',
+        microSteps: [
+          '3-pad stack (~15 cm) @ 3-1-X dead-stop (4 × 5)',
+          '2-pad stack (~10 cm) @ 3-1-X (4 × 6)',
+          '1 firm pad (~5 cm) @ 3-1-X (4 × 5)',
+          'Thin mat (~2 cm), crisp forward drive (4 × 6)',
+        ],
       },
       {
         rung: 4,
@@ -67,6 +91,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 5,
         minSets: 4,
         prerequisites: 'Wall partial HSPU 4 × 6 down to single thin pad + +15 kg dips',
+        microSteps: [
+          'Full nose-to-floor singles/doubles @ 3-1-X (5 × 2)',
+          'Touch-and-pause triples @ 3-1-X (4 × 3)',
+          'Controlled fours @ 3-1-X, toes barely brushing (4 × 4)',
+          'Full stacked PPT fives @ 3-1-X, 0° lockout (4 × 5)',
+        ],
       },
       {
         rung: 5,
@@ -77,6 +107,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 5,
         minSets: 4,
         prerequisites: 'Full-ROM Wall HSPU 4 × 5 strict lockout + neutral wrist control',
+        microSteps: [
+          'Low plates/blocks (~5 cm deficit) @ 3-1-X (4 × 3)',
+          'Low parallettes (~10 cm deficit) @ 3-1-X (4 × 3)',
+          'Mid-height parallettes, crown below bar (4 × 4)',
+          'Full deficit 1s pause below hands @ 3-1-X (4 × 5)',
+        ],
       },
       {
         rung: 6,
@@ -87,6 +123,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 5,
         prerequisites: '30s freestanding HS + deficit wall HSPU 4 × 5',
+        microSteps: [
+          '3s lower to 90° elbow + hold 1s (5 × 2)',
+          '3s full lower to thick pad, calm tripod (5 × 2)',
+          '4s full lower to thin mat, zero bail (5 × 2)',
+          '4s full lower to floor kiss @ 0° start (5 × 3)',
+        ],
       },
       {
         rung: 7,
@@ -97,6 +139,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 4,
         prerequisites: 'Freestanding HSPU negatives 5 × 3 controlled tripod touch',
+        microSteps: [
+          'Single clean rep off 5 cm pad @ 3-1-X (5 × 1)',
+          'Full-ROM floor singles w/ 2s top hold (5 × 1)',
+          'Unbroken doubles @ 3-1-X, calm fingers (4 × 2)',
+          'Strict triples @ 3-1-X, quiet overhead lock (4 × 3)',
+        ],
       },
     ],
   },
@@ -117,6 +165,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 20,
         minSets: 4,
         prerequisites: 'Seated pancake torso past 60° (no rear lean cheat)',
+        microSteps: [
+          'Hands mid-thigh, slight forward hinge (4 × 10s)',
+          'Hands mid-thigh, locked quads, heels clear (4 × 15s)',
+          'Hands past knee line, zero rear lean (4 × 15s)',
+          'Hands past mid-shin line, tall spine (4 × 20s)',
+        ],
       },
       {
         rung: 1,
@@ -127,6 +181,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 12,
         minSets: 5,
         prerequisites: '30s CTW HS + seated straddle compression paired in rest',
+        microSteps: [
+          'Wall upper-back anchor, heels high (5 × 6s)',
+          'Slide tiptoes feather-light, 0° locked arms (5 × 8s)',
+          'Alternating 2s toe-off floats, ribs tucked (5 × 10s)',
+          'Quiet dual-toe hover hips over wrists (5 × 12s)',
+        ],
       },
       {
         rung: 2,
@@ -137,6 +197,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 5,
         prerequisites: 'Wall tiptoe float 5 × 12s + band-assisted straddle liftoffs',
+        microSteps: [
+          '3s descent to thick yoga-block target (5 × 2)',
+          '4s slow lower to 1-block hover, 0° arms (5 × 2)',
+          '5s lower to silent toe touch, zero slam (5 × 2)',
+          '5s lower + 1s hover-kiss off floor (5 × 3)',
+        ],
       },
       {
         rung: 3,
@@ -147,6 +213,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 4,
         minSets: 4,
         prerequisites: 'CTW straddle negatives 5 × 3 + Purple → Red band liftoffs',
+        microSteps: [
+          'Hip-height box (~55 cm), float-offs @ 3-1-3 (4 × 3)',
+          'Knee-height box (~42 cm), zero jump (4 × 3)',
+          'Low step (~25 cm), stack hips before lift (4 × 3)',
+          'Plates (~10 cm), smooth concentric float (4 × 4)',
+        ],
       },
       {
         rung: 4,
@@ -157,6 +229,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 5,
         prerequisites: 'Box-elevated straddle press 4 × 4 @ 0° straight elbows',
+        microSteps: [
+          'Purple-band waist assist, toes peel slow (5 × 2)',
+          'Red-band waist assist @ 3-1-3 tempo (5 × 2)',
+          'No band, light glute wall brush only (5 × 2)',
+          'Unassisted straddle peel, hips off wall (5 × 3)',
+        ],
       },
       {
         rung: 5,
@@ -167,6 +245,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 4,
         prerequisites: 'Wall straddle press 5 × 3 + 25s quiet freestanding HS',
+        microSteps: [
+          'Red-band assisted floor press singles (5 × 1)',
+          'Unassisted floor singles, 1s stacked top (5 × 1)',
+          'Unassisted singles w/ 2s quiet top lock (5 × 1)',
+          'Controlled doubles @ 3-2-3, zero hop (4 × 2)',
+        ],
       },
       {
         rung: 6,
@@ -177,6 +261,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 4,
         prerequisites: 'Floor straddle press 4 × 2 + palms-flat pike compression',
+        microSteps: [
+          'Box-elevated pike float-offs (~40 cm) (4 × 3)',
+          'Narrow V-straddle press transitioning inward (4 × 2)',
+          'Full pike singles off low plates (~5 cm) (4 × 1)',
+          'Floor pike doubles @ 4-1-3, 0° elbows (4 × 2)',
+        ],
       },
       {
         rung: 7,
@@ -187,6 +277,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 3,
         prerequisites: 'Floor straddle press 4 × 2 + 15s high straddle L-sit',
+        microSteps: [
+          'Parallettes high straddle-L tuck-throughs (4 × 3)',
+          'Band-assisted stalder sweep singles (4 × 1)',
+          'Unassisted single w/ 2s top hold (4 × 1)',
+          'Clean unbroken doubles @ 3-2-3 (3 × 2)',
+        ],
       },
     ],
   },
@@ -207,6 +303,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 25,
         minSets: 4,
         prerequisites: '45s relaxed dead hang + scapular depression awareness',
+        microSteps: [
+          'Passive hang to depressed lock (4 × 10s)',
+          'Hollow ribs tucked, 0° arms (4 × 15s)',
+          'Steady breath + depressed blades (4 × 20s)',
+          'Full active hollow hang w/ zero shrug (4 × 25s)',
+        ],
       },
       {
         rung: 1,
@@ -217,6 +319,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 20,
         minSets: 4,
         prerequisites: 'Active hollow hang 4 × 25s + 8 strict pull-ups',
+        microSteps: [
+          'Tight knee tuck, 60% Prilepin wave (5 × 8s)',
+          'Horizontal flat back @ 0° elbows (4 × 12s)',
+          'Neutral head, depressed lats (4 × 15s)',
+          'Steady tight tuck hold (4 × 20s)',
+        ],
       },
       {
         rung: 2,
@@ -227,6 +335,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 15,
         minSets: 4,
         prerequisites: 'Tuck FL 4 × 20s + Tuck FL Rows 3 × 8 w/ 1s top retract',
+        microSteps: [
+          'Medium band assist, knees at 90° (4 × 10s)',
+          'Light band assist, flat lumbar (4 × 10s)',
+          'Unassisted 60% Prilepin wave (5 × 8s)',
+          'Unassisted flat 90° hip angle (4 × 15s)',
+        ],
       },
       {
         rung: 3,
@@ -237,6 +351,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 12,
         minSets: 4,
         prerequisites: 'Adv Tuck FL 4 × 15s + +15 kg weighted pull-up base',
+        microSteps: [
+          'Extended leg bent 30° at knee (4 × 8s/side)',
+          'Fully straight extended leg, light band (4 × 8s/side)',
+          'Unassisted square hips @ 65% wave (4 × 8s/side)',
+          'Level horizontal, zero hip twist (4 × 12s/side)',
+        ],
       },
       {
         rung: 4,
@@ -247,6 +367,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 10,
         minSets: 4,
         prerequisites: 'One-leg FL 4 × 12s + Purple-band full FL horizontal 4 × 12s',
+        microSteps: [
+          'Purple-band waist assist, vertical shins (4 × 10s)',
+          'Red-band assist, flat 180° hips (4 × 8s)',
+          'Unassisted 60% Prilepin sets (5 × 6s)',
+          'Unassisted level PPT line (4 × 10s)',
+        ],
       },
       {
         rung: 5,
@@ -257,6 +383,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 8,
         minSets: 5,
         prerequisites: 'Half-lay FL 4 × 10s + Ice Cream Maker 4 × 5 (1s pause)',
+        microSteps: [
+          'Wide straddle w/ red band, 0° arms (4 × 10s)',
+          'Unassisted wide straddle 3s pause (5 × 4s)',
+          'Unassisted horizontal @ 65% wave (5 × 6s)',
+          'Tight clean straddle, zero hip sag (5 × 8s)',
+        ],
       },
       {
         rung: 6,
@@ -267,6 +399,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 8,
         minSets: 5,
         prerequisites: 'Straddle FL 5 × 8s + Red-band full FL 4 × 12s horizontal',
+        microSteps: [
+          'Light red band horizontal @ 0° arms (4 × 10s)',
+          'Micro band / fingertip heel tap (5 × 6s)',
+          'Unassisted glued-ankle 60% wave (5 × 5s)',
+          'Clean level full hold, RPE ≤ 8.5 (5 × 8s)',
+        ],
       },
       {
         rung: 7,
@@ -277,6 +415,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 4,
         prerequisites: 'Full FL 5 × 8s + heavy straight-arm pulldowns 3 × 10',
+        microSteps: [
+          'Slow 4s eccentric lower from inverted (4 × 2)',
+          'Red-band dead-hang to horizontal pull (4 × 2)',
+          'Unassisted horizontal singles @ 3-1-3 (4 × 1)',
+          'Full unbroken triples @ 3-1-3 (4 × 3)',
+        ],
       },
     ],
   },
@@ -297,6 +441,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 25,
         minSets: 4,
         prerequisites: '30s straight-arm hollow plank, elbow pits forward',
+        microSteps: [
+          '+4 cm wrist-ahead lean, hollow PPT (4 × 15s)',
+          '+6 cm lean, full scapular dome (4 × 20s)',
+          '+8 cm lean, marked floor tape line (4 × 20s)',
+          '+10 cm lean, locked 0° elbows (4 × 25s)',
+        ],
       },
       {
         rung: 1,
@@ -307,6 +457,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 25,
         minSets: 4,
         prerequisites: 'Planche lean 4 × 25s + pain-free loaded wrist rocks',
+        microSteps: [
+          'Bent-arm knee shelf, 1-toe hover drills (4 × 10s)',
+          'Clean finger-balanced hold (4 × 15s)',
+          'Higher knee placement toward triceps (4 × 20s)',
+          'Straight-arm crane shift prep (4 × 25s)',
+        ],
       },
       {
         rung: 2,
@@ -317,6 +473,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 15,
         minSets: 4,
         prerequisites: 'Frog stand 4 × 25s + lean-to-tuck presses (Iliesse prep)',
+        microSteps: [
+          '2s lean-to-tuck float-offs, 0° lock (5 × 3)',
+          '60% Prilepin tuck wave, hips level (5 × 8s)',
+          'Full upper-back dome, zero shrug (4 × 12s)',
+          'Clean horizontal tuck hold (4 × 15s)',
+        ],
       },
       {
         rung: 3,
@@ -327,6 +489,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 12,
         minSets: 5,
         prerequisites: 'Tuck planche 4 × 15s + PPPU 3 × 8 w/ 2s top protraction',
+        microSteps: [
+          'Back flattened, thighs at 95° (band assist) (4 × 8s)',
+          'Unassisted hips open to level, 60% wave (5 × 6s)',
+          '+2 cm lean tape check, locked pits fwd (5 × 9s)',
+          '+3 cm lean, flat lumbar dome (5 × 12s)',
+        ],
       },
       {
         rung: 4,
@@ -337,6 +505,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 10,
         minSets: 4,
         prerequisites: 'Adv Tuck planche 5 × 12s + Zanetti raises 3 × 8 (2s top)',
+        microSteps: [
+          'Half-extended lead leg, medium band (4 × 8s/side)',
+          'Full straight leg, light red band (4 × 8s/side)',
+          'Unassisted square hips @ 60% wave (4 × 6s/side)',
+          'Level PPT, zero torso rotation (4 × 10s/side)',
+        ],
       },
       {
         rung: 5,
@@ -347,6 +521,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 8,
         minSets: 5,
         prerequisites: 'One-leg planche 4 × 10s/leg + +15 kg weighted dips',
+        microSteps: [
+          'Purple-band waist straddle, flat PPT (4 × 10s)',
+          'Red-band straddle, full forward lean (5 × 8s)',
+          'Unassisted wide straddle 60% wave (5 × 5s)',
+          'Clean horizontal straddle @ 0° lock (5 × 8s)',
+        ],
       },
       {
         rung: 6,
@@ -357,6 +537,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 6,
         minSets: 5,
         prerequisites: 'Straddle planche 5 × 8s + band-assisted full planche lean',
+        microSteps: [
+          'Medium band full line, ankle squeeze (4 × 8s)',
+          'Light red band, +deep forward lean (5 × 6s)',
+          'Unassisted 3–4s crisp catches (5 × 3s)',
+          'Full glued-ankle horizontal hold (5 × 6s)',
+        ],
       },
       {
         rung: 7,
@@ -367,6 +553,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 4,
         prerequisites: 'Full planche 5 × 6s hold @ 0° elbows',
+        microSteps: [
+          'Slow 3s eccentric lowers w/ constant lean (4 × 2)',
+          'Light-band assisted full push-up @ 3-1-X (4 × 2)',
+          'Unassisted single rep w/ dome lockout (4 × 1)',
+          'Strict unbroken doubles @ 3-1-X (4 × 2)',
+        ],
       },
     ],
   },
@@ -387,6 +579,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 25,
         minSets: 4,
         prerequisites: 'Zero anterior shoulder pinch during passive extension',
+        microSteps: [
+          'Toe-assisted support, mild shoulder stretch (4 × 15s)',
+          'Feet off floor, soft controlled depth (4 × 15s)',
+          'Full depth, 0° relaxed arms, slow exhale (4 × 20s)',
+          'Pain-free deep hang w/ scapular control (4 × 25s)',
+        ],
       },
       {
         rung: 1,
@@ -397,6 +595,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 5,
         minSets: 4,
         prerequisites: 'German hang 4 × 25s controlled entry/exit',
+        microSteps: [
+          'Tucked roll through to 2s bottom stop (4 × 3)',
+          'Controlled pull-back without kick @ 3-2-2 (4 × 3)',
+          'Smooth 3s negative exit every rep (4 × 4)',
+          'Strict unbroken fives @ 3-2-3 (4 × 5)',
+        ],
       },
       {
         rung: 2,
@@ -407,6 +611,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 18,
         minSets: 4,
         prerequisites: 'Skin the Cat 4 × 5 slow controlled reps',
+        microSteps: [
+          'Lower from inverted to 45° tuck pause (4 × 8s)',
+          'Flat horizontal tuck, 60% Prilepin wave (4 × 10s)',
+          'Protracted upper back, neutral neck (4 × 15s)',
+          'Level steady tuck hold @ 0° arms (4 × 18s)',
+        ],
       },
       {
         rung: 3,
@@ -417,6 +627,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 15,
         minSets: 4,
         prerequisites: 'Tuck BL 4 × 18s conditioned straight arms',
+        microSteps: [
+          'Open thighs to 90° @ 60% wave (4 × 8s)',
+          'Zero anterior elbow tenderness check (4 × 10s)',
+          'Flat lumbar line, slight PPT (4 × 12s)',
+          'Clean horizontal 90° hold (4 × 15s)',
+        ],
       },
       {
         rung: 4,
@@ -427,6 +643,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 12,
         minSets: 4,
         prerequisites: 'Adv Tuck BL 4 × 15s @ RPE ≤ 8',
+        microSteps: [
+          'Extended leg slightly bent at knee (4 × 8s/side)',
+          'Fully straight leg, 60% Prilepin wave (4 × 8s/side)',
+          'Square level pelvis, slow breathing (4 × 10s/side)',
+          'Clean horizontal hold, zero elbow ache (4 × 12s/side)',
+        ],
       },
       {
         rung: 5,
@@ -437,6 +659,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 10,
         minSets: 4,
         prerequisites: 'One-leg BL 4 × 12s each side',
+        microSteps: [
+          'Wide straddle entry from inverted (4 × 6s)',
+          'Horizontal wide straddle @ 65% wave (4 × 8s)',
+          'Narrower straddle w/ squeezed glutes (4 × 8s)',
+          'Level PPT, elbows locked dead straight (4 × 10s)',
+        ],
       },
       {
         rung: 6,
@@ -447,6 +675,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 10,
         minSets: 4,
         prerequisites: 'Straddle BL 4 × 10s healthy elbow tendons',
+        microSteps: [
+          'Light band assist, straight glued line (4 × 8s)',
+          'Unassisted lowers stopping level 4s (4 × 4s)',
+          'Clean horizontal @ 70% wave, zero arch (4 × 7s)',
+          'Full rigid glued-ankle hold (4 × 10s)',
+        ],
       },
       {
         rung: 7,
@@ -457,6 +691,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 4,
         prerequisites: 'Full BL 4 × 10s + progressive supinated biceps conditioning',
+        microSteps: [
+          'Band-assisted top support 3s lowers (4 × 2)',
+          'Partial lower to 90° elbow @ 3s (4 × 2)',
+          'Full slow 4s negative to German hang (4 × 2)',
+          'Controlled triples zero bottom drop (4 × 3)',
+        ],
       },
     ],
   },
@@ -477,6 +717,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 40,
         minSets: 4,
         prerequisites: 'Active pain-free overhead shoulder flexion',
+        microSteps: [
+          'Hands 25 cm out, flat stacked ribs (4 × 20s)',
+          'Hands 18 cm out, tall shrug through ears (4 × 25s)',
+          'Hands 12 cm out, calm nasal breaths (4 × 30s)',
+          'Hands 8–10 cm out, zero rib flare (4 × 40s)',
+        ],
       },
       {
         rung: 1,
@@ -487,6 +733,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 8,
         minSets: 4,
         prerequisites: 'Back-to-wall HS 30s comfort',
+        microSteps: [
+          'Light finger-grip peel, instant re-tap (4 × 5)',
+          '1s fingertip float away from wall (4 × 6)',
+          '2s quiet float, stacked hollow line (4 × 6)',
+          '8 calm 2s saves w/ zero lumbar arch (4 × 8)',
+        ],
       },
       {
         rung: 2,
@@ -497,6 +749,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 8,
         minSets: 4,
         prerequisites: 'CTW handstand 4 × 40s calm breathing',
+        microSteps: [
+          'Peel one toe off lightly, heel palm push (4 × 5)',
+          'Dual-toe 1s hover off CTW line (4 × 6)',
+          '2s quiet palm-heel balance correction (4 × 6)',
+          '8 repeatable 2s floats zero shoulder shift (4 × 8)',
+        ],
       },
       {
         rung: 3,
@@ -507,6 +765,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 5,
         minSets: 5,
         prerequisites: 'Heel & toe pulls with reliable spider-finger saves',
+        microSteps: [
+          'Wall-backed target, slow scissor stack (5 × 4)',
+          'Open floor, calm cartwheel bail practice (5 × 4)',
+          '2s quiet catch aiming 3/5 stick rate (5 × 5)',
+          '5 × 5 crisp catches @ ≥ 80% stick rate',
+        ],
       },
       {
         rung: 4,
@@ -517,6 +781,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 20,
         minSets: 5,
         prerequisites: 'Kick-up catch rate ≥ 75% (calm bail reflex)',
+        microSteps: [
+          'Sub-max crisp catches, zero over-fight (6 × 8s)',
+          'Quiet wrist-only micro-saves (5 × 12s)',
+          'Stacked ears-by-arms breathing line (5 × 15s)',
+          'Repeatable still holds @ 60–65% max (5 × 20s)',
+        ],
       },
       {
         rung: 5,
@@ -527,6 +797,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 6,
         minSets: 4,
         prerequisites: 'Freestanding HS 5 × 20s dead-still shoulders',
+        microSteps: [
+          'Shallow straddle opens, 1s pause (4 × 4)',
+          'Tuck knee draws keeping hips stacked (4 × 4)',
+          'Tuck ↔ Straddle w/ 2s quiet pause (4 × 5)',
+          '6 clean unbroken shape shifts/set (4 × 6)',
+        ],
       },
       {
         rung: 6,
@@ -537,6 +813,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetHoldSec: 20,
         minSets: 5,
         prerequisites: 'Freestanding floor HS 5 × 20s',
+        microSteps: [
+          'CTW neutral grip calibration (4 × 25s)',
+          'Kick-up catches on low parallettes (5 × 8s)',
+          'Mid-handle torque saves, 0° elbows (5 × 15s)',
+          'Quiet stacked parallettes line (5 × 20s)',
+        ],
       },
       {
         rung: 7,
@@ -547,6 +829,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 4,
         minSets: 4,
         prerequisites: 'Freestanding HS 30s+ with shape changes',
+        microSteps: [
+          'Wall-facing wide straddle lateral shifts (4 × 3/side)',
+          'Freestanding fingertip lighten @ 1s (4 × 2/side)',
+          '2s stacked one-shoulder load @ square hips (4 × 3/side)',
+          '4 crisp 2s shifts/side w/ zero twist (4 × 4/side)',
+        ],
       },
     ],
   },
@@ -567,6 +855,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 4,
         minSets: 5,
         prerequisites: '10 strict chest-to-bar pull-ups or +15 kg weighted × 5',
+        microSteps: [
+          'Mid-chest-to-bar explosive singles/doubles (5 × 2)',
+          'Lower-chest drive, slight C-arc pull (5 × 3)',
+          'Sternum-to-bar crisp triples @ 2-0-X (5 × 3)',
+          'Lower-rib clearance fours, zero kip (5 × 4)',
+        ],
       },
       {
         rung: 1,
@@ -577,6 +871,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 10,
         minSets: 4,
         prerequisites: '12 parallel-bar dips or +15 kg weighted × 6',
+        microSteps: [
+          'Lower sternum touch @ 3-1-X (4 × 6)',
+          'Deeper rib contact w/ forward lean (4 × 8)',
+          '1s dead-stop pause on bar, crisp drive (4 × 8)',
+          'Full range lockout tens @ 3-1-X (4 × 10)',
+        ],
       },
       {
         rung: 2,
@@ -587,6 +887,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 4,
         minSets: 4,
         prerequisites: 'High pull-up 5 × 4 + straight-bar dip 4 × 10',
+        microSteps: [
+          '3s lower from support to bar-at-chest (4 × 2)',
+          '4s slow roll-around elbows straight back (4 × 3)',
+          'Symmetric 1s rib-level transition pause (4 × 3)',
+          '4s unbroken lowers w/ zero elbow chicken-wing (4 × 4)',
+        ],
       },
       {
         rung: 3,
@@ -597,6 +903,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 5,
         prerequisites: 'Transition negatives 4 × 4 zero elbow asymmetry',
+        microSteps: [
+          'Heavy green/purple band, tall hollow pull (5 × 3)',
+          'Medium purple band, elbows snap fast (5 × 3)',
+          'Light red band, crisp symmetric catch (5 × 2)',
+          'Light red band, zero kip triples (5 × 3)',
+        ],
       },
       {
         rung: 4,
@@ -607,6 +919,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 1,
         minSets: 5,
         prerequisites: 'Light-band muscle-up 5 × 3 clean symmetric pull-over',
+        microSteps: [
+          'Micro band assisted strict single (5 × 1)',
+          'First unassisted dead-hang single (3 × 1)',
+          'Repeat dead-stop singles zero swing (4 × 1)',
+          'Clean 5 × 1 w/ 1s locked top support',
+        ],
       },
       {
         rung: 5,
@@ -617,6 +935,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 3,
         minSets: 4,
         prerequisites: 'Strict singles 5 × 1 across 2 consecutive sessions',
+        microSteps: [
+          'Controlled singles w/ 2s negative lower (5 × 1)',
+          'Unbroken doubles, dead-hang reset (4 × 2)',
+          'Controlled triples w/ 1s top hold (3 × 3)',
+          'Strict unbroken 4 × 3 @ 2-1-X',
+        ],
       },
       {
         rung: 6,
@@ -627,6 +951,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 4,
         prerequisites: 'Strict bar muscle-ups 4 × 3 + +20 kg pull-up strength',
+        microSteps: [
+          '+2.5 kg dip belt crisp singles (4 × 1)',
+          '+5 kg dead-stop singles, zero swing (4 × 1)',
+          '+5 kg unbroken doubles (4 × 2)',
+          '+7.5–10 kg strict doubles @ 0° start (4 × 2)',
+        ],
       },
       {
         rung: 7,
@@ -637,6 +967,12 @@ export const SKILL_LADDERS: Record<SkillId, SkillLadder> = {
         targetReps: 2,
         minSets: 4,
         prerequisites: 'Weighted bar MU 4 × 2 + false-grip hang conditioning',
+        microSteps: [
+          'False-grip chest-to-bar pull singles (4 × 2)',
+          'Band-assisted slow 3s transition roll (4 × 2)',
+          'Unassisted slow single @ 3-2-3 (4 × 1)',
+          'Strict slow unbroken doubles @ 3-2-3 (4 × 2)',
+        ],
       },
     ],
   },

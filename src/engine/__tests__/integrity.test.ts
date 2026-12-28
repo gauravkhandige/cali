@@ -69,12 +69,26 @@ const FORBIDDEN_SOURCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
   { label: 'restSec', regex: /\brestSec\b/ },
   { label: 'stopwatch', regex: /\bstopwatch\b/i },
   { label: 'setInterval', regex: /\bsetInterval\b/ },
+  { label: 'AnalyticsCharts', regex: /\bAnalyticsCharts\b/ },
+  { label: 'Heatmap', regex: /\bHeatmap\b/ },
+  { label: 'SkillRadar', regex: /\bSkillRadar\b/ },
+  { label: 'SkillClimbChart', regex: /\bSkillClimbChart\b/ },
+  { label: 'setLogInfo', regex: /\bsetLogInfo\b/ },
+  { label: 'evaluationHistory', regex: /\bevaluationHistory\b/ },
+  { label: 'sessionFeel', regex: /\bsessionFeel\b/ },
+  { label: 'sessionFeedback', regex: /\bsessionFeedback\b/ },
+  { label: 'exportLogsCsv', regex: /\bexportLogsCsv\b/ },
+  { label: 'exportProgramMarkdown', regex: /\bexportProgramMarkdown\b/ },
 ];
 
 const REMOVED_FILES = [
   'src/components/TimerDrawer.tsx',
   'src/components/SettingsModal.tsx',
+  'src/components/AnalyticsCharts.tsx',
   'src/utils/audioHaptics.ts',
+  'src/views/WorkoutView.tsx',
+  'src/views/ProgramView.tsx',
+  'src/views/EvaluateView.tsx',
   'src/views/TodayPlanView.tsx',
   'src/views/EvaluateGatesView.tsx',
   'src/views/RoadmapConfigView.tsx',
@@ -648,6 +662,35 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
 
       expect(taggedCount).toBe(74);
       expect(EXERCISE_DB.mu_slow_false_grip.gripTag).toBe('false_grip');
+    });
+
+    it('populates defaultRole, stopRule, unlockRule, and 3–4 concrete microSteps across all 112 exercises and 56 ladder rungs', () => {
+      const violations: string[] = [];
+
+      for (const [id, ex] of Object.entries(EXERCISE_DB)) {
+        if (!ex.defaultRole.trim()) violations.push(`${id}: empty defaultRole`);
+        if (!ex.stopRule.trim()) violations.push(`${id}: empty stopRule`);
+        if (!ex.unlockRule.trim()) violations.push(`${id}: empty unlockRule`);
+        const steps = ex.microSteps ?? [];
+        if (steps.length < 3 || steps.length > 4 || steps.some((s) => !s.trim())) {
+          violations.push(`${id}: invalid microSteps count=${steps.length}`);
+        }
+      }
+
+      let rungCount = 0;
+      for (const skillId of SKILL_LADDER_ORDER) {
+        const ladder = SKILL_LADDERS[skillId];
+        for (const rung of ladder.rungs) {
+          rungCount++;
+          const steps = rung.microSteps ?? [];
+          if (steps.length < 3 || steps.length > 4 || steps.some((s) => !s.trim())) {
+            violations.push(`SKILL_LADDERS.${skillId}[${rung.rung}]: invalid microSteps count=${steps.length}`);
+          }
+        }
+      }
+
+      expect(rungCount).toBe(56);
+      expect(violations).toEqual([]);
     });
   });
 });

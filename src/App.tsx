@@ -7,7 +7,6 @@ import {
   ExerciseModal,
   type ExerciseLadderInfo,
   type ExerciseLateralSwap,
-  type ExerciseSetLogInfo,
 } from './components/ExerciseModal';
 import { HeaderBar } from './components/HeaderBar';
 import { DEFAULT_DAY_SCHEDULE, FOOTBALL_TEMPLATES } from './data/defaults';
@@ -16,18 +15,25 @@ import { SKILL_LADDERS, SKILL_LADDER_ORDER } from './data/skillLadders';
 import {
   analyzeWeeklySchedule,
   applyCuratedTrack,
-  formatWorkoutSummaryText,
   getEffectiveGtgTarget,
-  getExerciseBestLabel,
   getLateralSwaps,
   getNextCycleRecommendation,
   graduateSkill,
 } from './engine/analytics';
+import {
+  formatMicroStepKey,
+  getActiveBottleneck,
+  getActiveMicroStep,
+  getBottleneckOption,
+  getBottleneckRewire,
+} from './engine/bottleneckEngine';
 import { evaluateReadiness } from './engine/prilepin';
 import { compileProgram, getEffectiveDaySlot } from './engine/programCompiler';
 import type {
   AthleteBenchmarks,
   BandLevel,
+  BottleneckId,
+  CoachCheckIn,
   CuratedTrack,
   DayIndex,
   DaySlotType,
@@ -40,12 +46,9 @@ import type {
   PersistedState,
   PrimaryGoalId,
   ScheduleWarning,
-  SessionFeedback,
-  SessionFeel,
   SetLogEntry,
   SkillEvaluation,
   SkillId,
-  SkillPrEntry,
   TabId,
 } from './types/training';
 import { DAY_NAMES_SHORT, getLocalDateKey, getLocalDayIndex } from './utils/dateUtils';
@@ -57,12 +60,12 @@ import {
   resetState,
   saveState,
 } from './utils/storage';
-import { WorkoutView } from './views/WorkoutView';
+import { TodayView } from './views/TodayView';
 
-// Lazy-load secondary tabs & Library browser for faster Android cold start
+// Lazy-load secondary tabs & Library browser for fast Android cold start
 const GtGHubView = lazy(() => import('./views/GtGHubView'));
-const ProgramView = lazy(() => import('./views/ProgramView'));
-const EvaluateView = lazy(() => import('./views/EvaluateView'));
+const BlueprintView = lazy(() => import('./views/BlueprintView'));
+const DiagnoseView = lazy(() => import('./views/DiagnoseView'));
 const ExerciseLibrarySheet = lazy(() => import('./components/ExerciseLibrarySheet'));
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
@@ -143,6 +146,9 @@ export function App() {
   });
 
   const [selectedDayIndex, setSelectedDayIndex] = useState<DayIndex>(todayMeta.index);
+  const [diagnoseFocusSkillId, setDiagnoseFocusSkillId] = useState<SkillId | undefined>(
+    undefined
+  );
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
   const [applyScope, setApplyScope] = useState<'week' | 'phase'>('week');
   const [swapperOpen, setSwapperOpen] = useState(false);
@@ -236,7 +242,7 @@ export function App() {
     return () => window.removeEventListener('beforeunload', flush);
   }, []);
 
-  // Memoized 24-week compiled program (with slotOverrides + bandLevels)
+  // Memoized 24-week compiled program (with bottleneck rewiring + microStepIndex)
   const program = useMemo(
     () =>
       compileProgram(
@@ -246,6 +252,7 @@ export function App() {
         {
           slotOverrides: state.slotOverrides,
           bandLevels: state.bandLevels,
+          microStepIndex: state.microStepIndex,
         }
       ),
     [
@@ -254,6 +261,7 @@ export function App() {
       state.exerciseOverrides,
       state.slotOverrides,
       state.bandLevels,
+      state.microStepIndex,
     ]
   );
 
@@ -285,6 +293,7 @@ export function App() {
     if (!modalTarget?.prescriptionId || modalTarget.footballTemplateId) return null;
     return compileProgram(state.profile, effectiveDayScheduleOverride, {}, {
       bandLevels: state.bandLevels,
+      microStepIndex: state.microStepIndex,
     });
   }, [
     modalTarget?.prescriptionId,
@@ -292,6 +301,7 @@ export function App() {
     state.profile,
     effectiveDayScheduleOverride,
     state.bandLevels,
+    state.microStepIndex,
   ]);
 
   const schedule = useMemo(() => {
@@ -330,6 +340,7 @@ export function App() {
       {
         slotOverrides: state.slotOverrides,
         bandLevels: state.bandLevels,
+        microStepIndex: state.microStepIndex,
       }
     );
     const overriddenWeek =
@@ -344,9 +355,19 @@ export function App() {
     state.exerciseOverrides,
     state.slotOverrides,
     state.bandLevels,
+    state.microStepIndex,
     state.currentWeek,
     selectedDayIndex,
   ]);
+
+  const activePrimaryBottleneckId = getActiveBottleneck(
+    state.profile,
+    state.profile.primaryGoal
+  );
+  const activePrimaryRewire = useMemo(
+    () => getBottleneckRewire(state.profile.primaryGoal, activePrimaryBottleneckId),
+    [state.profile.primaryGoal, activePrimaryBottleneckId]
+  );
 
   const nextCycleRecommendation = useMemo(
     () => getNextCycleRecommendation(state),
@@ -417,6 +438,12 @@ export function App() {
     window.scrollTo(0, 0);
   }, []);
 
+  const handleJumpToDiagnose = useCallback((skillId: SkillId) => {
+    setDiagnoseFocusSkillId(skillId);
+    setState((prev) => ({ ...prev, activeTab: 'diagnose' }));
+    window.scrollTo(0, 0);
+  }, []);
+
   const handleInstallApp = useCallback(async () => {
     if (!installPrompt) return;
     try {
@@ -461,6 +488,7 @@ export function App() {
     [showToast]
   );
 
+  // Lightweight session position markers (set-completion bubbles)
   const handleToggleSet = useCallback(
     (rx: ExercisePrescription, setIndex: number) => {
       setState((prev) => {
@@ -513,7 +541,6 @@ export function App() {
               weekNumber: currentWeekPlan.weekNumber,
               phaseNumber: currentWeekPlan.phaseNumber,
               completed: allDone,
-              completedAtMs: allDone ? existingDay.completedAtMs ?? Date.now() : undefined,
               sets: updatedSets,
               updatedAtMs: Date.now(),
             },
@@ -530,70 +557,121 @@ export function App() {
     ]
   );
 
-  const handleSetSessionFeel = useCallback(
-    (feel: SessionFeel) => {
-      setState((prev) => {
-        const existing = prev.workoutLogs[selectedDayLogKey];
-        if (!existing) return prev;
-        return {
-          ...prev,
-          workoutLogs: {
-            ...prev.workoutLogs,
-            [selectedDayLogKey]: {
-              ...existing,
-              sessionFeel: feel,
-              updatedAtMs: Date.now(),
-            },
-          },
-        };
-      });
-      showToast(`Logged feel: ${feel.charAt(0).toUpperCase() + feel.slice(1)}`);
+  const handleSetCoachCheckIn = useCallback(
+    (checkIn: CoachCheckIn) => {
+      setState((prev) => ({
+        ...prev,
+        coachCheckIns: {
+          ...(prev.coachCheckIns ?? {}),
+          [selectedDayLogKey]: checkIn,
+        },
+      }));
+      const label =
+        checkIn === 'clean'
+          ? 'Clean & Controlled'
+          : checkIn === 'form_broke'
+            ? 'Form Broke Early'
+            : checkIn === 'stuck_limiter'
+              ? 'Stuck on Limiter'
+              : 'Tightness flagged';
+      showToast(`Check-in: ${label}`);
     },
     [selectedDayLogKey, showToast]
   );
 
-  const handleSetSessionFeedback = useCallback(
-    (feedback: SessionFeedback) => {
-      setState((prev) => {
-        const existing = prev.workoutLogs[selectedDayLogKey] ?? {
-          dateKey: selectedDayLogKey,
-          slotType: effectiveDayPlan.slotType,
-          weekNumber: currentWeekPlan.weekNumber,
-          phaseNumber: currentWeekPlan.phaseNumber,
-          completed: false,
-          sets: {},
-          updatedAtMs: Date.now(),
-        };
-        return {
-          ...prev,
-          workoutLogs: {
-            ...prev.workoutLogs,
-            [selectedDayLogKey]: {
-              ...existing,
-              sessionFeedback: feedback,
-              updatedAtMs: Date.now(),
-            },
+  const handleSelectBottleneck = useCallback(
+    (skillId: PrimaryGoalId, bottleneckId: BottleneckId) => {
+      const snapshot = stateRef.current;
+      const opt = getBottleneckOption(skillId, bottleneckId);
+      setState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          bottlenecks: {
+            ...(prev.profile.bottlenecks ?? {}),
+            [skillId]: bottleneckId,
           },
-        };
-      });
-      const label =
-        feedback === 'too_easy'
-          ? 'Too Easy'
-          : feedback === 'dialed_in'
-            ? 'Dialed In'
-            : feedback === 'too_hard'
-              ? 'Too Hard'
-              : 'Tightness flagged';
-      showToast(`Pulse: ${label}`);
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      showToast(
+        `Rewired ${SKILL_LADDERS[skillId].shortName}: ${opt?.shortLabel ?? bottleneckId}`,
+        () => {
+          setState(snapshot);
+        }
+      );
     },
-    [
-      selectedDayLogKey,
-      effectiveDayPlan.slotType,
-      currentWeekPlan.weekNumber,
-      currentWeekPlan.phaseNumber,
-      showToast,
-    ]
+    [showToast]
   );
+
+  const handleAdvanceMicroStep = useCallback(
+    (skillId: SkillId, rung: number) => {
+      const snapshot = stateRef.current;
+      const rungData = SKILL_LADDERS[skillId]?.rungs.find((r) => r.rung === rung);
+      const maxIndex = Math.max(0, (rungData?.microSteps.length ?? 1) - 1);
+      const key = formatMicroStepKey(skillId, rung);
+      const currentIdx = Math.min(maxIndex, snapshot.microStepIndex?.[key] ?? 0);
+
+      if (currentIdx >= maxIndex) {
+        showToast('Final micro-step reached — ready for Gate test!');
+        return;
+      }
+
+      const nextIdx = currentIdx + 1;
+      setState((prev) => ({
+        ...prev,
+        microStepIndex: {
+          ...(prev.microStepIndex ?? {}),
+          [key]: nextIdx,
+        },
+      }));
+      showToast(
+        `${SKILL_LADDERS[skillId].shortName} R${rung} → Step ${nextIdx + 1}/${maxIndex + 1}`,
+        () => {
+          setState(snapshot);
+        }
+      );
+    },
+    [showToast]
+  );
+
+  const handleStepDownMicroStep = useCallback(
+    (skillId: SkillId, rung: number) => {
+      const snapshot = stateRef.current;
+      const key = formatMicroStepKey(skillId, rung);
+      const currentIdx = Math.max(0, snapshot.microStepIndex?.[key] ?? 0);
+      const rungData = SKILL_LADDERS[skillId]?.rungs.find((r) => r.rung === rung);
+      const total = rungData?.microSteps.length ?? 1;
+
+      if (currentIdx <= 0) {
+        showToast('Already on Step 1 — hold leverage or check prerequisites');
+        return;
+      }
+
+      const nextIdx = currentIdx - 1;
+      setState((prev) => ({
+        ...prev,
+        microStepIndex: {
+          ...(prev.microStepIndex ?? {}),
+          [key]: nextIdx,
+        },
+      }));
+      showToast(
+        `${SKILL_LADDERS[skillId].shortName} R${rung} → Step ${nextIdx + 1}/${total}`,
+        () => {
+          setState(snapshot);
+        }
+      );
+    },
+    [showToast]
+  );
+
+  const handleStepDownPrimaryMicroStep = useCallback(() => {
+    const primarySkill = stateRef.current.profile.primaryGoal;
+    const primaryRung =
+      stateRef.current.profile.evaluations[primarySkill]?.currentRung ?? 0;
+    handleStepDownMicroStep(primarySkill, primaryRung);
+  }, [handleStepDownMicroStep]);
 
   const handleToggleGtgFullOverride = useCallback(() => {
     const dateKey = todayMeta.dateKey;
@@ -615,31 +693,6 @@ export function App() {
     );
   }, [todayMeta.dateKey, showToast]);
 
-  const handleCopySummary = useCallback(() => {
-    const text = formatWorkoutSummaryText(
-      effectiveDayPlan,
-      stateRef.current.workoutLogs[selectedDayLogKey],
-      currentWeekPlan.phaseNumber,
-      currentWeekPlan.weekNumber,
-      realDateKeyForSelected
-    );
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      void navigator.clipboard.writeText(text).then(
-        () => showToast('Workout summary copied'),
-        () => showToast('Could not access clipboard')
-      );
-    } else {
-      showToast('Clipboard unavailable');
-    }
-  }, [
-    effectiveDayPlan,
-    selectedDayLogKey,
-    currentWeekPlan.phaseNumber,
-    currentWeekPlan.weekNumber,
-    realDateKeyForSelected,
-    showToast,
-  ]);
-
   const handleTogglePhysio = useCallback(
     (prescriptionId: string) => {
       setState((prev) => {
@@ -659,7 +712,6 @@ export function App() {
     [selectedDayLogKey]
   );
 
-  // Individually toggle any GtG micro-set bubble
   const handleToggleMicroSetAt = useCallback(
     (item: GtGSkillItem, setIndex: number) => {
       setState((prev) => {
@@ -779,7 +831,7 @@ export function App() {
           dailyTargetSets: isIsometric ? 5 : 4,
           targetHoldSec: isIsometric ? targetValue : undefined,
           targetReps: isIsometric ? undefined : targetValue,
-          spacingHint: 'Space 60m+ · fresh CNS',
+          spacingHint: 'Space sets ≥ 45–60 min apart',
           maxRpe: 6,
           cue: isIsometric
             ? `${targetValue}s sub-max hold (~55% effort), stop fresh.`
@@ -812,34 +864,6 @@ export function App() {
 
   const handleUpdateEvaluation = useCallback(
     (skillId: SkillId, patch: Partial<SkillEvaluation>) => {
-      const currentSnap = stateRef.current;
-      const existingSnap = currentSnap.profile.evaluations[skillId];
-      const targetRung = patch.currentRung ?? existingSnap?.currentRung ?? 0;
-
-      // Determine whether a benchmark metric strictly improved over prior best for this skill+rung
-      const historySnap = currentSnap.evaluationHistory ?? [];
-      let prevBestHold = existingSnap && existingSnap.currentRung === targetRung
-        ? existingSnap.maxHoldSec ?? 0
-        : 0;
-      let prevBestReps = existingSnap && existingSnap.currentRung === targetRung
-        ? existingSnap.maxReps ?? 0
-        : 0;
-      for (const entry of historySnap) {
-        if (entry.skillId !== skillId || entry.rung !== targetRung) continue;
-        if ((entry.maxHoldSec ?? 0) > prevBestHold) prevBestHold = entry.maxHoldSec ?? 0;
-        if ((entry.maxReps ?? 0) > prevBestReps) prevBestReps = entry.maxReps ?? 0;
-      }
-
-      const holdImproved =
-        typeof patch.maxHoldSec === 'number' &&
-        patch.maxHoldSec > 0 &&
-        patch.maxHoldSec > prevBestHold;
-      const repsImproved =
-        typeof patch.maxReps === 'number' &&
-        patch.maxReps > 0 &&
-        patch.maxReps > prevBestReps;
-      const isNewPr = holdImproved || repsImproved;
-
       setState((prev) => {
         const existing = prev.profile.evaluations[skillId] ?? {
           skillId,
@@ -852,45 +876,13 @@ export function App() {
           skillId,
           evaluatedAt: todayMeta.dateKey,
         };
-        const readiness = evaluateReadiness(
+        merged.readyToGraduate = evaluateReadiness(
           skillId,
           merged.currentRung,
           merged.maxHoldSec,
           merged.maxReps,
           prev.profile.benchmarks
-        );
-        merged.readyToGraduate = readiness.readyToGraduate;
-        if (readiness.readyToGraduate && !merged.dateUnlocked) {
-          merged.dateUnlocked = todayMeta.dateKey;
-        }
-
-        let nextHistory = prev.evaluationHistory ?? [];
-        if (isNewPr) {
-          const sameDayIdx = nextHistory.findIndex(
-            (e) =>
-              e.skillId === skillId &&
-              e.rung === merged.currentRung &&
-              e.dateKey === todayMeta.dateKey &&
-              e.isPR
-          );
-          const prEntry: SkillPrEntry = {
-            id:
-              sameDayIdx >= 0
-                ? nextHistory[sameDayIdx].id
-                : `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            skillId,
-            rung: merged.currentRung,
-            maxHoldSec: merged.maxHoldSec,
-            maxReps: merged.maxReps,
-            dateKey: todayMeta.dateKey,
-            isPR: true,
-          };
-          if (sameDayIdx >= 0) {
-            nextHistory = nextHistory.map((e, idx) => (idx === sameDayIdx ? prEntry : e));
-          } else {
-            nextHistory = [...nextHistory, prEntry].slice(-500);
-          }
-        }
+        ).readyToGraduate;
 
         return {
           ...prev,
@@ -902,15 +894,10 @@ export function App() {
             },
             updatedAt: new Date().toISOString(),
           },
-          evaluationHistory: nextHistory,
         };
       });
-
-      if (isNewPr) {
-        showToast(`New PR · ${SKILL_LADDERS[skillId].shortName}!`);
-      }
     },
-    [todayMeta.dateKey, showToast]
+    [todayMeta.dateKey]
   );
 
   const handleChangeBandLevel = useCallback(
@@ -940,43 +927,12 @@ export function App() {
   const handleGraduateSkill = useCallback(
     (skillId: SkillId, toRung: number) => {
       const snapshot = stateRef.current;
-      setState((prev) => {
-        const graduated = graduateSkill(prev, skillId, toRung);
-        const ev = graduated.profile.evaluations[skillId];
-        const nextHistory = [
-          ...(graduated.evaluationHistory ?? []),
-          {
-            id: `pr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            skillId,
-            rung: toRung,
-            dateKey: todayMeta.dateKey,
-            isPR: true,
-          },
-        ].slice(-500);
-        return {
-          ...graduated,
-          profile: {
-            ...graduated.profile,
-            evaluations: {
-              ...graduated.profile.evaluations,
-              [skillId]: ev
-                ? { ...ev, dateUnlocked: todayMeta.dateKey }
-                : {
-                    skillId,
-                    currentRung: toRung,
-                    evaluatedAt: todayMeta.dateKey,
-                    dateUnlocked: todayMeta.dateKey,
-                  },
-            },
-          },
-          evaluationHistory: nextHistory,
-        };
-      });
+      setState((prev) => graduateSkill(prev, skillId, toRung));
       showToast(`${SKILL_LADDERS[skillId].shortName} graduated to R${toRung}`, () => {
         setState(snapshot);
       });
     },
-    [todayMeta.dateKey, showToast]
+    [showToast]
   );
 
   const handleTogglePinExercise = useCallback(
@@ -1044,11 +1000,6 @@ export function App() {
     [showToast]
   );
 
-  const handleGetExerciseBest = useCallback(
-    (exerciseId: string): string | null => getExerciseBestLabel(exerciseId, state),
-    [state]
-  );
-
   const handleChangePrimaryGoal = useCallback(
     (goal: PrimaryGoalId) => {
       setState((prev) => {
@@ -1075,7 +1026,7 @@ export function App() {
           },
         };
       });
-      showToast('Program recompiled');
+      showToast('Blueprint recompiled');
     },
     [showToast]
   );
@@ -1083,7 +1034,6 @@ export function App() {
   const handleChangeSecondaryGoal = useCallback(
     (goal: PrimaryGoalId | undefined) => {
       setState((prev) => {
-        // Store explicit null so JSON export/import never silently restores default 'press_hs'
         const safeGoal: PrimaryGoalId | null =
           !goal || goal === prev.profile.primaryGoal ? null : goal;
         const nextGoals = { ...prev.profile.goals };
@@ -1106,7 +1056,7 @@ export function App() {
           },
         };
       });
-      showToast('Program recompiled');
+      showToast('Blueprint recompiled');
     },
     [showToast]
   );
@@ -1128,7 +1078,7 @@ export function App() {
           updatedAt: new Date().toISOString(),
         },
       }));
-      showToast('Program recompiled');
+      showToast('Blueprint recompiled');
     },
     [showToast]
   );
@@ -1263,7 +1213,7 @@ export function App() {
       setState((prev) => ({
         ...prev,
         footballTemplateId: template.id,
-        activeTab: 'workout',
+        activeTab: 'today',
         dayScheduleOverride: {
           ...(prev.dayScheduleOverride ?? {}),
           [dayIndex]: template.slotType,
@@ -1299,7 +1249,6 @@ export function App() {
       if (!result.ok) {
         return { ok: false, message: result.error };
       }
-      // Preserve today's local weekday on import instead of stale saved weekday
       const localToday = getLocalDayIndex();
       setState({
         ...result.state,
@@ -1320,7 +1269,7 @@ export function App() {
     showToast('Reset to defaults');
   }, [showToast]);
 
-  // Live-derived modal prescription (never stale after rung/lateral/cervical swap!)
+  // Live-derived modal prescription
   const liveModalPrescription = useMemo<ExercisePrescription | null>(() => {
     if (!modalTarget?.prescriptionId) return null;
     if (modalTarget.footballTemplateId) {
@@ -1349,7 +1298,8 @@ export function App() {
     );
   }, [modalTarget, baseProgramForModal, state.currentWeek, selectedDayIndex]);
 
-  const activeModalExerciseId = liveModalPrescription?.exerciseId ?? modalTarget?.exerciseId ?? null;
+  const activeModalExerciseId =
+    liveModalPrescription?.exerciseId ?? modalTarget?.exerciseId ?? null;
   const modalExercise = activeModalExerciseId
     ? EXERCISE_DB[activeModalExerciseId] ?? null
     : null;
@@ -1360,7 +1310,9 @@ export function App() {
       const rx = liveModalPrescription;
       const rxId = modalTarget.prescriptionId;
       const slotKey = rx ? `${effectiveDayPlan.slotType}_${rx.blockLabel}` : null;
-      const isBackToBase = Boolean(baseModalExerciseId && targetExerciseId === baseModalExerciseId);
+      const isBackToBase = Boolean(
+        baseModalExerciseId && targetExerciseId === baseModalExerciseId
+      );
 
       if (rxId && !modalTarget.footballTemplateId) {
         const prevExOv = { ...(stateRef.current.exerciseOverrides ?? {}) };
@@ -1405,7 +1357,14 @@ export function App() {
         prev ? { ...prev, exerciseId: targetExerciseId } : null
       );
     },
-    [modalTarget, liveModalPrescription, effectiveDayPlan.slotType, baseModalExerciseId, applyScope, showToast]
+    [
+      modalTarget,
+      liveModalPrescription,
+      effectiveDayPlan.slotType,
+      baseModalExerciseId,
+      applyScope,
+      showToast,
+    ]
   );
 
   const modalLadderInfo: ExerciseLadderInfo | undefined = useMemo(() => {
@@ -1444,7 +1403,6 @@ export function App() {
                 slotOverrides: nextSlotOv,
               };
             });
-            // Revert in-place without closing modal!
             if (baseModalExerciseId) {
               setModalTarget((prev) =>
                 prev ? { ...prev, exerciseId: baseModalExerciseId } : null
@@ -1501,6 +1459,20 @@ export function App() {
     showToast,
   ]);
 
+  const modalSkillId = liveModalPrescription?.skillId ?? modalExercise?.skillId;
+  const modalRung =
+    liveModalPrescription?.rung ??
+    (modalSkillId && modalExercise
+      ? SKILL_LADDERS[modalSkillId]?.rungs.find(
+          (r) => r.exerciseId === modalExercise.id
+        )?.rung
+      : undefined);
+
+  const modalMicroStepInfo = useMemo(() => {
+    if (!modalSkillId || modalRung === undefined) return undefined;
+    return getActiveMicroStep(state, modalSkillId, modalRung);
+  }, [state, modalSkillId, modalRung]);
+
   const lateralSwaps: ExerciseLateralSwap[] = useMemo(() => {
     if (!modalExercise || modalTarget?.footballTemplateId) return [];
     const ids = getLateralSwaps(modalExercise.id, state.profile.equipmentAvailable);
@@ -1522,28 +1494,6 @@ export function App() {
     applyPrescriptionSwap,
   ]);
 
-  const modalSetLogInfo: ExerciseSetLogInfo | undefined = useMemo(() => {
-    if (!liveModalPrescription || modalTarget?.footballTemplateId) return undefined;
-    const entries = state.workoutLogs[selectedDayLogKey]?.sets?.[liveModalPrescription.id] ?? [];
-    const completedIndices = entries
-      .filter((e) => e.completed)
-      .map((e) => e.setIndex);
-    return {
-      totalSets: liveModalPrescription.sets,
-      completedIndices,
-      onToggleSet: (setIdx: number) => {
-        tickHaptic(12);
-        handleToggleSet(liveModalPrescription, setIdx);
-      },
-    };
-  }, [
-    liveModalPrescription,
-    modalTarget?.footballTemplateId,
-    state.workoutLogs,
-    selectedDayLogKey,
-    handleToggleSet,
-  ]);
-
   const cervicalSwapDef =
     modalExercise?.cervicalSafeSwapId
       ? EXERCISE_DB[modalExercise.cervicalSafeSwapId] ?? null
@@ -1558,27 +1508,29 @@ export function App() {
           isDeload={currentWeekPlan.isDeload}
           onOpenProgram={() => {
             tickHaptic(12);
-            handleSelectTab('program');
+            handleSelectTab('blueprint');
           }}
           intensityMode={state.profile.intensityMode}
           onCycleIntensityMode={handleCycleIntensityMode}
         />
 
         <main className="flex-1 px-4 pt-3 pb-28">
-          {state.activeTab === 'workout' && (
-            <WorkoutView
+          {state.activeTab === 'today' && (
+            <TodayView
               weekPlan={currentWeekPlan}
               selectedDayIndex={selectedDayIndex}
               todayIndex={todayMeta.index}
               dayPlan={effectiveDayPlan}
               schedule={schedule}
+              primaryGoal={state.profile.primaryGoal}
+              activeBottleneckId={activePrimaryBottleneckId}
               intensityMode={state.profile.intensityMode}
               workoutLog={state.workoutLogs[selectedDayLogKey]}
+              coachCheckIn={state.coachCheckIns?.[selectedDayLogKey]}
               physioChecks={state.physioChecks?.[selectedDayLogKey]}
               exerciseOverrides={state.exerciseOverrides}
               slotOverrides={state.slotOverrides}
               tempDayOverrideActive={Boolean(tempOverrideSlot)}
-              getExerciseBest={handleGetExerciseBest}
               onSelectDay={setSelectedDayIndex}
               onOpenSwapper={() => setSwapperOpen(true)}
               onOpenGtG={() => handleSelectTab('gtg')}
@@ -1588,10 +1540,11 @@ export function App() {
               onClearTempDayOverride={handleClearTempDayOverride}
               onToggleSet={handleToggleSet}
               onTogglePhysio={handleTogglePhysio}
-              onSetSessionFeel={handleSetSessionFeel}
-              onSetSessionFeedback={handleSetSessionFeedback}
+              onSetCoachCheckIn={handleSetCoachCheckIn}
+              onSelectBottleneck={handleSelectBottleneck}
+              onAdvanceMicroStep={handleAdvanceMicroStep}
+              onStepDownMicroStep={handleStepDownPrimaryMicroStep}
               onApplyIntensityMode={handleApplyIntensityMode}
-              onCopySummary={handleCopySummary}
               onOpenExercise={(exerciseId, prescription = null, accent) => {
                 setReturnToLibrary(false);
                 setApplyScope('week');
@@ -1614,6 +1567,7 @@ export function App() {
                 isDeload={currentWeekPlan.isDeload}
                 todaySlotType={todaySlotType}
                 overrideFull={isGtgFullOverrideToday}
+                gtgHint={activePrimaryRewire.gtgHint}
                 onToggleOverrideFull={handleToggleGtgFullOverride}
                 onToggleMicroSetAt={handleToggleMicroSetAt}
                 onToggleItemEnabled={handleToggleGtGEnabled}
@@ -1629,9 +1583,9 @@ export function App() {
             </Suspense>
           )}
 
-          {state.activeTab === 'program' && (
+          {state.activeTab === 'blueprint' && (
             <Suspense fallback={<ViewFallback />}>
-              <ProgramView
+              <BlueprintView
                 program={program}
                 profile={state.profile}
                 currentWeek={state.currentWeek}
@@ -1647,14 +1601,15 @@ export function App() {
                   setState((prev) => ({ ...prev, currentWeek: weekNum }));
                   showToast(`Week ${weekNum} selected`);
                 }}
-                onOpenWeekInWorkout={(weekNum) => {
+                onOpenWeekInToday={(weekNum) => {
                   setState((prev) => ({
                     ...prev,
                     currentWeek: weekNum,
-                    activeTab: 'workout',
+                    activeTab: 'today',
                   }));
                   window.scrollTo(0, 0);
                 }}
+                onJumpToDiagnose={handleJumpToDiagnose}
                 onChangePrimaryGoal={handleChangePrimaryGoal}
                 onChangeSecondaryGoal={handleChangeSecondaryGoal}
                 onChangeSkillRole={handleChangeSkillRole}
@@ -1673,7 +1628,12 @@ export function App() {
                   setLibraryMounted(true);
                   setLibraryOpen(true);
                 }}
-                onOpenExercise={(exerciseId, prescription = null, accent, footballTemplateId) => {
+                onOpenExercise={(
+                  exerciseId,
+                  prescription = null,
+                  accent,
+                  footballTemplateId
+                ) => {
                   setReturnToLibrary(false);
                   setModalTarget({
                     exerciseId,
@@ -1686,12 +1646,11 @@ export function App() {
             </Suspense>
           )}
 
-          {state.activeTab === 'evaluate' && (
+          {state.activeTab === 'diagnose' && (
             <Suspense fallback={<ViewFallback />}>
-              <EvaluateView
+              <DiagnoseView
                 state={state}
-                todayDateKey={todayMeta.dateKey}
-                program={program}
+                initialFocusSkillId={diagnoseFocusSkillId}
                 libraryCount={EXERCISE_LIST.length}
                 canInstall={Boolean(installPrompt)}
                 onInstallApp={() => void handleInstallApp()}
@@ -1700,6 +1659,9 @@ export function App() {
                   setLibraryMounted(true);
                   setLibraryOpen(true);
                 }}
+                onSelectBottleneck={handleSelectBottleneck}
+                onAdvanceMicroStep={handleAdvanceMicroStep}
+                onStepDownMicroStep={handleStepDownMicroStep}
                 onUpdateBenchmarks={handleUpdateBenchmarks}
                 onUpdateEvaluation={handleUpdateEvaluation}
                 onChangeBandLevel={handleChangeBandLevel}
@@ -1743,7 +1705,12 @@ export function App() {
               : undefined
           }
           onChangeApplyScope={setApplyScope}
-          setLogInfo={modalSetLogInfo}
+          microStepInfo={modalMicroStepInfo}
+          onAdvanceMicroStep={
+            modalSkillId && modalRung !== undefined
+              ? () => handleAdvanceMicroStep(modalSkillId, modalRung)
+              : undefined
+          }
           isPinned={Boolean(
             modalExercise && (state.pinnedExerciseIds ?? []).includes(modalExercise.id)
           )}
@@ -1795,7 +1762,7 @@ export function App() {
           </Suspense>
         )}
 
-        {/* Non-intrusive SW Update Pill (never suppressed by top-anchored toast) */}
+        {/* Non-intrusive SW Update Pill */}
         {swUpdateReady && (
           <button
             type="button"

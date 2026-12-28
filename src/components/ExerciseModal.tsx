@@ -4,11 +4,11 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Bookmark,
-  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Target,
   X,
@@ -40,10 +40,10 @@ export interface ExerciseLateralSwap {
   onSwap: () => void;
 }
 
-export interface ExerciseSetLogInfo {
-  totalSets: number;
-  completedIndices: number[];
-  onToggleSet: (index: number) => void;
+export interface ExerciseMicroStepInfo {
+  index: number;
+  total: number;
+  label: string;
 }
 
 export interface ExerciseModalProps {
@@ -55,12 +55,13 @@ export interface ExerciseModalProps {
   lateralSwaps?: ExerciseLateralSwap[];
   applyScope?: 'week' | 'phase';
   onChangeApplyScope?: (scope: 'week' | 'phase') => void;
-  setLogInfo?: ExerciseSetLogInfo;
   onSwapCervicalSafe?: () => void;
   cervicalSwapName?: string;
   isPinned?: boolean;
   onTogglePin?: () => void;
   returnLabel?: string;
+  microStepInfo?: ExerciseMicroStepInfo;
+  onAdvanceMicroStep?: () => void;
 }
 
 const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
@@ -170,12 +171,13 @@ export function ExerciseModal({
   lateralSwaps = [],
   applyScope,
   onChangeApplyScope,
-  setLogInfo,
   onSwapCervicalSafe,
   cervicalSwapName,
   isPinned = false,
   onTogglePin,
   returnLabel,
+  microStepInfo,
+  onAdvanceMicroStep,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -240,17 +242,25 @@ export function ExerciseModal({
   )}`;
 
   const keyCueText = prescription?.keyCue ?? exercise.keyCue;
-  const triggerText = prescription?.progressionTrigger ?? exercise.progressionTrigger;
+  const roleText = prescription?.role ?? exercise.defaultRole;
+  const stopRuleText = prescription?.stopRule ?? exercise.stopRule;
+  const unlockRuleText = prescription?.unlockRule ?? exercise.unlockRule;
   const bandText = prescription?.bandAssistance ?? exercise.bandHint;
   const hasNeckSection = Boolean(exercise.neckSafetyCue || onSwapCervicalSafe);
   const showSwapScope = Boolean(
     onChangeApplyScope && applyScope && (ladderInfo || lateralSwaps.length > 0 || onSwapCervicalSafe)
   );
-  const hasSetLogger = Boolean(setLogInfo && setLogInfo.totalSets > 0);
-  const completedSetSet = new Set(setLogInfo?.completedIndices ?? []);
   const hasFalseGrip = exercise.gripTag === 'false_grip';
   const contraindications = exercise.contraindications ?? [];
   const hasLoadMetaRow = hasFalseGrip || contraindications.length > 0;
+  const stepNumber =
+    microStepInfo && microStepInfo.total > 0
+      ? Math.min(microStepInfo.total, Math.max(1, microStepInfo.index + 1))
+      : 0;
+  const isFinalMicroStep = Boolean(
+    microStepInfo && microStepInfo.total > 0 && stepNumber >= microStepInfo.total
+  );
+  const activeStepLabel = microStepInfo?.label ?? prescription?.microStepLabel;
 
   const headerActions = (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -389,6 +399,17 @@ export function ExerciseModal({
                 )}
               </div>
             )}
+
+            {roleText && (
+              <div className="rounded-lg border border-border-dim bg-canvas/80 px-2.5 py-1.5 text-xs leading-snug text-ink">
+                <span
+                  className={`mr-1.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
+                >
+                  Role:
+                </span>
+                <span>{roleText}</span>
+              </div>
+            )}
           </div>
 
           {/* Interactive 2-frame / animated biomechanical diagram */}
@@ -418,8 +439,8 @@ export function ExerciseModal({
             </div>
           )}
 
-          {/* Key Cue + Progression Trigger box */}
-          <section className="space-y-2 rounded-xl border border-border-dim bg-canvas/80 p-3">
+          {/* Key Cue + Stop Rule + Unlock Next Step */}
+          <section className="space-y-2.5 rounded-xl border border-border-dim bg-canvas/80 p-3">
             <div>
               <div
                 className={`mb-0.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
@@ -428,49 +449,55 @@ export function ExerciseModal({
               </div>
               <p className="text-[13px] font-semibold leading-snug text-ink">{keyCueText}</p>
             </div>
-            <div className="border-t border-border-dim pt-2">
-              <div className="mb-0.5 flex items-center gap-1 font-mono text-xs font-bold uppercase tracking-wider text-done">
-                <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
-                <span>Progression Trigger</span>
-              </div>
-              <p className="text-[12.5px] leading-snug text-ink-muted">{triggerText}</p>
-            </div>
-          </section>
 
-          {/* Inline set-logging controls (scrolls cleanly with body) */}
-          {hasSetLogger && setLogInfo && (
-            <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                  Log Sets
-                </span>
-                <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
-                  {completedSetSet.size} / {setLogInfo.totalSets} done
-                </span>
+            {stopRuleText && (
+              <div className="border-t border-border-dim pt-2">
+                <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-deload">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                  <span>Stop Rule</span>
+                </div>
+                <p className="text-[12.5px] leading-snug text-ink-muted">{stopRuleText}</p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {Array.from({ length: setLogInfo.totalSets }, (_, idx) => {
-                  const done = completedSetSet.has(idx);
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setLogInfo.onToggleSet(idx)}
-                      aria-pressed={done}
-                      aria-label={`Set ${idx + 1}: ${done ? 'completed' : 'not completed'}`}
-                      className={`flex h-11 w-11 items-center justify-center rounded-xl border font-mono text-[13px] font-bold tabular-nums transition active:scale-[0.95] ${
-                        done
-                          ? 'border-done bg-done text-canvas'
-                          : 'border-border-dim bg-surface text-ink hover:border-sa/50'
-                      }`}
-                    >
-                      {done ? <Check className="h-4 w-4" strokeWidth={3} /> : idx + 1}
-                    </button>
-                  );
-                })}
+            )}
+
+            {(unlockRuleText || activeStepLabel || onAdvanceMicroStep) && (
+              <div className="space-y-2 border-t border-border-dim pt-2">
+                <div>
+                  <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-done">
+                    <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
+                    <span>Unlock Next Step</span>
+                  </div>
+                  {unlockRuleText && (
+                    <p className="text-[12.5px] leading-snug text-ink-muted">
+                      {unlockRuleText}
+                    </p>
+                  )}
+                </div>
+
+                {activeStepLabel && (
+                  <div className="rounded-lg border border-done/25 bg-done/8 px-2.5 py-1.5 font-mono text-xs font-semibold leading-snug text-ink">
+                    {microStepInfo && microStepInfo.total > 0
+                      ? `Step ${stepNumber}/${microStepInfo.total} · ${activeStepLabel}`
+                      : activeStepLabel}
+                  </div>
+                )}
+
+                {onAdvanceMicroStep && (
+                  <button
+                    type="button"
+                    onClick={onAdvanceMicroStep}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/15 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98]"
+                  >
+                    <span>
+                      {isFinalMicroStep
+                        ? 'I Hit This Gate → Unlock Next Rung'
+                        : 'I Hit This Gate → Advance Micro-Step'}
+                    </span>
+                  </button>
+                )}
               </div>
-            </section>
-          )}
+            )}
+          </section>
 
           {/* Optional Apply Scope chip for swaps */}
           {showSwapScope && applyScope && onChangeApplyScope && (

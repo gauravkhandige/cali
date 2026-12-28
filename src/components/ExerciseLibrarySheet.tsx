@@ -427,6 +427,12 @@ export function ExerciseLibrarySheet({
                       ))}
                     </div>
 
+                    {ex.defaultRole && (
+                      <p className="line-clamp-1 text-xs font-medium text-ink-dim">
+                        {ex.defaultRole}
+                      </p>
+                    )}
+
                     <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
                       {ex.keyCue}
                     </p>

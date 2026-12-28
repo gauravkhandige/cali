@@ -1,4 +1,4 @@
-import { CalendarRange, Check, Dumbbell, Target, Zap } from 'lucide-react';
+import { Check, Compass, Crosshair, Dumbbell, Zap } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TabId } from '../types/training';
 
@@ -21,8 +21,8 @@ interface NavTabItem {
 
 const NAV_TABS: NavTabItem[] = [
   {
-    id: 'workout',
-    label: 'Workout',
+    id: 'today',
+    label: 'Today',
     Icon: Dumbbell,
     activeTextClass: 'text-sa',
     activeBarClass: 'bg-sa',
@@ -37,17 +37,17 @@ const NAV_TABS: NavTabItem[] = [
     activeBgClass: 'bg-gtg/8',
   },
   {
-    id: 'program',
-    label: 'Program',
-    Icon: CalendarRange,
+    id: 'blueprint',
+    label: 'Blueprint',
+    Icon: Compass,
     activeTextClass: 'text-football',
     activeBarClass: 'bg-football',
     activeBgClass: 'bg-football/8',
   },
   {
-    id: 'evaluate',
-    label: 'Evaluate',
-    Icon: Target,
+    id: 'diagnose',
+    label: 'Diagnose',
+    Icon: Crosshair,
     activeTextClass: 'text-ba',
     activeBarClass: 'bg-ba',
     activeBgClass: 'bg-ba/8',
@@ -77,8 +77,8 @@ export function BottomNav({
                 : gtgBadgeCount > 0
                   ? `GtG tab: ${gtgBadgeCount} micro-sets remaining today`
                   : 'GtG tab'
-              : id === 'evaluate' && evalReadyCount > 0
-                ? `Evaluate tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to graduate`
+              : id === 'diagnose' && evalReadyCount > 0
+                ? `Diagnose tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to graduate`
                 : `${label} tab`;
 
           return (
@@ -117,7 +117,7 @@ export function BottomNav({
                   </span>
                 )}
 
-                {id === 'evaluate' && evalReadyCount > 0 && (
+                {id === 'diagnose' && evalReadyCount > 0 && (
                   <span
                     aria-hidden="true"
                     className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-done ring-2 ring-canvas"

@@ -2,64 +2,30 @@ import { EXERCISE_DB } from '../data/exerciseDb';
 import { getLadderRung } from '../data/skillLadders';
 import type {
   AthleteProfile,
-  ClimbPoint,
-  CoachingStatus,
   CompiledProgram,
   CuratedTrack,
   CuratedTrackId,
   DayIndex,
   DaySlotType,
-  DayWorkoutLog,
   EquipmentTag,
   GtGSkillItem,
-  HeatmapDay,
-  IntensityMode,
   PersistedState,
   PrimaryGoalId,
   ScheduleWarning,
-  SessionFeedback,
   SkillId,
   SkillPrereqChip,
   WavePoint,
   WeekPlan,
   WeeklyLoadMap,
-  WorkoutDayPlan,
 } from '../types/training';
 import { DAY_NAMES_SHORT, getLocalDateKey } from '../utils/dateUtils';
-import { calculatePrilepin, evaluateReadiness } from './prilepin';
+import { formatMicroStepKey } from './bottleneckEngine';
+import { calculatePrilepin } from './prilepin';
 
 const ALL_DAYS: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-function parseLocalDateKey(dateKey: string): Date {
-  const parts = dateKey.split('-').map((n) => Number(n));
-  if (
-    parts.length === 3 &&
-    Number.isFinite(parts[0]) &&
-    Number.isFinite(parts[1]) &&
-    Number.isFinite(parts[2])
-  ) {
-    return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0, 0);
-  }
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
-}
-
-function shiftDateKey(baseDateKey: string, deltaDays: number): string {
-  const base = parseLocalDateKey(baseDateKey);
-  const shifted = new Date(
-    base.getFullYear(),
-    base.getMonth(),
-    base.getDate() + deltaDays,
-    12,
-    0,
-    0,
-    0
-  );
-  return getLocalDateKey(shifted);
 }
 
 function isSa(slot: DaySlotType): boolean {
@@ -207,6 +173,12 @@ export function graduateSkill(
     }
   }
 
+  // Reset micro-step index cleanly for the graduated skill (new rung starts at Step 1)
+  const nextMicroStepIndex: Partial<Record<string, number>> = {
+    ...(state.microStepIndex ?? {}),
+    [formatMicroStepKey(skillId, nextRung)]: 0,
+  };
+
   return {
     ...state,
     profile: {
@@ -218,6 +190,7 @@ export function graduateSkill(
     gateChecks: nextGateChecks,
     exerciseOverrides: nextExerciseOverrides,
     slotOverrides: nextSlotOverrides,
+    microStepIndex: nextMicroStepIndex,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -762,90 +735,6 @@ export function getSkillPrerequisites(
 }
 
 /**
- * Maps 1-tap post-session feedback into a concrete next-session recommendation
- * aware of the athlete's current intensity mode.
- */
-export function getSessionFeedbackSuggestion(
-  feedback: SessionFeedback,
-  currentIntensity: IntensityMode
-): {
-  title: string;
-  detail: string;
-  action:
-    | 'intensity_cervical'
-    | 'intensity_moderate'
-    | 'regress_tip'
-    | 'progress_tip'
-    | 'hold_steady';
-} {
-  if (feedback === 'too_easy') {
-    if (currentIntensity === 'moderate') {
-      return {
-        title: 'Ready for 100% Full Send',
-        detail:
-          'Session felt light at -1 set. Keep form strict and step up volume or +1 rep next session.',
-        action: 'progress_tip',
-      };
-    }
-    if (currentIntensity === 'cervical_safe') {
-      return {
-        title: 'Crisp cervical-safe control',
-        detail:
-          'Easy margin today — add +1 rep or tighter tempo while keeping neck unloaded.',
-        action: 'progress_tip',
-      };
-    }
-    return {
-      title: 'Ready to progress',
-      detail:
-        'Clean surplus — add +1 rep, +1–2s hold (≤82% SA max), or test graduation gate after W4.',
-      action: 'progress_tip',
-    };
-  }
-
-  if (feedback === 'dialed_in') {
-    return {
-      title: 'Sweet spot — hold steady',
-      detail: 'Target RPE hit cleanly. Keep riding the 3:1 wave next session.',
-      action: 'hold_steady',
-    };
-  }
-
-  if (feedback === 'too_hard') {
-    if (currentIntensity === 'full') {
-      return {
-        title: 'Switch to Moderate (-1 set)',
-        detail:
-          'Grindy effort builds tendon debt. Drop to Moderate (-1 set/exercise) until energy rebounds.',
-        action: 'intensity_moderate',
-      };
-    }
-    return {
-      title: 'Take a regression step',
-      detail:
-        'Still heavy on reduced volume — use a heavier band or step back 1 rung for 1–2 sessions.',
-      action: 'regress_tip',
-    };
-  }
-
-  // feedback === 'tight'
-  if (currentIntensity !== 'cervical_safe') {
-    return {
-      title: 'Switch to Cervical-Safe',
-      detail:
-        'Joint/neck tightness flagged — swap heavy overhead/axial loads to cervical-safe options now.',
-      action: 'intensity_cervical',
-    };
-  }
-  return {
-    title: 'Ease back & prioritize physio',
-    detail:
-      'Already cervical-safe — lighten assistance, stop short of tightness, and complete PM physio.',
-    action: 'regress_tip',
-  };
-}
-
-/**
  * Aggregates weekly set load across movement domains, cervical exposure,
  * push:pull balance, and per-day breakdown for pure-SVG charts.
  */
@@ -921,120 +810,6 @@ export function computeWeeklyLoadMap(weekPlan: WeekPlan): WeeklyLoadMap {
 }
 
 /**
- * Builds a local-timezone-safe N-week OLED consistency heatmap ending on `todayDateKey`.
- */
-export function computeConsistencyHeatmap(
-  state: PersistedState,
-  todayDateKey: string,
-  weeks = 12
-): HeatmapDay[] {
-  const totalDays = Math.max(7, Math.round(weeks) * 7);
-  const result: HeatmapDay[] = [];
-
-  for (let i = totalDays - 1; i >= 0; i--) {
-    const dateKey = shiftDateKey(todayDateKey, -i);
-    const workout = state.workoutLogs[dateKey];
-    const gtgEntries = state.gtgLogs[dateKey] ?? [];
-    const workoutSets = workout
-      ? Object.values(workout.sets).reduce(
-          (sum, list) => sum + list.filter((s) => s.completed).length,
-          0
-        )
-      : 0;
-    const hasWorkout = Boolean(workout && (workout.completed || workoutSets > 0));
-    const hasGtg = gtgEntries.length > 0;
-    const count = workoutSets + gtgEntries.length;
-
-    let level: 0 | 1 | 2 | 3 | 4 = 0;
-    if (workout?.completed && hasGtg) {
-      level = 4;
-    } else if (workout?.completed) {
-      level = 3;
-    } else if (workoutSets >= 6 || gtgEntries.length >= 6) {
-      level = 2;
-    } else if (hasWorkout || hasGtg) {
-      level = 1;
-    }
-
-    result.push({
-      dateKey,
-      count,
-      level,
-      isToday: dateKey === todayDateKey,
-      hasWorkout,
-      hasGtg,
-    });
-  }
-
-  return result;
-}
-
-/**
- * Computes active streak, best historical streak, total completed sessions,
- * and total logged GtG micro-sets using local calendar keys.
- */
-export function computeCurrentStreak(
-  state: PersistedState,
-  todayDateKey: string
-): {
-  currentDays: number;
-  bestDays: number;
-  totalSessions: number;
-  totalGtgSets: number;
-} {
-  const activeDates = new Set<string>();
-  let totalSessions = 0;
-
-  for (const [key, log] of Object.entries(state.workoutLogs)) {
-    const doneSets = Object.values(log.sets).reduce(
-      (sum, list) => sum + list.filter((s) => s.completed).length,
-      0
-    );
-    if (log.completed) totalSessions += 1;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(key) && (log.completed || doneSets > 0)) {
-      activeDates.add(key);
-    }
-  }
-
-  let totalGtgSets = 0;
-  for (const [dateKey, entries] of Object.entries(state.gtgLogs)) {
-    totalGtgSets += entries.length;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && entries.length > 0) {
-      activeDates.add(dateKey);
-    }
-  }
-
-  // Current streak (allow continuing through yesterday if nothing logged yet today)
-  let currentDays = 0;
-  const startOffset = activeDates.has(todayDateKey) ? 0 : -1;
-  for (let offset = startOffset; offset >= -365; offset--) {
-    const dk = shiftDateKey(todayDateKey, offset);
-    if (activeDates.has(dk)) {
-      currentDays += 1;
-    } else {
-      break;
-    }
-  }
-
-  // Best historical streak
-  const sortedDates = [...activeDates].sort();
-  let bestDays = 0;
-  let running = 0;
-  let prevKey: string | null = null;
-  for (const dk of sortedDates) {
-    if (prevKey !== null && shiftDateKey(prevKey, 1) === dk) {
-      running += 1;
-    } else {
-      running = 1;
-    }
-    if (running > bestDays) bestDays = running;
-    prevKey = dk;
-  }
-
-  return { currentDays, bestDays, totalSessions, totalGtgSets };
-}
-
-/**
  * Generates a 24-week 3:1 sawtooth series for the pure-SVG WaveProgressionChart.
  */
 export function buildWaveChartSeries(
@@ -1092,51 +867,6 @@ export function buildWaveChartSeries(
 }
 
 /**
- * Formats a completed or in-progress session into a clean shareable text block.
- */
-export function formatWorkoutSummaryText(
-  dayPlan: WorkoutDayPlan,
-  log: DayWorkoutLog | undefined,
-  phaseNumber: number,
-  weekNumber: number,
-  dateKey: string
-): string {
-  const lines: string[] = [
-    `Calisthenics OS · P${phaseNumber} W${weekNumber} (${dateKey})`,
-    `${dayPlan.title}`,
-  ];
-
-  if (log?.sessionFeel) {
-    const feelLabel =
-      log.sessionFeel === 'crisp'
-        ? 'Crisp'
-        : log.sessionFeel === 'solid'
-          ? 'Solid'
-          : 'Grind';
-    lines.push(`Feel: ${feelLabel}`);
-  }
-
-  lines.push('');
-
-  for (const rx of dayPlan.prescriptions) {
-    const completedCount = (log?.sets[rx.id] ?? []).filter((s) => s.completed).length;
-    const doneMark = completedCount >= rx.sets ? '[✓]' : `[${completedCount}/${rx.sets}]`;
-    lines.push(`${doneMark} ${rx.blockLabel} · ${rx.name} — ${rx.setsReps} (${rx.tempoOrHold})`);
-  }
-
-  const totalSets = dayPlan.prescriptions.reduce((sum, rx) => sum + rx.sets, 0);
-  const doneSets = dayPlan.prescriptions.reduce(
-    (sum, rx) =>
-      sum + (log?.sets[rx.id] ?? []).filter((s) => s.completed).length,
-    0
-  );
-  lines.push('');
-  lines.push(`Completed: ${doneSets}/${totalSets} working sets`);
-
-  return lines.join('\n');
-}
-
-/**
  * Returns deduped, verified lateral/equipment and cervical-safe swap IDs for an exercise.
  * When `equipmentAvailable` is provided, excludes swaps requiring unowned equipment.
  */
@@ -1174,343 +904,6 @@ export function getLateralSwaps(
 export function holdIncrementSeconds(maxHoldSec: number): number {
   const safe = Number.isFinite(maxHoldSec) ? Math.max(0, maxHoldSec) : 0;
   return Math.max(1, Math.min(5, Math.round(safe / 10)));
-}
-
-/**
- * Deterministic double-progression coaching status combining recent session feedback,
- * evaluationHistory PRs/stalls, and Prilepin readiness gates.
- */
-export function getSkillCoachingStatus(
-  skillId: SkillId,
-  state: PersistedState,
-  todayDateKey?: string
-): { status: CoachingStatus; reason: string; holdIncrementSec: number } {
-  const today = todayDateKey ?? state.lastOpenedDateKey ?? getLocalDateKey();
-  const ev = state.profile.evaluations[skillId];
-  const currentRung = clamp(Math.round(ev?.currentRung ?? 0), 0, 7);
-  const rungData = getLadderRung(skillId, currentRung);
-  const holdIncrementSec = holdIncrementSeconds(ev?.maxHoldSec ?? 0);
-  const readiness = evaluateReadiness(
-    skillId,
-    currentRung,
-    ev?.maxHoldSec,
-    ev?.maxReps,
-    state.profile.benchmarks
-  );
-
-  // 1. Fatigue guard: 2+ of the 3 most recent feedback-tagged sessions rated too_hard/tight
-  const recentFeedbacks = Object.values(state.workoutLogs)
-    .filter(
-      (log) =>
-        log.sessionFeedback !== undefined &&
-        (!todayDateKey || log.dateKey <= today)
-    )
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey) || b.updatedAtMs - a.updatedAtMs)
-    .slice(0, 3)
-    .map((log) => log.sessionFeedback);
-  const hardOrTightCount = recentFeedbacks.filter(
-    (fb) => fb === 'too_hard' || fb === 'tight'
-  ).length;
-  if (hardOrTightCount >= 2) {
-    return {
-      status: 'fatigued',
-      reason: `${hardOrTightCount} of last ${recentFeedbacks.length} sessions rated Too Hard/Tight — trim volume or hold steady.`,
-      holdIncrementSec,
-    };
-  }
-
-  // Sort evaluation history newest first for stall & recent PR checks
-  const skillHistory = (state.evaluationHistory ?? [])
-    .filter((entry) => entry.skillId === skillId && (!todayDateKey || entry.dateKey <= today))
-    .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-
-  // 2a. Stall check on 3+ consecutive non-PR evaluation entries with zero rung/hold/rep gain
-  if (skillHistory.length >= 3) {
-    const last3 = skillHistory.slice(0, 3);
-    const hasPr = last3.some((entry) => entry.isPR);
-    const gained =
-      last3[0].rung > last3[2].rung ||
-      (last3[0].maxHoldSec ?? 0) > (last3[2].maxHoldSec ?? 0) ||
-      (last3[0].maxReps ?? 0) > (last3[2].maxReps ?? 0);
-    if (!hasPr && !gained) {
-      return {
-        status: 'stalled',
-        reason: rungData?.isIsometric
-          ? `No PR across last 3 tests — hold steady or add micro +${holdIncrementSec}s step.`
-          : 'No PR across last 3 tests — adjust band assistance or drop 1 rep target.',
-        holdIncrementSec,
-      };
-    }
-  }
-
-  // 3. Ready gate check
-  if (readiness.readyToGraduate || ev?.readyToGraduate === true) {
-    return {
-      status: 'ready',
-      reason: readiness.readyToGraduate
-        ? readiness.nextTargetLabel
-        : `Ready to advance past R${currentRung}.`,
-      holdIncrementSec,
-    };
-  }
-
-  // 2b. Stall check via 3+ completed workout sessions exercising this skill since the latest PR
-  const latestPr = skillHistory.find((entry) => entry.isPR);
-  const completedSkillSessions = Object.values(state.workoutLogs).filter((log) => {
-    if (!log.completed) return false;
-    if (todayDateKey && log.dateKey > today) return false;
-    if (latestPr && log.dateKey <= latestPr.dateKey) return false;
-    return Object.values(log.sets).some((setList) =>
-      setList.some((s) => s.completed && EXERCISE_DB[s.exerciseId]?.skillId === skillId)
-    );
-  });
-  if (completedSkillSessions.length >= 3) {
-    return {
-      status: 'stalled',
-      reason: `${completedSkillSessions.length} completed sessions without a logged PR — re-test or adjust leverage.`,
-      holdIncrementSec,
-    };
-  }
-
-  // 4. Progressing: PR recorded within the trailing 14 days
-  const cutoff14d = shiftDateKey(today, -14);
-  if (latestPr && latestPr.dateKey >= cutoff14d && latestPr.dateKey <= today) {
-    const metric =
-      latestPr.maxHoldSec !== undefined
-        ? `${latestPr.maxHoldSec}s`
-        : latestPr.maxReps !== undefined
-          ? `${latestPr.maxReps} ${latestPr.maxReps === 1 ? 'rep' : 'reps'}`
-          : `R${latestPr.rung}`;
-    return {
-      status: 'progressing',
-      reason: rungData?.isIsometric
-        ? `PR (${metric}) on ${latestPr.dateKey} — next +${holdIncrementSec}s step.`
-        : `PR (${metric}) on ${latestPr.dateKey} — keep riding the wave.`,
-      holdIncrementSec,
-    };
-  }
-
-  // 5. Baseline fallback
-  return {
-    status: 'baseline',
-    reason:
-      ev?.maxHoldSec !== undefined || ev?.maxReps !== undefined
-        ? rungData?.isIsometric
-          ? `${readiness.nextTargetLabel} · step +${holdIncrementSec}s`
-          : readiness.nextTargetLabel
-        : `R${currentRung} baseline — log a test to unlock coaching cues.`,
-    holdIncrementSec,
-  };
-}
-
-/**
- * Builds a monotonic stepped climb series tracking the highest rung started/reached
- * across evaluationHistory and current evaluation (never dips on temporary regressions).
- */
-export function buildSkillClimbSeries(
-  state: PersistedState,
-  skillId: SkillId
-): ClimbPoint[] {
-  interface RawClimbSample {
-    dateKey: string;
-    rung: number;
-    maxHoldSec?: number;
-    maxReps?: number;
-    isPR: boolean;
-    readyFlag?: boolean;
-  }
-
-  const samples: RawClimbSample[] = (state.evaluationHistory ?? [])
-    .filter((entry) => entry.skillId === skillId)
-    .map((entry) => ({
-      dateKey: entry.dateKey,
-      rung: clamp(Math.round(entry.rung), 0, 7),
-      maxHoldSec: entry.maxHoldSec,
-      maxReps: entry.maxReps,
-      isPR: entry.isPR,
-    }));
-
-  const currentEval = state.profile.evaluations[skillId];
-  if (currentEval) {
-    samples.push({
-      dateKey: currentEval.evaluatedAt || currentEval.dateUnlocked || state.lastOpenedDateKey,
-      rung: clamp(Math.round(currentEval.currentRung), 0, 7),
-      maxHoldSec: currentEval.maxHoldSec,
-      maxReps: currentEval.maxReps,
-      isPR: false,
-      readyFlag: currentEval.readyToGraduate,
-    });
-  }
-
-  if (samples.length === 0) return [];
-
-  // Group by dateKey keeping the highest rung reached and best metric on that date
-  const byDate = new Map<string, RawClimbSample>();
-  for (const s of samples) {
-    const existing = byDate.get(s.dateKey);
-    if (!existing) {
-      byDate.set(s.dateKey, { ...s });
-      continue;
-    }
-    const pickRung = Math.max(existing.rung, s.rung);
-    byDate.set(s.dateKey, {
-      dateKey: s.dateKey,
-      rung: pickRung,
-      maxHoldSec:
-        existing.maxHoldSec !== undefined || s.maxHoldSec !== undefined
-          ? Math.max(existing.maxHoldSec ?? 0, s.maxHoldSec ?? 0)
-          : undefined,
-      maxReps:
-        existing.maxReps !== undefined || s.maxReps !== undefined
-          ? Math.max(existing.maxReps ?? 0, s.maxReps ?? 0)
-          : undefined,
-      isPR: existing.isPR || s.isPR,
-      readyFlag: existing.readyFlag || s.readyFlag,
-    });
-  }
-
-  const ordered = [...byDate.values()].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
-  let highWaterRung = 0;
-
-  return ordered.map((sample) => {
-    highWaterRung = Math.max(highWaterRung, sample.rung);
-    const rungData = getLadderRung(skillId, highWaterRung);
-    const readiness = evaluateReadiness(
-      skillId,
-      sample.rung,
-      sample.maxHoldSec,
-      sample.maxReps,
-      state.profile.benchmarks
-    );
-    const met = Boolean(
-      sample.isPR ||
-        sample.readyFlag ||
-        readiness.readyToGraduate ||
-        (currentEval && highWaterRung < clamp(Math.round(currentEval.currentRung), 0, 7))
-    );
-    return {
-      dateKey: sample.dateKey,
-      skillId,
-      rung: highWaterRung,
-      met,
-      label: rungData?.label ?? `R${highWaterRung}`,
-    };
-  });
-}
-
-/**
- * Returns a crisp read-only personal-best badge string for an exercise
- * (e.g. "Best: 12s", "Best: +15kg × 6", "Best: 10 reps") or null when unrecorded.
- */
-export function getExerciseBestLabel(
-  exerciseId: string,
-  state: PersistedState
-): string | null {
-  const def = EXERCISE_DB[exerciseId];
-  if (!def) return null;
-  const b = state.profile.benchmarks;
-
-  const formatReps = (reps: number) =>
-    `Best: ${reps} ${reps === 1 ? 'rep' : 'reps'}`;
-
-  // Weighted / benchmark-specific direct mappings
-  if (exerciseId === 'w_pullup') {
-    if (b.weightedPullUpKg && b.weightedPullUpKg > 0) {
-      return b.weightedPullUpReps
-        ? `Best: +${b.weightedPullUpKg}kg × ${b.weightedPullUpReps}`
-        : `Best: +${b.weightedPullUpKg}kg`;
-    }
-    return b.maxPullUps && b.maxPullUps > 0 ? formatReps(b.maxPullUps) : null;
-  }
-  if (exerciseId === 'w_dip') {
-    if (b.weightedDipKg && b.weightedDipKg > 0) {
-      return b.weightedDipReps
-        ? `Best: +${b.weightedDipKg}kg × ${b.weightedDipReps}`
-        : `Best: +${b.weightedDipKg}kg`;
-    }
-    return b.maxDips && b.maxDips > 0 ? formatReps(b.maxDips) : null;
-  }
-  if (exerciseId === 'w_decline_pushup') {
-    if (b.weightedDeclinePushUpKg && b.weightedDeclinePushUpKg > 0) {
-      return `Best: +${b.weightedDeclinePushUpKg}kg`;
-    }
-    return b.maxPushUps && b.maxPushUps > 0 ? formatReps(b.maxPushUps) : null;
-  }
-
-  // Skill evaluation + evaluationHistory lookup (strictly rung-matched when rung is defined)
-  let bestHold = 0;
-  let bestReps = 0;
-  if (def.skillId) {
-    const ev = state.profile.evaluations[def.skillId];
-    if (ev && (def.rung === undefined || ev.currentRung === def.rung)) {
-      if (typeof ev.maxHoldSec === 'number' && ev.maxHoldSec > bestHold) {
-        bestHold = ev.maxHoldSec;
-      }
-      if (typeof ev.maxReps === 'number' && ev.maxReps > bestReps) {
-        bestReps = ev.maxReps;
-      }
-    }
-    for (const entry of state.evaluationHistory ?? []) {
-      if (entry.skillId !== def.skillId) continue;
-      if (def.rung !== undefined && entry.rung !== def.rung) continue;
-      if (typeof entry.maxHoldSec === 'number' && entry.maxHoldSec > bestHold) {
-        bestHold = entry.maxHoldSec;
-      }
-      if (typeof entry.maxReps === 'number' && entry.maxReps > bestReps) {
-        bestReps = entry.maxReps;
-      }
-    }
-  }
-
-  // Exercise-specific benchmark fallbacks
-  if (
-    (exerciseId === 'hspu_pike_floor' ||
-      exerciseId === 'hspu_pike_elevated' ||
-      exerciseId === 'hspu_parallette_box_pike') &&
-    b.pikePushUpReps &&
-    b.pikePushUpReps > bestReps
-  ) {
-    bestReps = b.pikePushUpReps;
-  } else if (exerciseId === 'hspu_wall_full' && b.wallHspuReps && b.wallHspuReps > bestReps) {
-    bestReps = b.wallHspuReps;
-  } else if (exerciseId === 'hs_wall_chest' && b.wallHandstandSec && b.wallHandstandSec > bestHold) {
-    bestHold = b.wallHandstandSec;
-  } else if (
-    exerciseId === 'hs_freestanding_hold' &&
-    b.freestandingHandstandSec &&
-    b.freestandingHandstandSec > bestHold
-  ) {
-    bestHold = b.freestandingHandstandSec;
-  } else if (exerciseId === 'hollow_body_rock' && b.hollowBodyHoldSec && b.hollowBodyHoldSec > bestHold) {
-    bestHold = b.hollowBodyHoldSec;
-  } else if (exerciseId === 'lsit_parallettes' && b.lSitHoldSec && b.lSitHoldSec > bestHold) {
-    bestHold = b.lSitHoldSec;
-  } else if (exerciseId === 'bl_skin_the_cat' && b.skinTheCatReps && b.skinTheCatReps > bestReps) {
-    bestReps = b.skinTheCatReps;
-  } else if (exerciseId === 'bl_german_hang' && b.germanHangSec && b.germanHangSec > bestHold) {
-    bestHold = b.germanHangSec;
-  } else if (exerciseId === 'ring_support_rto' && b.ringSupportHoldSec && b.ringSupportHoldSec > bestHold) {
-    bestHold = b.ringSupportHoldSec;
-  } else if (
-    (exerciseId === 'fl_scap_depress_hang' || exerciseId === 'bar_hang_hollow') &&
-    b.deadHangSec &&
-    b.deadHangSec > bestHold
-  ) {
-    bestHold = b.deadHangSec;
-  }
-
-  if (def.isIsometric) {
-    if (bestHold > 0) return `Best: ${bestHold}s`;
-    if (bestReps > 0) return formatReps(bestReps);
-  } else {
-    if (bestReps > 0) return formatReps(bestReps);
-    if (exerciseId === 'hs_kickup_drill' && b.hsCatchRatePct && b.hsCatchRatePct > 0) {
-      return `Best: ${b.hsCatchRatePct}% catch`;
-    }
-    if (bestHold > 0) return `Best: ${bestHold}s`;
-  }
-
-  return null;
 }
 
 /**

@@ -28,6 +28,11 @@ import {
   type WorkoutDayPlan,
 } from '../types/training';
 import { calculatePrilepin } from './prilepin';
+import {
+  formatMicroStepKey,
+  getActiveBottleneck,
+  getBottleneckRewire,
+} from './bottleneckEngine';
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -195,6 +200,7 @@ const PHASE_META: Array<{
 export interface CompileProgramOptions {
   slotOverrides?: Record<string, string>;
   bandLevels?: Partial<Record<SkillId, BandLevel>>;
+  microStepIndex?: Partial<Record<string, number>>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -584,6 +590,10 @@ function buildGymWarmup(
       setsReps: buildSetsReps(item.sets, isIsometric, holdSec, reps),
       keyCue: resolveKeyCue(resolvedId),
       progressionTrigger: resolveProgressionTrigger(resolvedId),
+      role: def.defaultRole,
+      stopRule: def.stopRule,
+      unlockRule: def.unlockRule,
+      microStepLabel: def.microSteps?.[0],
     });
   }
 
@@ -611,6 +621,10 @@ interface RawPrescriptionSpec {
   intensity: string;
   keyCue?: string;
   progressionTrigger?: string;
+  role?: string;
+  stopRule?: string;
+  unlockRule?: string;
+  microStepLabel?: string;
   restCue?: string;
   bandAssistance?: string;
   restMobilityNote?: string;
@@ -858,6 +872,54 @@ function getHamstringMobility(profile: AthleteProfile): {
   };
 }
 
+function resolveRestMobility(
+  restMobilityExerciseId: string | undefined,
+  restMobilityNote: string | undefined,
+  equipmentAvailable: EquipmentTag[]
+): { restMobilityExerciseId?: string; restMobilityNote?: string } {
+  if (!restMobilityExerciseId) {
+    return { restMobilityExerciseId, restMobilityNote };
+  }
+  const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
+  if (isExerciseEquipmentAvailable(restMobilityExerciseId, available)) {
+    return { restMobilityExerciseId, restMobilityNote };
+  }
+  const fallback = applyEquipmentFallback(restMobilityExerciseId, equipmentAvailable, false);
+  const safeId = isExerciseEquipmentAvailable(fallback, available)
+    ? fallback
+    : 'mob_pancake_stretch';
+  return {
+    restMobilityExerciseId: safeId,
+    restMobilityNote: `${resolveExerciseName(safeId)} — 30–45s during rest`,
+  };
+}
+
+function resolveMicroStepLabel(
+  finalExerciseId: string,
+  originalExerciseId: string,
+  skillId: SkillId | undefined,
+  rung: number | undefined,
+  microStepIndex?: Partial<Record<string, number>>,
+  explicit?: string
+): string | undefined {
+  if (explicit && explicit.trim().length > 0 && finalExerciseId === originalExerciseId) {
+    return explicit;
+  }
+  if (finalExerciseId === originalExerciseId && skillId !== undefined && rung !== undefined) {
+    const steps = getLadderRung(skillId, clamp(Math.round(rung), 0, 7))?.microSteps;
+    if (steps && steps.length > 0) {
+      const rawIdx = microStepIndex?.[formatMicroStepKey(skillId, rung)] ?? 0;
+      const idx = clamp(Number.isFinite(rawIdx) ? Math.round(rawIdx) : 0, 0, steps.length - 1);
+      return `Step ${idx + 1}/${steps.length} · ${steps[idx]}`;
+    }
+  }
+  const defSteps = EXERCISE_DB[finalExerciseId]?.microSteps;
+  if (defSteps && defSteps.length > 0) {
+    return `Step 1/${defSteps.length} · ${defSteps[0]}`;
+  }
+  return undefined;
+}
+
 function finalizePrescription(
   spec: RawPrescriptionSpec,
   weekNumber: number,
@@ -865,7 +927,8 @@ function finalizePrescription(
   profile: AthleteProfile,
   waveStage: WaveStage,
   exerciseOverrides?: Record<string, string>,
-  slotOverrides?: Record<string, string>
+  slotOverrides?: Record<string, string>,
+  microStepIndex?: Partial<Record<string, number>>
 ): ExercisePrescription {
   const id = `w${weekNumber}_${slotType}_${spec.blockLabel}`;
   const slotKey = `${slotType}_${spec.blockLabel}`;
@@ -955,6 +1018,34 @@ function finalizePrescription(
         finalExerciseId === spec.exerciseId ? spec.progressionTrigger : undefined
       );
 
+  const sameExercise = finalExerciseId === spec.exerciseId;
+  const role =
+    (sameExercise && spec.role?.trim()) ||
+    exerciseDef?.defaultRole ||
+    'Quality Skill Work';
+  const stopRule =
+    (sameExercise && spec.stopRule?.trim()) ||
+    exerciseDef?.stopRule ||
+    'Stop set immediately if tempo or posture breaks.';
+  const unlockRule = isDeload
+    ? 'Crisp pain-free deload sets → test Phase Graduation Gate.'
+    : (sameExercise && spec.unlockRule?.trim()) ||
+      exerciseDef?.unlockRule ||
+      progressionTrigger;
+  const microStepLabel = resolveMicroStepLabel(
+    finalExerciseId,
+    spec.exerciseId,
+    spec.skillId,
+    spec.rung,
+    microStepIndex,
+    spec.microStepLabel
+  );
+  const safeMobility = resolveRestMobility(
+    spec.restMobilityExerciseId,
+    spec.restMobilityNote,
+    profile.equipmentAvailable
+  );
+
   return {
     id,
     blockLabel: spec.blockLabel,
@@ -967,14 +1058,18 @@ function finalizePrescription(
     restCue,
     keyCue,
     progressionTrigger,
+    role,
+    stopRule,
+    unlockRule,
+    microStepLabel,
     isIsometric,
     targetHoldSec: holdSec,
     targetReps: reps,
     pairGroup: spec.pairGroup,
-    restMobilityNote: spec.restMobilityNote,
-    restMobilityExerciseId: spec.restMobilityExerciseId,
-    skillId: spec.skillId,
-    rung: spec.rung,
+    restMobilityNote: safeMobility.restMobilityNote,
+    restMobilityExerciseId: safeMobility.restMobilityExerciseId,
+    skillId: sameExercise ? spec.skillId : exerciseDef?.skillId,
+    rung: sameExercise ? spec.rung : exerciseDef?.rung,
     bandAssistance: spec.bandAssistance,
   };
 }
@@ -1044,6 +1139,14 @@ function dedupeCervicalDay(
       setsReps: buildSetsReps(rx.sets, isIso, holdSec, reps),
       keyCue: resolveKeyCue(replacement),
       progressionTrigger: resolveProgressionTrigger(replacement),
+      role: def?.defaultRole ?? rx.role,
+      stopRule: def?.stopRule ?? rx.stopRule,
+      unlockRule: def?.unlockRule ?? rx.unlockRule,
+      microStepLabel: def?.microSteps?.[0]
+        ? `Step 1/${def.microSteps.length} · ${def.microSteps[0]}`
+        : undefined,
+      skillId: def?.skillId,
+      rung: def?.rung,
     };
   });
 }
@@ -1699,6 +1802,428 @@ export function getEffectiveDaySlot(
   return override?.[dayIndex] ?? DEFAULT_DAY_SCHEDULE[dayIndex];
 }
 
+const BOTTLENECK_BASE_DOSING: Record<
+  string,
+  {
+    isIso: boolean;
+    base: number;
+    tempoBase: string;
+    tempoVol: string;
+    tempoPeak: string;
+    suffixKey?: 'pull' | 'dip' | 'dec';
+  }
+> = {
+  hspu_wall_partial: {
+    isIso: false,
+    base: 5,
+    tempoBase: '2s Dead-Stop Bottom',
+    tempoVol: '2.5s Dead-Stop Bottom',
+    tempoPeak: '3s Dead-Stop · Tight',
+  },
+  hspu_wall_eccentric: {
+    isIso: false,
+    base: 4,
+    tempoBase: 'Tempo 5-0-X (Lower)',
+    tempoVol: 'Tempo 5-1-X (Lower)',
+    tempoPeak: 'Tempo 6-0-X (Lower)',
+  },
+  hs_wall_heel_pull: {
+    isIso: false,
+    base: 6,
+    tempoBase: '2s Fingertip Float',
+    tempoVol: '2.5s Fingertip Float',
+    tempoPeak: '3s Quiet Float',
+  },
+  press_ctw_straddle_neg: {
+    isIso: false,
+    base: 3,
+    tempoBase: 'Tempo 5-1-X (Lower)',
+    tempoVol: 'Tempo 6-0-X (Lower)',
+    tempoPeak: 'Tempo 6-1-X · Pause',
+  },
+  press_seated_compression: {
+    isIso: true,
+    base: 16,
+    tempoBase: 'Active Lift · 0° Knees',
+    tempoVol: 'Active Lift · Tight',
+    tempoPeak: 'Peak Compression Lift',
+  },
+  press_wall_tiptoe_float: {
+    isIso: true,
+    base: 12,
+    tempoBase: 'Stacked Float · 0° Lock',
+    tempoVol: 'Light Toes · 0° Lock',
+    tempoPeak: 'Micro Hover · Peak',
+  },
+  fl_band_full: {
+    isIso: true,
+    base: 8,
+    tempoBase: '0° Lock · Full Line',
+    tempoVol: '0° Lock · Depress',
+    tempoPeak: '0° Lock · Peak PPT',
+  },
+  fl_scap_depress_hang: {
+    isIso: true,
+    base: 20,
+    tempoBase: 'Depressed Hollow Hang',
+    tempoVol: 'Deep Depression · PPT',
+    tempoPeak: 'Peak Depressed Lock',
+  },
+  fl_raise_pull: {
+    isIso: false,
+    base: 4,
+    tempoBase: 'Tempo 3-1-X',
+    tempoVol: 'Tempo 4-1-X',
+    tempoPeak: 'Tempo 5-1-X · Control',
+  },
+  dragon_flag_neg: {
+    isIso: false,
+    base: 4,
+    tempoBase: 'Tempo 4-0-X · PPT',
+    tempoVol: 'Tempo 5-0-X · PPT',
+    tempoPeak: 'Tempo 6-0-X · Slow',
+  },
+  pl_planche_lean: {
+    isIso: true,
+    base: 18,
+    tempoBase: '0° Lock · Measured Lean',
+    tempoVol: '0° Lock · +1 cm Lean',
+    tempoPeak: '0° Lock · +2 cm Lean',
+  },
+  pseudo_planche_pushup: {
+    isIso: false,
+    base: 6,
+    tempoBase: '2s Top Protract Pause',
+    tempoVol: '2s Top · +1 Rep',
+    tempoPeak: '3s Top · Peak Lean',
+  },
+  mu_explosive_pullup: {
+    isIso: false,
+    base: 4,
+    tempoBase: 'Explosive Sternum Pull',
+    tempoVol: 'Explosive · Tight Rest',
+    tempoPeak: 'Explosive · Peak Height',
+  },
+  mu_transition_neg: {
+    isIso: false,
+    base: 3,
+    tempoBase: 'Tempo 4-0-1 · Catch',
+    tempoVol: 'Tempo 5-0-1 · Catch',
+    tempoPeak: 'Tempo 6-0-1 · Slow Catch',
+  },
+  w_dip: {
+    isIso: false,
+    base: 6,
+    tempoBase: 'Tempo 3-1-X',
+    tempoVol: 'Tempo 3-1-X · Control',
+    tempoPeak: 'Tempo 4-1-X · Heavy',
+    suffixKey: 'dip',
+  },
+  w_pullup: {
+    isIso: false,
+    base: 6,
+    tempoBase: 'Tempo 3-1-X',
+    tempoVol: 'Tempo 3-1-X · Control',
+    tempoPeak: 'Tempo 4-1-X · Heavy',
+    suffixKey: 'pull',
+  },
+  w_decline_pushup: {
+    isIso: false,
+    base: 8,
+    tempoBase: 'Tempo 3-1-X',
+    tempoVol: 'Tempo 3-1-X · Hollow',
+    tempoPeak: 'Tempo 4-1-X · Protract',
+    suffixKey: 'dec',
+  },
+  db_overhead_press: {
+    isIso: false,
+    base: 7,
+    tempoBase: 'Tempo 3-0-X',
+    tempoVol: 'Tempo 3-1-X',
+    tempoPeak: 'Tempo 3-1-X · Top Lock',
+  },
+  sa_pulldown_straight_arm: {
+    isIso: false,
+    base: 8,
+    tempoBase: '1s Hip Pause · 0° Elbow',
+    tempoVol: '1.5s Hip Pause · Heavy',
+    tempoPeak: '2s Hip Squeeze · Peak',
+  },
+  scapula_pushup: {
+    isIso: false,
+    base: 10,
+    tempoBase: 'Tempo 2-2-2 · 0° Lock',
+    tempoVol: 'Tempo 3-2-2 · Dome',
+    tempoPeak: 'Tempo 3-3-2 · Peak Dome',
+  },
+  face_pull_band: {
+    isIso: false,
+    base: 8,
+    tempoBase: '2s External-Rot Hold',
+    tempoVol: '2s Hold · Step Back',
+    tempoPeak: '3s Hold · Peak Tension',
+  },
+  pl_zanetti_raise: {
+    isIso: false,
+    base: 7,
+    tempoBase: '1s Shoulder-Line Hold',
+    tempoVol: '1.5s Top Hold · Control',
+    tempoPeak: '2s Top Hold · Peak',
+  },
+  mu_straight_bar_dip: {
+    isIso: false,
+    base: 6,
+    tempoBase: 'Tempo 3-1-X · Deep',
+    tempoVol: 'Tempo 3-1-X · Bar-Rib',
+    tempoPeak: 'Tempo 4-1-X · Lockout',
+  },
+};
+
+function buildBottleneckSpec(
+  blockLabel: string,
+  pairGroup: 'A' | 'B' | 'C',
+  exerciseId: string,
+  baseSets: number,
+  waveStage: WaveStage,
+  profile: AthleteProfile,
+  role: string,
+  phaseNumber: number,
+  extra?: Partial<RawPrescriptionSpec>
+): RawPrescriptionSpec {
+  const def = EXERCISE_DB[exerciseId];
+  const cfg = BOTTLENECK_BASE_DOSING[exerciseId];
+  const isIso = cfg?.isIso ?? def?.isIsometric ?? false;
+  const suffix =
+    cfg?.suffixKey === 'pull' && profile.benchmarks.weightedPullUpKg
+      ? `(+${profile.benchmarks.weightedPullUpKg} kg)`
+      : cfg?.suffixKey === 'dip' && profile.benchmarks.weightedDipKg
+        ? `(+${profile.benchmarks.weightedDipKg} kg)`
+        : cfg?.suffixKey === 'dec' && profile.benchmarks.weightedDeclinePushUpKg
+          ? `(+${profile.benchmarks.weightedDeclinePushUpKg} kg)`
+          : undefined;
+
+  const opts = {
+    tempoBase:
+      exerciseId === 'pl_planche_lean'
+        ? `Lean ${leanCmForPhase(phaseNumber, 1)}`
+        : cfg?.tempoBase,
+    tempoVol:
+      exerciseId === 'pl_planche_lean'
+        ? `Lean ${leanCmForPhase(phaseNumber, 2)}`
+        : cfg?.tempoVol,
+    tempoPeak:
+      exerciseId === 'pl_planche_lean'
+        ? `Lean ${leanCmForPhase(phaseNumber, 3)}`
+        : cfg?.tempoPeak,
+    suffix,
+    role,
+    skillId: def?.skillId,
+    rung: def?.rung,
+    ...extra,
+  };
+
+  return isIso
+    ? buildIsoWaveSpec(blockLabel, pairGroup, exerciseId, baseSets, cfg?.base ?? 12, waveStage, opts)
+    : buildDynamicWaveSpec(blockLabel, pairGroup, exerciseId, baseSets, cfg?.base ?? 6, waveStage, opts);
+}
+
+function applyBottleneckRewire(
+  raw: {
+    title: string;
+    subtitle: string;
+    focusSkills: SkillId[];
+    specs: RawPrescriptionSpec[];
+  },
+  profile: AthleteProfile,
+  slotType: 'sa_a' | 'ba_a' | 'sa_b' | 'ba_b',
+  phaseNumber: number,
+  waveStage: WaveStage
+): {
+  title: string;
+  subtitle: string;
+  sessionIntent: string;
+  focusSkills: SkillId[];
+  specs: RawPrescriptionSpec[];
+} {
+  const goal = profile.primaryGoal;
+  const goalName = SKILL_LADDERS[goal]?.shortName ?? goal;
+  const isGoalSa = goal === 'press_hs' || goal === 'front_lever' || goal === 'planche';
+  const isSlotSa = slotType === 'sa_a' || slotType === 'sa_b';
+  const isPrimaryDay = isGoalSa ? slotType === 'sa_a' : slotType === 'ba_a';
+  const isSecondaryGoalDay = isGoalSa ? slotType === 'sa_b' : slotType === 'ba_b';
+  const isDeload = waveStage === 'deload';
+
+  const activeBottleneck = getActiveBottleneck(profile, goal);
+  const rewire = getBottleneckRewire(goal, activeBottleneck);
+  const secondaryGoal =
+    profile.secondaryGoal && profile.secondaryGoal !== goal
+      ? profile.secondaryGoal
+      : undefined;
+  const secondaryRewire =
+    secondaryGoal && !isGoalSa === !isSlotSa
+      ? undefined
+      : secondaryGoal
+        ? getBottleneckRewire(secondaryGoal, getActiveBottleneck(profile, secondaryGoal))
+        : undefined;
+
+  const specs = raw.specs.map((s) => ({ ...s }));
+  const byLabel = (label: string) => specs.findIndex((s) => s.blockLabel === label);
+  const setSpec = (label: string, next: RawPrescriptionSpec) => {
+    const idx = byLabel(label);
+    if (idx >= 0) specs[idx] = next;
+  };
+  const a1Idx = byLabel('A1');
+  const a2Idx = byLabel('A2');
+  const b1Idx = byLabel('B1');
+  const b2Idx = byLabel('B2');
+  const c1Idx = byLabel('C1');
+  const c2Idx = byLabel('C2');
+
+  if (isPrimaryDay) {
+    // Rewire Block B (B1), resolving any collision against A1/A2/B2 cleanly without weighted lifts in A/B
+    let b1Id = rewire.blockBExerciseId;
+    if (WEIGHTED_BLOCK_C_IDS.has(b1Id)) {
+      b1Id = 'scapula_pushup';
+    }
+    const a1Id = a1Idx >= 0 ? specs[a1Idx].exerciseId : undefined;
+    if (b1Id === a1Id) {
+      b1Id =
+        goal === 'press_hs'
+          ? 'press_seated_compression'
+          : goal === 'planche'
+            ? 'scapula_pushup'
+            : goal === 'front_lever'
+              ? 'fl_scap_depress_hang'
+              : goal === 'hspu'
+                ? 'hspu_pike_elevated'
+                : 'fl_row_tuck';
+    }
+    if (a2Idx >= 0 && specs[a2Idx].exerciseId === b1Id) {
+      const a2Alt =
+        goal === 'front_lever'
+          ? 'fl_scap_depress_hang'
+          : goal === 'press_hs'
+            ? 'press_seated_compression'
+            : 'hollow_body_rock';
+      setSpec('A2', buildBottleneckSpec('A2', 'A', a2Alt, specs[a2Idx].baseSets, waveStage, profile, EXERCISE_DB[a2Alt]?.defaultRole ?? 'Support Pattern', phaseNumber));
+    }
+    const b1Sets = b1Idx >= 0 ? specs[b1Idx].baseSets : 3;
+    setSpec(
+      'B1',
+      buildBottleneckSpec(
+        'B1',
+        'B',
+        b1Id,
+        b1Sets,
+        waveStage,
+        profile,
+        rewire.blockBRole,
+        phaseNumber,
+        {
+          restMobilityExerciseId: rewire.restMobilityId,
+          restMobilityNote: rewire.restMobilityNote,
+        }
+      )
+    );
+
+    // Rewire Block C (C1), keeping C2 non-duplicate and resolving B2 collision (e.g. mu_straight_bar_dip)
+    const c1Id = rewire.blockCExerciseId;
+    if (b2Idx >= 0 && specs[b2Idx].exerciseId === c1Id) {
+      const b2Alt = 'fl_row_tuck';
+      setSpec('B2', buildBottleneckSpec('B2', 'B', b2Alt, specs[b2Idx].baseSets, waveStage, profile, EXERCISE_DB[b2Alt]?.defaultRole ?? 'Balanced Support Pull', phaseNumber));
+    }
+    const c1Sets = c1Idx >= 0 ? specs[c1Idx].baseSets : 3;
+    setSpec('C1', buildBottleneckSpec('C1', 'C', c1Id, c1Sets, waveStage, profile, rewire.blockCRole, phaseNumber));
+    if (c2Idx >= 0 && specs[c2Idx].exerciseId === c1Id) {
+      const c2Alt = c1Id === 'face_pull_band' ? 'scapula_pushup' : 'face_pull_band';
+      setSpec('C2', buildBottleneckSpec('C2', 'C', c2Alt, specs[c2Idx].baseSets, waveStage, profile, EXERCISE_DB[c2Alt]?.defaultRole ?? 'Joint Armor Accessory', phaseNumber));
+    }
+
+    // Rewire rest-period mobility on A1
+    if (a1Idx >= 0) {
+      specs[a1Idx] = {
+        ...specs[a1Idx],
+        restMobilityExerciseId: rewire.restMobilityId,
+        restMobilityNote: rewire.restMobilityNote,
+      };
+    }
+
+    const intentCore = rewire.sessionIntentAddon ?? raw.subtitle;
+    return {
+      ...raw,
+      specs,
+      sessionIntent: isDeload
+        ? `W4 Deload · Crisp sets & gate check. ${goalName}: ${intentCore}`
+        : `${goalName} primary — ${intentCore}`,
+    };
+  }
+
+  if (isSecondaryGoalDay) {
+    if (a1Idx >= 0) {
+      specs[a1Idx] = {
+        ...specs[a1Idx],
+        restMobilityExerciseId: rewire.restMobilityId,
+        restMobilityNote: rewire.restMobilityNote,
+      };
+    }
+    return {
+      ...raw,
+      specs,
+      sessionIntent: isDeload
+        ? `W4 Deload · Light volume & form check for ${goalName}.`
+        : `${goalName} volume & transfer — ${rewire.sessionIntentAddon ?? raw.subtitle}`,
+    };
+  }
+
+  if (secondaryRewire && a1Idx >= 0) {
+    specs[a1Idx] = {
+      ...specs[a1Idx],
+      restMobilityExerciseId: secondaryRewire.restMobilityId,
+      restMobilityNote: secondaryRewire.restMobilityNote,
+    };
+    const secName = SKILL_LADDERS[secondaryGoal!]?.shortName ?? secondaryGoal;
+    return {
+      ...raw,
+      specs,
+      sessionIntent: isDeload
+        ? `W4 Deload · Keep ${secName} lines sharp & test phase gates.`
+        : `${secName} support — ${secondaryRewire.sessionIntentAddon ?? raw.subtitle}`,
+    };
+  }
+
+  return {
+    ...raw,
+    specs,
+    sessionIntent: isDeload
+      ? `W4 Deload · Crisp -40% set maintenance & gate check.`
+      : `${raw.subtitle}.`,
+  };
+}
+
+function hydrateDefaultPrescriptions(
+  items: ExercisePrescription[],
+  prefix: string
+): ExercisePrescription[] {
+  return cloneScopedPrescriptions(items, prefix).map((item) => {
+    const def = EXERCISE_DB[item.exerciseId];
+    return {
+      ...item,
+      role: item.role?.trim() || def?.defaultRole || 'Quality Skill Work',
+      stopRule:
+        item.stopRule?.trim() ||
+        def?.stopRule ||
+        'Stop immediately if posture or tempo breaks.',
+      unlockRule:
+        item.unlockRule?.trim() || def?.unlockRule || item.progressionTrigger,
+      microStepLabel:
+        item.microStepLabel ||
+        (def?.microSteps?.[0]
+          ? `Step 1/${def.microSteps.length} · ${def.microSteps[0]}`
+          : undefined),
+    };
+  });
+}
+
 /**
  * Builds a complete `WorkoutDayPlan` from one of the football conditioning templates.
  */
@@ -1714,20 +2239,28 @@ export function getFootballDayPlan(
   const includeWarmup =
     template.slotType === 'football_a' || template.slotType === 'football_b';
 
+  const sessionIntent =
+    template.slotType === 'football_a'
+      ? 'Build reactive ankle stiffness, lateral deceleration, and hamstring/groin armor.'
+      : template.slotType === 'football_b'
+        ? '25-min low-fatigue tendon stiffness & prehab micro-dose without CNS debt.'
+        : 'Match (~90m) priority — light ankle primer pre-game and hip flush post-game.';
+
   return {
     dayIndex,
     slotType: template.slotType,
     title: template.name,
+    sessionIntent,
     subtitle: `${template.durationMinutes} min · ${template.shortName}`,
     accent: 'football',
     estimatedMinutes: template.durationMinutes,
     warmup: includeWarmup
-      ? cloneScopedPrescriptions(
+      ? hydrateDefaultPrescriptions(
           WARMUP_FOOTBALL,
           `d${dayIndex}_${template.slotType}_wu`
         )
       : undefined,
-    prescriptions: cloneScopedPrescriptions(
+    prescriptions: hydrateDefaultPrescriptions(
       template.prescriptions,
       `d${dayIndex}_${template.slotType}`
     ),
@@ -1736,61 +2269,83 @@ export function getFootballDayPlan(
 }
 
 function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
+  const makeMob = (
+    id: string,
+    blockLabel: string,
+    exerciseId: string,
+    setsReps: string,
+    tempoOrHold: string,
+    intensity: string,
+    restCue: string,
+    targetHoldSec: number
+  ): ExercisePrescription => {
+    const def = EXERCISE_DB[exerciseId];
+    return {
+      id,
+      blockLabel,
+      exerciseId,
+      name: resolveExerciseName(exerciseId),
+      sets: 2,
+      setsReps,
+      tempoOrHold,
+      intensity,
+      restCue,
+      keyCue: resolveKeyCue(exerciseId),
+      progressionTrigger: resolveProgressionTrigger(exerciseId),
+      role: def?.defaultRole ?? 'Active Recovery Mobility',
+      stopRule:
+        def?.stopRule ?? 'Stop short of sharp pull, pinch, or joint numbness.',
+      unlockRule: def?.unlockRule ?? resolveProgressionTrigger(exerciseId),
+      microStepLabel: def?.microSteps?.[0]
+        ? `Step 1/${def.microSteps.length} · ${def.microSteps[0]}`
+        : undefined,
+      isIsometric: true,
+      targetHoldSec,
+    };
+  };
+
   return {
     dayIndex,
     slotType: 'rest',
     title: 'Full Rest & Recovery',
+    sessionIntent:
+      'Consolidate neural adaptations with easy hip/compression mobility, walking, and sleep.',
     subtitle: 'CNS reset · optional light mobility & PM physio',
     accent: 'muted',
     estimatedMinutes: 20,
     prescriptions: [
-      {
-        id: `d${dayIndex}_rest_1`,
-        blockLabel: 'M1',
-        exerciseId: 'mob_couch_stretch',
-        name: resolveExerciseName('mob_couch_stretch'),
-        sets: 2,
-        setsReps: '2 × 45s / side',
-        tempoOrHold: 'Easy Exhale · PPT',
-        intensity: 'Mild Pull · 4/10',
-        restCue: 'Rest 20s / switch',
-        keyCue: resolveKeyCue('mob_couch_stretch'),
-        progressionTrigger: resolveProgressionTrigger('mob_couch_stretch'),
-        isIsometric: true,
-        targetHoldSec: 45,
-      },
-      {
-        id: `d${dayIndex}_rest_2`,
-        blockLabel: 'M2',
-        exerciseId: 'mob_pancake_stretch',
-        name: resolveExerciseName('mob_pancake_stretch'),
-        sets: 2,
-        setsReps: '2 × 45s',
-        tempoOrHold: 'Forward Sternum Hinge',
-        intensity: 'Mild Pull · 4/10',
-        restCue: 'Rest 20s',
-        keyCue: resolveKeyCue('mob_pancake_stretch'),
-        progressionTrigger: resolveProgressionTrigger('mob_pancake_stretch'),
-        isIsometric: true,
-        targetHoldSec: 45,
-      },
-      {
-        id: `d${dayIndex}_rest_3`,
-        blockLabel: 'M3',
-        exerciseId: 'mob_pike_compression',
-        name: resolveExerciseName('mob_pike_compression'),
-        sets: 2,
-        setsReps: '2 × 20s',
-        tempoOrHold: 'Active Lift · Locked Knees',
-        intensity: 'RPE 6 · Active',
-        restCue: 'Rest 20s',
-        keyCue: resolveKeyCue('mob_pike_compression'),
-        progressionTrigger: resolveProgressionTrigger('mob_pike_compression'),
-        isIsometric: true,
-        targetHoldSec: 20,
-      },
+      makeMob(
+        `d${dayIndex}_rest_1`,
+        'M1',
+        'mob_couch_stretch',
+        '2 × 45s / side',
+        'Easy Exhale · PPT',
+        'Mild Pull · 4/10',
+        'Rest 20s / switch',
+        45
+      ),
+      makeMob(
+        `d${dayIndex}_rest_2`,
+        'M2',
+        'mob_pancake_stretch',
+        '2 × 45s',
+        'Forward Sternum Hinge',
+        'Mild Pull · 4/10',
+        'Rest 20s',
+        45
+      ),
+      makeMob(
+        `d${dayIndex}_rest_3`,
+        'M3',
+        'mob_pike_compression',
+        '2 × 20s',
+        'Active Lift · Locked Knees',
+        'RPE 6 · Active',
+        'Rest 20s',
+        20
+      ),
     ],
-    cooldown: cloneScopedPrescriptions(PM_PHYSIO_CHECKLIST, `d${dayIndex}_rest_ph`),
+    cooldown: hydrateDefaultPrescriptions(PM_PHYSIO_CHECKLIST, `d${dayIndex}_rest_ph`),
     notes:
       'No heavy loading today. Light walking, sleep, and optional hip/shoulder decompression only.',
   };
@@ -1798,8 +2353,8 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
 
 /**
  * Compiles a full 6-phase × 4-week (24-week) SA/BA + GtG + Football program
- * with sub-failure Prilepin dosing (W3 <= 82% max), equipment & role filtering,
- * de-duplicated cervical-safe swaps, phase-distinct progressions, and strict 3:1 waves.
+ * with bottleneck rewiring, sub-failure Prilepin dosing (W3 <= 82% max),
+ * equipment & role filtering, de-duplicated cervical-safe swaps, and strict 3:1 waves.
  */
 export function compileProgram(
   profile: AthleteProfile,
@@ -1866,13 +2421,21 @@ export function compileProgram(
         continue;
       }
 
-      const raw = buildGymDaySpecs(
+      const baseRaw = buildGymDaySpecs(
         profile,
         slotType,
         phaseNumber,
         weekInPhase,
         waveStage,
         options?.bandLevels
+      );
+
+      const raw = applyBottleneckRewire(
+        baseRaw,
+        profile,
+        slotType,
+        phaseNumber,
+        waveStage
       );
 
       let prescriptions = raw.specs.map((spec) =>
@@ -1883,7 +2446,8 @@ export function compileProgram(
           profile,
           waveStage,
           exerciseOverrides,
-          options?.slotOverrides
+          options?.slotOverrides,
+          options?.microStepIndex
         )
       );
 
@@ -1900,6 +2464,7 @@ export function compileProgram(
         dayIndex,
         slotType,
         title: raw.title,
+        sessionIntent: raw.sessionIntent,
         subtitle: isDeload
           ? `DELOAD (-40% sets) · ${raw.subtitle}`
           : raw.subtitle,
@@ -1916,7 +2481,7 @@ export function compileProgram(
           profile.equipmentAvailable
         ),
         prescriptions,
-        cooldown: cloneScopedPrescriptions(
+        cooldown: hydrateDefaultPrescriptions(
           PM_PHYSIO_CHECKLIST,
           `w${weekNumber}_${slotType}_ph`
         ),

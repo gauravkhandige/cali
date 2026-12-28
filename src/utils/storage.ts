@@ -1,11 +1,13 @@
-import { createDefaultState } from '../data/defaults';
+import { DEFAULT_BOTTLENECKS, createDefaultState } from '../data/defaults';
 import { EXERCISE_DB } from '../data/exerciseDb';
+import { BOTTLENECK_OPTIONS } from '../engine/bottleneckEngine';
 import {
   SCHEMA_VERSION,
   STORAGE_KEY,
   type BackupPreview,
   type BandLevel,
-  type CompiledProgram,
+  type BottleneckId,
+  type CoachCheckIn,
   type DayIndex,
   type DaySlotType,
   type DayWorkoutLog,
@@ -15,20 +17,16 @@ import {
   type IntensityMode,
   type PersistedState,
   type PrimaryGoalId,
-  type SessionFeel,
-  type SessionFeedback,
   type SetLogEntry,
   type SkillEvaluation,
   type SkillId,
-  type SkillPrEntry,
   type TabId,
 } from '../types/training';
-import { DAY_NAMES_SHORT, getLocalDateKey } from './dateUtils';
+import { getLocalDateKey } from './dateUtils';
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_EVALUATION_HISTORY = 500;
+const SAFE_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_PINNED_EXERCISES = 100;
-const VALID_HS_WOBBLES = new Set<'low' | 'med' | 'high'>(['low', 'med', 'high']);
 
 const VALID_PRIMARY_GOALS = new Set<PrimaryGoalId>([
   'hspu',
@@ -61,12 +59,10 @@ const VALID_BAND_LEVELS = new Set<BandLevel>([
   'none',
 ]);
 
-const VALID_SESSION_FEELS = new Set<SessionFeel>(['crisp', 'solid', 'grind']);
-
-const VALID_SESSION_FEEDBACKS = new Set<SessionFeedback>([
-  'too_easy',
-  'dialed_in',
-  'too_hard',
+const VALID_COACH_CHECKINS = new Set<CoachCheckIn>([
+  'clean',
+  'form_broke',
+  'stuck_limiter',
   'tight',
 ]);
 
@@ -83,12 +79,14 @@ const VALID_EQUIPMENT = new Set<EquipmentTag>([
   'none',
 ]);
 
-const VALID_TABS = new Set<TabId>(['workout', 'gtg', 'program', 'evaluate']);
+const VALID_TABS = new Set<TabId>(['today', 'gtg', 'blueprint', 'diagnose']);
 
 const LEGACY_TAB_MAP: Record<string, TabId> = {
-  today: 'workout',
-  roadmap: 'program',
-  football: 'program',
+  workout: 'today',
+  program: 'blueprint',
+  roadmap: 'blueprint',
+  football: 'blueprint',
+  evaluate: 'diagnose',
 };
 
 const VALID_DAY_SLOTS = new Set<DaySlotType>([
@@ -228,6 +226,56 @@ function sanitizeBandLevels(
   return result;
 }
 
+function sanitizeBottlenecks(
+  raw: unknown
+): Partial<Record<PrimaryGoalId, BottleneckId>> {
+  const out: Partial<Record<PrimaryGoalId, BottleneckId>> = {
+    ...DEFAULT_BOTTLENECKS,
+  };
+  if (!isPlainObject(raw)) return out;
+  for (const skillId of VALID_PRIMARY_GOALS) {
+    const val = raw[skillId];
+    if (
+      typeof val === 'string' &&
+      BOTTLENECK_OPTIONS[skillId].some((opt) => opt.id === val)
+    ) {
+      out[skillId] = val as BottleneckId;
+    }
+  }
+  return out;
+}
+
+function sanitizeMicroStepIndex(raw: unknown): Partial<Record<string, number>> {
+  if (!isPlainObject(raw)) return {};
+  const out: Partial<Record<string, number>> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      SAFE_KEY_RE.test(k) &&
+      typeof v === 'number' &&
+      Number.isFinite(v) &&
+      v >= 0
+    ) {
+      out[k] = Math.round(v);
+    }
+  }
+  return out;
+}
+
+function sanitizeCoachCheckIns(raw: unknown): Record<string, CoachCheckIn> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, CoachCheckIn> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      SAFE_KEY_RE.test(k) &&
+      typeof v === 'string' &&
+      VALID_COACH_CHECKINS.has(v as CoachCheckIn)
+    ) {
+      out[k] = v as CoachCheckIn;
+    }
+  }
+  return out;
+}
+
 function sanitizeBenchmarks(
   raw: unknown,
   fallback: PersistedState['profile']['benchmarks']
@@ -296,68 +344,9 @@ function sanitizeEvaluations(
         typeof v.evaluatedAt === 'string' && v.evaluatedAt.length >= 8
           ? v.evaluatedAt
           : out[skillId]?.evaluatedAt ?? fallbackDateKey,
-      notes: typeof v.notes === 'string' ? v.notes : out[skillId]?.notes,
-      dateUnlocked:
-        typeof v.dateUnlocked === 'string' && DATE_KEY_RE.test(v.dateUnlocked)
-          ? v.dateUnlocked
-          : out[skillId]?.dateUnlocked,
-      wristComfort:
-        typeof v.wristComfort === 'number' &&
-        Number.isFinite(v.wristComfort) &&
-        v.wristComfort >= 1 &&
-        v.wristComfort <= 5
-          ? Math.round(v.wristComfort)
-          : out[skillId]?.wristComfort,
-      hsWobble:
-        typeof v.hsWobble === 'string' &&
-        VALID_HS_WOBBLES.has(v.hsWobble as 'low' | 'med' | 'high')
-          ? (v.hsWobble as 'low' | 'med' | 'high')
-          : out[skillId]?.hsWobble,
     };
   }
   return out;
-}
-
-function sanitizeEvaluationHistory(raw: unknown): SkillPrEntry[] {
-  if (!Array.isArray(raw)) return [];
-  const valid: SkillPrEntry[] = [];
-  for (const item of raw) {
-    if (!isPlainObject(item)) continue;
-    if (
-      typeof item.id !== 'string' ||
-      item.id.trim().length === 0 ||
-      typeof item.skillId !== 'string' ||
-      !VALID_SKILLS.has(item.skillId as SkillId) ||
-      typeof item.rung !== 'number' ||
-      !Number.isFinite(item.rung) ||
-      typeof item.dateKey !== 'string' ||
-      !DATE_KEY_RE.test(item.dateKey)
-    ) {
-      continue;
-    }
-    valid.push({
-      id: item.id,
-      skillId: item.skillId as SkillId,
-      rung: Math.min(7, Math.max(0, Math.round(item.rung))),
-      maxHoldSec:
-        typeof item.maxHoldSec === 'number' &&
-        Number.isFinite(item.maxHoldSec) &&
-        item.maxHoldSec >= 0
-          ? item.maxHoldSec
-          : undefined,
-      maxReps:
-        typeof item.maxReps === 'number' &&
-        Number.isFinite(item.maxReps) &&
-        item.maxReps >= 0
-          ? item.maxReps
-          : undefined,
-      dateKey: item.dateKey,
-      isPR: Boolean(item.isPR),
-    });
-  }
-  return valid.length > MAX_EVALUATION_HISTORY
-    ? valid.slice(-MAX_EVALUATION_HISTORY)
-    : valid;
 }
 
 function sanitizePinnedExerciseIds(raw: unknown): string[] {
@@ -453,7 +442,6 @@ function sanitizeWorkoutLogs(raw: unknown): Record<string, DayWorkoutLog> {
       slotType: entry.slotType as DaySlotType,
       completed: Boolean(entry.completed),
       sets: setsOut,
-      notes: typeof entry.notes === 'string' ? entry.notes : undefined,
       weekNumber:
         typeof entry.weekNumber === 'number' &&
         Number.isInteger(entry.weekNumber) &&
@@ -467,20 +455,6 @@ function sanitizeWorkoutLogs(raw: unknown): Record<string, DayWorkoutLog> {
         entry.phaseNumber >= 1 &&
         entry.phaseNumber <= 6
           ? entry.phaseNumber
-          : undefined,
-      sessionFeel:
-        typeof entry.sessionFeel === 'string' &&
-        VALID_SESSION_FEELS.has(entry.sessionFeel as SessionFeel)
-          ? (entry.sessionFeel as SessionFeel)
-          : undefined,
-      sessionFeedback:
-        typeof entry.sessionFeedback === 'string' &&
-        VALID_SESSION_FEEDBACKS.has(entry.sessionFeedback as SessionFeedback)
-          ? (entry.sessionFeedback as SessionFeedback)
-          : undefined,
-      completedAtMs:
-        typeof entry.completedAtMs === 'number' && Number.isFinite(entry.completedAtMs)
-          ? entry.completedAtMs
           : undefined,
       updatedAtMs:
         typeof entry.updatedAtMs === 'number' && Number.isFinite(entry.updatedAtMs)
@@ -571,7 +545,6 @@ function migrateGtgItems(raw: unknown, fallback: GtGSkillItem[]): GtGSkillItem[]
     ) {
       continue;
     }
-    // Skip stale/unknown exercise IDs that no longer exist in EXERCISE_DB
     if (!EXERCISE_DB[item.exerciseId]) {
       continue;
     }
@@ -584,8 +557,8 @@ function migrateGtgItems(raw: unknown, fallback: GtGSkillItem[]): GtGSkillItem[]
       typeof item.spacingHint === 'string' && item.spacingHint.trim().length > 0
         ? item.spacingHint
         : legacyMinSpacing !== null
-          ? `Space ${legacyMinSpacing}m+ · fresh CNS`
-          : 'Space 60m+ · fresh CNS';
+          ? `Space sets ≥ ${legacyMinSpacing} min apart`
+          : 'Space sets ≥ 45–60 min apart';
 
     migrated.push({
       id: item.id,
@@ -728,7 +701,7 @@ function normalizePersistedState(
 
   const gtgItems = migrateGtgItems(raw.gtgItems, defaults.gtgItems);
 
-  // Preserve explicit null (user cleared Secondary Goal to "None")!
+  // Preserve explicit null (user cleared Secondary Goal to "None")
   const hasSecondaryKey = 'secondaryGoal' in raw.profile;
   const rawSecondaryGoal = raw.profile.secondaryGoal;
   let secondaryGoal: PrimaryGoalId | null | undefined;
@@ -771,6 +744,7 @@ function normalizePersistedState(
       primaryGoal: rawPrimaryGoal as PrimaryGoalId,
       secondaryGoal,
       intensityMode: rawIntensityMode as IntensityMode,
+      bottlenecks: sanitizeBottlenecks(raw.profile.bottlenecks),
       equipmentAvailable,
       benchmarks: mergedBenchmarks,
       evaluations: mergedEvaluations,
@@ -812,9 +786,10 @@ function normalizePersistedState(
       DATE_KEY_RE
     ),
     ignoredInterferenceIds: sanitizeStringArray(raw.ignoredInterferenceIds),
-    evaluationHistory: sanitizeEvaluationHistory(raw.evaluationHistory),
     pinnedExerciseIds: sanitizePinnedExerciseIds(raw.pinnedExerciseIds),
     tempDayOverrides: sanitizeTempDayOverrides(raw.tempDayOverrides),
+    microStepIndex: sanitizeMicroStepIndex(raw.microStepIndex),
+    coachCheckIns: sanitizeCoachCheckIns(raw.coachCheckIns),
     lastExportedAt:
       typeof raw.lastExportedAt === 'string' ? raw.lastExportedAt : undefined,
     updatedAt:
@@ -826,7 +801,8 @@ function normalizePersistedState(
 
 /**
  * Loads persisted state from localStorage under `calisthenics_os_v1`.
- * Migrates legacy tab names and GtG spacing fields cleanly. Safe in Node/Vitest.
+ * Migrates legacy tab names and GtG spacing fields cleanly, ignoring unknown
+ * legacy tracking fields on older backups. Safe in Node/Vitest.
  */
 export function loadState(): PersistedState {
   if (!hasLocalStorage()) {
@@ -891,7 +867,7 @@ export function exportStateJson(state: PersistedState): string {
 
 /**
  * Parses and validates an imported JSON backup string, rejecting newer schema
- * versions, preserving explicit secondaryGoal=null, and sanitizing nested fields.
+ * versions, preserving explicit secondaryGoal=null, and migrating legacy tabs.
  */
 export function importStateJson(
   json: string
@@ -931,166 +907,9 @@ export function inspectBackupJson(
     skillsEvaluated: Object.keys(state.profile.evaluations).length,
     workoutLogs: Object.keys(state.workoutLogs).length,
     gtgEntries,
-    prEntries: state.evaluationHistory?.length ?? 0,
     updatedAt: state.updatedAt,
   };
   return { ok: true, preview, state };
-}
-
-function escapeCsvCell(
-  value: string | number | boolean | undefined | null
-): string {
-  if (value === undefined || value === null) return '';
-  const str = String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-/**
- * Exports workoutLogs and evaluationHistory as RFC-4180 CSV with escaped quotes.
- */
-export function exportLogsCsv(state: PersistedState): string {
-  const headers = [
-    'record_type',
-    'date',
-    'id',
-    'skill_or_slot',
-    'detail',
-    'sets_or_rung',
-    'reps_or_hold',
-    'feedback_or_pr',
-    'notes',
-  ];
-  const rows: string[] = [headers.join(',')];
-
-  const sortedWorkouts = Object.values(state.workoutLogs).sort((a, b) =>
-    a.dateKey.localeCompare(b.dateKey)
-  );
-  for (const log of sortedWorkouts) {
-    const doneSets = Object.values(log.sets).reduce(
-      (sum, list) => sum + list.filter((s) => s.completed).length,
-      0
-    );
-    const logId = log.weekNumber
-      ? `w${log.weekNumber}_${log.slotType}`
-      : log.slotType;
-    rows.push(
-      [
-        'workout',
-        log.dateKey,
-        logId,
-        log.slotType,
-        log.completed ? 'completed' : 'in_progress',
-        doneSets,
-        log.sessionFeel ?? '',
-        log.sessionFeedback ?? '',
-        log.notes ?? '',
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
-  }
-
-  const sortedPrs = [...(state.evaluationHistory ?? [])].sort((a, b) =>
-    a.dateKey.localeCompare(b.dateKey)
-  );
-  for (const entry of sortedPrs) {
-    const metric =
-      entry.maxHoldSec !== undefined
-        ? `${entry.maxHoldSec}s`
-        : entry.maxReps !== undefined
-          ? `${entry.maxReps} ${entry.maxReps === 1 ? 'rep' : 'reps'}`
-          : '';
-    rows.push(
-      [
-        'skill_pr',
-        entry.dateKey,
-        entry.id,
-        entry.skillId,
-        entry.isPR ? 'PR' : 'check',
-        `R${entry.rung}`,
-        metric,
-        entry.isPR ? 'true' : 'false',
-        '',
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
-  }
-
-  return rows.join('\r\n');
-}
-
-/**
- * Exports a clean printable/shareable Markdown summary of goals, 6 phases, and the current week.
- */
-export function exportProgramMarkdown(
-  program: CompiledProgram,
-  state: PersistedState
-): string {
-  const lines: string[] = [
-    '# Calisthenics OS — 24-Week Program',
-    '',
-    '## Goals & Profile',
-    `- **Primary Goal:** ${program.primaryGoal}`,
-    `- **Secondary Goal:** ${program.secondaryGoal ?? 'None'}`,
-    `- **Intensity Mode:** ${program.intensityMode}`,
-    `- **Current Week:** Week ${state.currentWeek} / ${program.totalWeeks}`,
-    `- **Equipment:** ${state.profile.equipmentAvailable.join(', ') || 'floor'}`,
-    '',
-    '## 6-Phase Roadmap',
-  ];
-
-  for (const phase of program.phases) {
-    lines.push(
-      `### ${phase.title} (W${phase.weekStart}–W${phase.weekEnd})`,
-      `_${phase.subtitle}_`,
-      '',
-      phase.focusSummary
-    );
-    if (phase.graduationGates.length > 0) {
-      lines.push('', '**Graduation Gates:**');
-      for (const gate of phase.graduationGates) {
-        const checked = state.gateChecks?.[gate.id] || gate.met ? '[x]' : '[ ]';
-        lines.push(`- ${checked} ${gate.criterion}`);
-      }
-    }
-    lines.push('');
-  }
-
-  const currentWeekPlan =
-    program.weeks.find((w) => w.weekNumber === state.currentWeek) ??
-    program.weeks[0];
-  if (currentWeekPlan) {
-    lines.push(
-      `## Current Week — ${currentWeekPlan.label}`,
-      `${currentWeekPlan.waveTitle}${currentWeekPlan.intensityNote ? ` · ${currentWeekPlan.intensityNote}` : ''}`,
-      ''
-    );
-
-    const dayOrder: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
-    for (const dayIndex of dayOrder) {
-      const day = currentWeekPlan.days[dayIndex];
-      if (!day) continue;
-      lines.push(
-        `### ${DAY_NAMES_SHORT[dayIndex]} · ${day.title} (${day.estimatedMinutes}m)`
-      );
-      if (day.prescriptions.length === 0) {
-        lines.push('- Rest / recovery');
-      } else {
-        for (const rx of day.prescriptions) {
-          lines.push(
-            `- **${rx.blockLabel} ${rx.name}** — ${rx.setsReps} | ${rx.tempoOrHold} | ${rx.intensity} | ${rx.restCue}`
-          );
-        }
-      }
-      lines.push('');
-    }
-  }
-
-  return lines.join('\n').trimEnd();
 }
 
 /**
@@ -1103,13 +922,9 @@ export function resetState(): PersistedState {
 }
 
 /**
- * Triggers a browser text download safely (no-op in non-DOM environments).
+ * Triggers a browser JSON download safely (no-op in non-DOM environments).
  */
-export function downloadTextFile(
-  filename: string,
-  content: string,
-  mimeType: string
-): void {
+export function downloadJsonFile(filename: string, content: string): void {
   if (
     typeof document === 'undefined' ||
     typeof Blob === 'undefined' ||
@@ -1119,7 +934,7 @@ export function downloadTextFile(
     return;
   }
 
-  const blob = new Blob([content], { type: mimeType });
+  const blob = new Blob([content], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -1129,11 +944,4 @@ export function downloadTextFile(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-/**
- * Triggers a browser JSON download safely (no-op in non-DOM environments).
- */
-export function downloadJsonFile(filename: string, content: string): void {
-  downloadTextFile(filename, content, 'application/json');
 }

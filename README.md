@@ -1,20 +1,19 @@
-# Calisthenics OS — SA/BA Planner & GtG PWA
+# Calisthenics OS — Active Programming Engine PWA
 
-Offline-first, Android mobile-first Progressive Web App (PWA) for structured 24-week Straight-Arm / Bent-Arm (SA/BA) calisthenics skill acquisition, daily Grease the Groove (GtG) training, Prilepin isometric dosing, 3:1 wave progression, and decoupled football conditioning.
+Local-first, Android mobile-first Progressive Web App (PWA) for prescriptive Straight-Arm / Bent-Arm (SA/BA) calisthenics skill programming, bottleneck-driven exercise selection, explicit micro-step bridges, daily Grease the Groove (GtG) priming, and football conditioning integration.
 
 ## Highlights
-- **Zero timers / zero audio / zero Wake Lock** — static rest cues (`Pair w/ A2 · 90s alt`, `Rest 3m`), superset `UP NEXT` auto-highlighting, and light touch haptic (`tickHaptic(12)`).
-- **4-Tab Architecture:** `Workout` | `GtG` | `Program` | `Evaluate` (with Football lower-body modules, Equipment Profile, Weekly Split, and Interference Engine inside `Program`; Skill Radar, 12-Week Consistency Heatmap, Prilepin Reference, and JSON Backup inside `Evaluate`).
-- **112 Verified Exercises / 224 Biomechanical SVG Frames:** `band`, `rings`, `weightBelt`, `foot`, `comPlumb`, micro-annotations, interactive `Dual` / `Animate` pose lerp toggle, 99 lateral equipment swaps, searchable Library sheet, and sticky set-logging modal footer.
-- **Native Document Scrolling & Resilience:** `min-h-[100dvh]`, `overflow-x: clip`, `pb-28` main padding, dual `html`/`body` modal scroll lock with focus traps, React `ErrorBoundary` with backup recovery, `beforeinstallprompt` Install pill, and Workbox `navigateFallbackDenylist`.
-- **Elite Methodology Engine:** Prilepin sub-failure dosing (`W3 <= 82%` peak safety), explicit 3:1 weekly wave overload, Block C weak-link tension carryover, dynamic intensity scaling (`100%`, `85%`, `C-Safe`), auto-graduation (`graduateSkill`), GtG deload/match tapering, and cross-week safe logging with Undo toasts.
+- **Zero timers / zero audio / zero Wake Lock** — static rest cues (`Pair w/ A2 · 90s alt`, `Rest 3m`, `Space sets ≥ 45–60 min apart`) + light touch haptic (`tickHaptic(12)`).
+- **Zero tracking clutter** — lightweight `44×44px` set-completion bubbles on `Today` and current rung / micro-step / bottleneck calibration inside `Blueprint` / `Diagnose`.
+- **4-Tab Architecture:** `Today` | `GtG` | `Blueprint` (`Skill GPS | Split & Football | Goals & Equipment`) | `Diagnose` (Skill Tree, Bottleneck Calibration, Prilepin Reference, JSON Backup).
+- **Bottleneck Diagnostic Engine (`src/engine/bottleneckEngine.ts`):** 13 limiters across all 5 flagship skills (`hspu`, `press_hs`, `front_lever`, `planche`, `muscle_up`) actively rewiring Block B, Block C, rest-period mobility, and GtG hints.
+- **112 Verified Exercises / 224 Biomechanical SVG Frames:** `Dual | Start | Peak` toggle, default-off `Guides`, `defaultRole`/`stopRule`/`unlockRule`/`microSteps`, `Rings` off by default, and equipment-filtered lateral swaps.
+- **Native Document Scrolling & Offline PWA:** `min-h-[100dvh]`, `overflow-x: clip`, `pb-28`, reference-counted `useBodyScrollLock`, `ErrorBoundary`, `localStorage` (`calisthenics_os_v1`) + JSON backup/restore.
 
-## Tech Stack & Performance
-- **React 19 + TypeScript (strict) + Vite 6** (`React.lazy` code-splitting; `index.js` ~175 kB / 49 kB gzip)
-- **Tailwind CSS v4** (`@tailwindcss/vite` + `@theme` OLED dark tokens, WCAG AA contrast)
-- **vite-plugin-pwa** (`autoUpdate`, standalone dark manifest, Workbox offline caching)
-- **Local-first persistence** (`localStorage` key `calisthenics_os_v1` + hardened schema migrations & JSON backup/restore)
-- **Vitest** (80/80 tests across 6 suites)
+## Tech Stack
+- **React 19 + TypeScript (strict) + Vite 6 + Tailwind CSS v4**
+- **vite-plugin-pwa** (`autoUpdate`, standalone OLED dark manifest, Workbox offline caching)
+- **Vitest** (7/7 suites, 98/98 tests)
 
 ## Scripts
 ```bash

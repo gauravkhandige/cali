@@ -100,6 +100,9 @@ function assertZeroVagueness(rx: ExercisePrescription, ctx: string): void {
   expect(rx.restCue.trim().length, `${ctx}.restCue`).toBeGreaterThan(0);
   expect(rx.keyCue.trim().length, `${ctx}.keyCue`).toBeGreaterThan(0);
   expect(rx.progressionTrigger.trim().length, `${ctx}.progressionTrigger`).toBeGreaterThan(0);
+  expect(rx.role.trim().length, `${ctx}.role`).toBeGreaterThan(0);
+  expect(rx.stopRule.trim().length, `${ctx}.stopRule`).toBeGreaterThan(0);
+  expect(rx.unlockRule.trim().length, `${ctx}.unlockRule`).toBeGreaterThan(0);
   expect('restSec' in rx, `${ctx} must not have restSec`).toBe(false);
 }
 
@@ -244,6 +247,10 @@ describe('programCompiler', () => {
         for (const week of program.weeks) {
           for (const dayIndex of ALL_DAYS) {
             const day = week.days[dayIndex];
+            expect(
+              day.sessionIntent.trim().length,
+              `${goal}/${mode}/w${week.weekNumber}/d${dayIndex}.sessionIntent`
+            ).toBeGreaterThan(0);
             for (const rx of day.warmup ?? []) {
               assertZeroVagueness(rx, `${goal}/${mode}/w${week.weekNumber}/d${dayIndex}/wu/${rx.id}`);
             }
@@ -374,9 +381,10 @@ describe('programCompiler', () => {
       const advSaBIds = advancedProgram.weeks[0].days[3].prescriptions.map((p) => p.exerciseId);
 
       expect(advSaAIds).not.toEqual(defaultSaAIds);
-      expect(advSaAIds).toContain('press_wall_straddle_press');
+      expect(advSaAIds[0]).toBe('press_wall_straddle_press');
       expect(advSaBIds).toContain('press_box_straddle_press');
-      expect(advSaAIds).not.toContain('press_ctw_straddle_neg');
+      // B1 intentionally retains bottleneck drill for default hip_flexor_compression limiter
+      expect(advSaAIds[2]).toBe('press_ctw_straddle_neg');
       expect(advSaBIds).not.toContain('press_wall_tiptoe_float');
     });
 
@@ -398,8 +406,9 @@ describe('programCompiler', () => {
       );
 
       expect(baseHspu.weeks[0].days[1].prescriptions[0].exerciseId).toBe('hspu_parallette_box_pike');
-      expect(baseHspu.weeks[0].days[1].prescriptions[2].exerciseId).toBe('hspu_pike_elevated');
-      expect(advHspu.weeks[0].days[1].prescriptions[2].exerciseId).toBe('hspu_wall_deficit');
+      expect(baseHspu.weeks[0].days[1].prescriptions[2].exerciseId).toBe('hspu_wall_partial');
+      expect(baseHspu.weeks[0].days[4].prescriptions[0].exerciseId).toBe('hspu_pike_floor');
+      expect(advHspu.weeks[0].days[4].prescriptions[0].exerciseId).toBe('hspu_wall_full');
 
       const baseFl = compileProgram(makeProfile({ primaryGoal: 'front_lever' }));
       const advFl = compileProgram(
@@ -646,6 +655,35 @@ describe('programCompiler', () => {
       expect(floorSaIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
       expect(floorBaIds).toEqual(['wu_wrist_prep', 'scapula_pushup', 'mob_pancake_stretch']);
       expect(floorDeloadIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
+    });
+
+    it('wires microStepIndex onto compiled skill prescription microStepLabel fields', () => {
+      const hspuProfile = makeProfile({ primaryGoal: 'hspu' });
+      const baseHspuProg = compileProgram(hspuProfile);
+      const steppedHspuProg = compileProgram(hspuProfile, undefined, undefined, {
+        microStepIndex: { hspu_r3: 2 },
+      });
+
+      const baseHspu = baseHspuProg.weeks[0].days[1].prescriptions.find((r) => r.skillId === 'hspu' && r.rung === 3);
+      const steppedHspu = steppedHspuProg.weeks[0].days[1].prescriptions.find(
+        (r) => r.skillId === 'hspu' && r.rung === 3
+      );
+      expect(baseHspu?.microStepLabel).toBeTruthy();
+      expect(steppedHspu?.microStepLabel).toBeTruthy();
+      expect(steppedHspu?.microStepLabel).not.toBe(baseHspu?.microStepLabel);
+
+      const flProfile = makeProfile({ primaryGoal: 'front_lever' });
+      const baseFlProg = compileProgram(flProfile);
+      const steppedFlProg = compileProgram(flProfile, undefined, undefined, {
+        microStepIndex: { front_lever_r2: 2 },
+      });
+      const baseFl = baseFlProg.weeks[0].days[0].prescriptions.find((r) => r.skillId === 'front_lever' && r.rung === 2);
+      const steppedFl = steppedFlProg.weeks[0].days[0].prescriptions.find(
+        (r) => r.skillId === 'front_lever' && r.rung === 2
+      );
+      expect(baseFl?.microStepLabel).toBeTruthy();
+      expect(steppedFl?.microStepLabel).toBeTruthy();
+      expect(steppedFl?.microStepLabel).not.toBe(baseFl?.microStepLabel);
     });
   });
 });

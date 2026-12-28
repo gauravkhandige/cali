@@ -23,11 +23,35 @@ export type IntensityMode = 'full' | 'moderate' | 'cervical_safe';
 
 export type DayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-export type TabId = 'workout' | 'gtg' | 'program' | 'evaluate';
+export type TabId = 'today' | 'gtg' | 'blueprint' | 'diagnose';
 
-export type SessionFeel = 'crisp' | 'solid' | 'grind';
+export type BottleneckId =
+  | 'bottom_sticking_point'
+  | 'overhead_pressing_force'
+  | 'freestanding_balance'
+  | 'hip_flexor_compression'
+  | 'shoulder_protraction_lean'
+  | 'handstand_line_stability'
+  | 'scapular_depression_lockout'
+  | 'dynamic_pulling_force'
+  | 'midline_pelvic_tension'
+  | 'sa_lean_tendon_tolerance'
+  | 'ba_pushing_carryover'
+  | 'explosive_high_pull'
+  | 'false_grip_transition';
 
-export type SessionFeedback = 'too_easy' | 'dialed_in' | 'too_hard' | 'tight';
+export interface BottleneckOption {
+  id: BottleneckId;
+  skillId: PrimaryGoalId;
+  label: string;
+  shortLabel: string;
+  summary: string;
+  blockBFocus: string;
+  blockCFocus: string;
+  mobilityFocus: string;
+}
+
+export type CoachCheckIn = 'clean' | 'form_broke' | 'stuck_limiter' | 'tight';
 
 export type BandLevel = 'heavy' | 'medium' | 'light' | 'none';
 
@@ -143,6 +167,10 @@ export interface ExerciseDef {
   defaultCue: string;
   keyCue: string;
   progressionTrigger: string;
+  defaultRole: string;
+  stopRule: string;
+  unlockRule: string;
+  microSteps?: string[];
   defaultTempoOrHold: string;
   defaultIntensity: string;
   methodologyTag?: string;
@@ -175,6 +203,7 @@ export interface SkillLadderRung {
   targetReps?: number;
   minSets?: number;
   prerequisites?: string;
+  microSteps: string[];
 }
 
 export interface SkillLadder {
@@ -227,10 +256,6 @@ export interface SkillEvaluation {
   readyToGraduate?: boolean;
   bandLevel?: BandLevel;
   evaluatedAt: string;
-  notes?: string;
-  dateUnlocked?: string;
-  wristComfort?: number;
-  hsWobble?: 'low' | 'med' | 'high';
 }
 
 export interface AthleteProfile {
@@ -239,6 +264,7 @@ export interface AthleteProfile {
   primaryGoal: PrimaryGoalId;
   secondaryGoal?: PrimaryGoalId | null;
   intensityMode: IntensityMode;
+  bottlenecks?: Partial<Record<PrimaryGoalId, BottleneckId>>;
   equipmentAvailable: EquipmentTag[];
   benchmarks: AthleteBenchmarks;
   evaluations: Partial<Record<SkillId, SkillEvaluation>>;
@@ -261,6 +287,10 @@ export interface ExercisePrescription {
   restCue: string;
   keyCue: string;
   progressionTrigger: string;
+  role: string;
+  stopRule: string;
+  unlockRule: string;
+  microStepLabel?: string;
   isIsometric: boolean;
   targetHoldSec?: number;
   targetReps?: number;
@@ -286,6 +316,7 @@ export interface WorkoutDayPlan {
   dayIndex: DayIndex;
   slotType: DaySlotType;
   title: string;
+  sessionIntent: string;
   subtitle?: string;
   accent: 'sa' | 'ba' | 'football' | 'gtg' | 'deload' | 'muted';
   estimatedMinutes: number;
@@ -385,12 +416,8 @@ export interface DayWorkoutLog {
   slotType: DaySlotType;
   completed: boolean;
   sets: Record<string, SetLogEntry[]>;
-  notes?: string;
   weekNumber?: number;
   phaseNumber?: number;
-  sessionFeel?: SessionFeel;
-  sessionFeedback?: SessionFeedback;
-  completedAtMs?: number;
   updatedAtMs: number;
 }
 
@@ -413,9 +440,10 @@ export interface PersistedState {
   physioChecks?: Record<string, Record<string, boolean>>;
   gtgFullOverrideDates?: string[];
   ignoredInterferenceIds?: string[];
-  evaluationHistory?: SkillPrEntry[];
   pinnedExerciseIds?: string[];
   tempDayOverrides?: Record<string, DaySlotType>;
+  microStepIndex?: Partial<Record<string, number>>;
+  coachCheckIns?: Record<string, CoachCheckIn>;
   lastExportedAt?: string;
   updatedAt: string;
 }
@@ -467,15 +495,6 @@ export interface WeeklyLoadMap {
   days: Record<DayIndex, { sa: number; ba: number; football: number; physio: number }>;
 }
 
-export interface HeatmapDay {
-  dateKey: string;
-  count: number;
-  level: 0 | 1 | 2 | 3 | 4;
-  isToday: boolean;
-  hasWorkout: boolean;
-  hasGtg: boolean;
-}
-
 export interface WavePoint {
   weekNumber: number;
   phaseNumber: number;
@@ -491,13 +510,6 @@ export interface SkillPrereqChip {
   met: boolean;
   detail: string;
 }
-
-export type CoachingStatus =
-  | 'progressing'
-  | 'stalled'
-  | 'fatigued'
-  | 'ready'
-  | 'baseline';
 
 export type CuratedTrackId =
   | 'hspu_press'
@@ -519,29 +531,10 @@ export interface CuratedTrack {
   scheduleOverride?: Partial<Record<DayIndex, DaySlotType>>;
 }
 
-export interface SkillPrEntry {
-  id: string;
-  skillId: SkillId;
-  rung: number;
-  maxHoldSec?: number;
-  maxReps?: number;
-  dateKey: string;
-  isPR: boolean;
-}
-
 export interface BackupPreview {
   schemaVersion: number;
   skillsEvaluated: number;
   workoutLogs: number;
   gtgEntries: number;
-  prEntries: number;
   updatedAt: string;
-}
-
-export interface ClimbPoint {
-  dateKey: string;
-  skillId: SkillId;
-  rung: number;
-  met: boolean;
-  label: string;
 }
