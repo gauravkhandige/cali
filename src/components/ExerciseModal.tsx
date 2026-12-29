@@ -20,6 +20,12 @@ import type {
   ExerciseDef,
   ExercisePrescription,
 } from '../types/training';
+import {
+  formatPlainEffort,
+  formatPlainRest,
+  formatPlainTempo,
+  formatPlainText,
+} from '../utils/plainEnglish';
 import { ExerciseDiagram, type DiagramAccent } from './ExerciseDiagram';
 
 export interface ExerciseLadderInfo {
@@ -65,17 +71,17 @@ export interface ExerciseModalProps {
 }
 
 const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
-  sa_push: 'SA Push',
-  sa_pull: 'SA Pull',
-  sa_skill: 'SA Skill',
-  ba_push: 'BA Push',
-  ba_pull: 'BA Pull',
-  ba_legs: 'BA Legs',
+  sa_push: 'Straight-Arm Push',
+  sa_pull: 'Straight-Arm Pull',
+  sa_skill: 'Straight-Arm Skill',
+  ba_push: 'Bent-Arm Push',
+  ba_pull: 'Bent-Arm Pull',
+  ba_legs: 'Legs & Strength',
   core: 'Core',
   mobility: 'Mobility',
   prehab: 'Prehab',
   football: 'Football',
-  gtg: 'GtG',
+  gtg: 'Daily Practice (GtG)',
 };
 
 const EQUIPMENT_LABELS: Record<EquipmentTag, string> = {
@@ -241,10 +247,10 @@ export function ExerciseModal({
     exercise.youtubeQuery
   )}`;
 
-  const keyCueText = prescription?.keyCue ?? exercise.keyCue;
-  const roleText = prescription?.role ?? exercise.defaultRole;
-  const stopRuleText = prescription?.stopRule ?? exercise.stopRule;
-  const unlockRuleText = prescription?.unlockRule ?? exercise.unlockRule;
+  const keyCueText = formatPlainText(prescription?.keyCue ?? exercise.keyCue);
+  const roleText = formatPlainText(prescription?.role ?? exercise.defaultRole);
+  const stopRuleText = formatPlainText(prescription?.stopRule ?? exercise.stopRule);
+  const unlockRuleText = formatPlainText(prescription?.unlockRule ?? exercise.unlockRule);
   const bandText = prescription?.bandAssistance ?? exercise.bandHint;
   const hasNeckSection = Boolean(exercise.neckSafetyCue || onSwapCervicalSafe);
   const showSwapScope = Boolean(
@@ -365,7 +371,7 @@ export function ExerciseModal({
                 </span>
               )}
               <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                {isIso ? 'Isometric' : 'Dynamic'}
+                {isIso ? 'Hold' : 'Reps'}
               </span>
               {exercise.equipment.map((eq) => (
                 <span
@@ -405,47 +411,47 @@ export function ExerciseModal({
                 <span
                   className={`mr-1.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
                 >
-                  Role:
+                  Why:
                 </span>
                 <span>{roleText}</span>
               </div>
             )}
           </div>
 
-          {/* Interactive 2-frame / animated biomechanical diagram */}
+          {/* Interactive 2-frame biomechanical diagram */}
           <ExerciseDiagram spec={exercise.diagram} accent={resolvedAccent} interactive />
 
           {/* High-contrast 4-field prescription grid */}
           {prescription ? (
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
-              <SpecCell label="Sets / Target" value={prescription.setsReps} emphasize />
-              <SpecCell label="Tempo / Hold" value={prescription.tempoOrHold} />
-              <SpecCell label="Intensity" value={prescription.intensity} />
-              <SpecCell label="Rest Cue" value={prescription.restCue} />
+              <SpecCell label="Sets & Reps" value={prescription.setsReps} emphasize />
+              <SpecCell label="Tempo / Hold" value={formatPlainTempo(prescription.tempoOrHold)} />
+              <SpecCell label="Effort" value={formatPlainEffort(prescription.intensity)} />
+              <SpecCell label="Rest" value={formatPlainRest(prescription.restCue)} />
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
-              <SpecCell label="Tempo / Hold" value={exercise.defaultTempoOrHold} emphasize />
-              <SpecCell label="Intensity" value={exercise.defaultIntensity} />
+              <SpecCell label="Tempo / Hold" value={formatPlainTempo(exercise.defaultTempoOrHold)} emphasize />
+              <SpecCell label="Effort" value={formatPlainEffort(exercise.defaultIntensity)} />
             </div>
           )}
 
           {bandText && (
             <div className="rounded-xl border border-border-dim bg-canvas/70 px-3 py-2 text-xs text-ink-muted">
               <span className="mr-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                Band Progression:
+                Band Step:
               </span>
-              <span className="text-ink">{bandText}</span>
+              <span className="text-ink">{formatPlainText(bandText)}</span>
             </div>
           )}
 
-          {/* Key Cue + Stop Rule + Unlock Next Step */}
+          {/* Key Cue + Stop if + To level up */}
           <section className="space-y-2.5 rounded-xl border border-border-dim bg-canvas/80 p-3">
             <div>
               <div
                 className={`mb-0.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
               >
-                Key Cue
+                Main Cue
               </div>
               <p className="text-[13px] font-semibold leading-snug text-ink">{keyCueText}</p>
             </div>
@@ -454,7 +460,7 @@ export function ExerciseModal({
               <div className="border-t border-border-dim pt-2">
                 <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-deload">
                   <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-                  <span>Stop Rule</span>
+                  <span>Stop if</span>
                 </div>
                 <p className="text-[12.5px] leading-snug text-ink-muted">{stopRuleText}</p>
               </div>
@@ -465,7 +471,7 @@ export function ExerciseModal({
                 <div>
                   <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-done">
                     <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
-                    <span>Unlock Next Step</span>
+                    <span>To level up</span>
                   </div>
                   {unlockRuleText && (
                     <p className="text-[12.5px] leading-snug text-ink-muted">
@@ -477,8 +483,8 @@ export function ExerciseModal({
                 {activeStepLabel && (
                   <div className="rounded-lg border border-done/25 bg-done/8 px-2.5 py-1.5 font-mono text-xs font-semibold leading-snug text-ink">
                     {microStepInfo && microStepInfo.total > 0
-                      ? `Step ${stepNumber}/${microStepInfo.total} · ${activeStepLabel}`
-                      : activeStepLabel}
+                      ? `Step ${stepNumber}/${microStepInfo.total} · ${formatPlainText(activeStepLabel)}`
+                      : formatPlainText(activeStepLabel)}
                   </div>
                 )}
 

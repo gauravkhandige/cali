@@ -905,15 +905,25 @@ function resolveMicroStepLabel(
   if (explicit && explicit.trim().length > 0 && finalExerciseId === originalExerciseId) {
     return explicit;
   }
-  if (finalExerciseId === originalExerciseId && skillId !== undefined && rung !== undefined) {
-    const steps = getLadderRung(skillId, clamp(Math.round(rung), 0, 7))?.microSteps;
+  const effectiveDef = EXERCISE_DB[finalExerciseId];
+  const resolvedSkillId =
+    finalExerciseId === originalExerciseId ? skillId : effectiveDef?.skillId;
+  const resolvedRung =
+    finalExerciseId === originalExerciseId ? rung : effectiveDef?.rung;
+
+  if (resolvedSkillId !== undefined && resolvedRung !== undefined) {
+    const steps = getLadderRung(
+      resolvedSkillId,
+      clamp(Math.round(resolvedRung), 0, 7)
+    )?.microSteps;
     if (steps && steps.length > 0) {
-      const rawIdx = microStepIndex?.[formatMicroStepKey(skillId, rung)] ?? 0;
+      const rawIdx =
+        microStepIndex?.[formatMicroStepKey(resolvedSkillId, resolvedRung)] ?? 0;
       const idx = clamp(Number.isFinite(rawIdx) ? Math.round(rawIdx) : 0, 0, steps.length - 1);
       return `Step ${idx + 1}/${steps.length} · ${steps[idx]}`;
     }
   }
-  const defSteps = EXERCISE_DB[finalExerciseId]?.microSteps;
+  const defSteps = effectiveDef?.microSteps;
   if (defSteps && defSteps.length > 0) {
     return `Step 1/${defSteps.length} · ${defSteps[0]}`;
   }
@@ -958,7 +968,10 @@ function finalizePrescription(
 
   // Override precedence: exact week override > phase/slot override > compiled default
   const overrideCandidate = exerciseOverrides?.[id] ?? slotOverrides?.[slotKey];
-  if (overrideCandidate && EXERCISE_DB[overrideCandidate]) {
+  const wasManuallyOverridden = Boolean(
+    overrideCandidate && EXERCISE_DB[overrideCandidate]
+  );
+  if (wasManuallyOverridden && overrideCandidate) {
     finalExerciseId = overrideCandidate;
   }
 
@@ -971,6 +984,7 @@ function finalizePrescription(
 
   const exerciseDef = EXERCISE_DB[finalExerciseId];
   const isIsometric = exerciseDef ? exerciseDef.isIsometric : spec.isIsometric;
+  const sameExercise = finalExerciseId === spec.exerciseId;
 
   let holdSec = isIsometric ? spec.targetHoldSec ?? 12 : undefined;
   let reps = !isIsometric ? spec.targetReps ?? 8 : undefined;
@@ -1004,21 +1018,65 @@ function finalizePrescription(
     holdSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
   }
 
-  const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, spec.suffix);
+  // Keep hold/rep dosing biomechanically accurate when swapping onto a different movement mode
+  if (!sameExercise && !swappedForCervical) {
+    const swappedSkill = exerciseDef?.skillId;
+    const swappedRung = exerciseDef?.rung;
+    const rungData =
+      swappedSkill !== undefined && swappedRung !== undefined
+        ? getLadderRung(swappedSkill, swappedRung)
+        : undefined;
+
+    if (isIsometric && !spec.isIsometric) {
+      const targetMax =
+        swappedSkill !== undefined && swappedRung !== undefined
+          ? getCalibratedMaxHold(profile, swappedSkill, swappedRung)
+          : rungData?.targetHoldSec ?? 12;
+      const baseHold = Math.max(4, calculatePrilepin(targetMax, true, 'strength').perSetTarget);
+      holdSec =
+        waveStage === 'peak'
+          ? Math.min(Math.max(baseHold, Math.floor(targetMax * 0.82)), baseHold + 1)
+          : waveStage === 'volume'
+            ? baseHold + 1
+            : baseHold;
+      reps = undefined;
+    } else if (!isIsometric && spec.isIsometric) {
+      const baseReps = Math.max(
+        1,
+        Math.min(
+          rungData?.targetReps ?? 6,
+          swappedSkill !== undefined && swappedRung !== undefined
+            ? calculatePrilepin(
+                getCalibratedMaxReps(profile, swappedSkill, swappedRung),
+                false,
+                'strength'
+              ).perSetTarget
+            : 5
+        )
+      );
+      reps =
+        waveStage === 'peak' ? baseReps + 2 : waveStage === 'volume' ? baseReps + 1 : baseReps;
+      holdSec = undefined;
+    }
+  }
+
+  const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, sameExercise ? spec.suffix : undefined);
   const name = resolveExerciseName(finalExerciseId);
   const restCue = spec.restCue ?? restCueForBlock(spec.blockLabel, spec.pairGroup);
   const keyCue = resolveKeyCue(
     finalExerciseId,
-    finalExerciseId === spec.exerciseId ? spec.keyCue : undefined
+    sameExercise ? spec.keyCue : undefined
   );
   const progressionTrigger = isDeload
     ? 'Deload check: crisp pain-free form → attempt Phase Gate test.'
     : resolveProgressionTrigger(
         finalExerciseId,
-        finalExerciseId === spec.exerciseId ? spec.progressionTrigger : undefined
+        sameExercise ? spec.progressionTrigger : undefined
       );
 
-  const sameExercise = finalExerciseId === spec.exerciseId;
+  const tempoOrHold = sameExercise
+    ? spec.tempoOrHold
+    : exerciseDef?.defaultTempoOrHold ?? (isIsometric ? '0° Lock · Static' : 'Tempo 3-1-X');
   const role =
     (sameExercise && spec.role?.trim()) ||
     exerciseDef?.defaultRole ||
@@ -1053,7 +1111,7 @@ function finalizePrescription(
     name,
     sets,
     setsReps,
-    tempoOrHold: spec.tempoOrHold,
+    tempoOrHold,
     intensity: spec.intensity,
     restCue,
     keyCue,
@@ -1070,7 +1128,7 @@ function finalizePrescription(
     restMobilityExerciseId: safeMobility.restMobilityExerciseId,
     skillId: sameExercise ? spec.skillId : exerciseDef?.skillId,
     rung: sameExercise ? spec.rung : exerciseDef?.rung,
-    bandAssistance: spec.bandAssistance,
+    bandAssistance: sameExercise ? spec.bandAssistance : exerciseDef?.bandHint,
   };
 }
 

@@ -5,13 +5,15 @@ import {
   ArrowLeftRight,
   ArrowRight,
   BookOpen,
+  CalendarDays,
   CalendarPlus,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Compass,
   Crosshair,
+  Dumbbell,
+  Home,
   Info,
   Milestone,
   RotateCcw,
@@ -32,6 +34,7 @@ import type {
   CuratedTrackId,
   DayIndex,
   DaySlotType,
+  EquipmentProfileMode,
   EquipmentTag,
   ExercisePrescription,
   FootballTemplate,
@@ -42,6 +45,15 @@ import type {
 } from '../types/training';
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
 import { tickHaptic } from '../utils/haptics';
+import {
+  formatPlainEffort,
+  formatPlainRest,
+  formatPlainTempo,
+  formatPlainText,
+  getPlainGtgDayLabel,
+  getPlainSessionTitle,
+  getPlainWaveLabel,
+} from '../utils/plainEnglish';
 
 export interface NextCycleRecommendation {
   title: string;
@@ -50,9 +62,10 @@ export interface NextCycleRecommendation {
   suggestedPrimaryGoal: PrimaryGoalId;
 }
 
-export interface BlueprintViewProps {
+export interface PlanViewProps {
   program: CompiledProgram;
   profile: AthleteProfile;
+  equipmentProfileMode: EquipmentProfileMode;
   currentWeek: number;
   todayIndex: DayIndex;
   schedule: Record<DayIndex, DaySlotType>;
@@ -61,10 +74,11 @@ export interface BlueprintViewProps {
   ignoredInterferenceIds: string[];
   libraryCount: number;
   nextCycleRecommendation?: NextCycleRecommendation;
+  onSetEquipmentProfileMode: (mode: EquipmentProfileMode) => void;
   onApplyCuratedTrack: (track: CuratedTrack) => void;
   onSelectWeek: (weekNumber: number) => void;
   onOpenWeekInToday: (weekNumber: number) => void;
-  onJumpToDiagnose: (skillId: SkillId) => void;
+  onJumpToSkillMap: (skillId: SkillId) => void;
   onChangePrimaryGoal: (goal: PrimaryGoalId) => void;
   onChangeSecondaryGoal: (goal: PrimaryGoalId | undefined) => void;
   onChangeSkillRole: (skillId: SkillId, role: GoalRole) => void;
@@ -87,12 +101,12 @@ export interface BlueprintViewProps {
   ) => void;
 }
 
-type BlueprintSubTab = 'gps' | 'split' | 'goals';
+type PlanSubTab = 'schedule' | 'roadmap' | 'goals';
 
-const SUB_TABS: Array<{ id: BlueprintSubTab; label: string }> = [
-  { id: 'gps', label: 'Skill GPS' },
-  { id: 'split', label: 'Split & Football' },
-  { id: 'goals', label: 'Goals & Equipment' },
+const SUB_TABS: Array<{ id: PlanSubTab; label: string }> = [
+  { id: 'schedule', label: 'Weekly Schedule' },
+  { id: 'roadmap', label: '24-Week Roadmap' },
+  { id: 'goals', label: 'Goals & Setup' },
 ];
 
 const PRIMARY_GOALS: Array<{ id: PrimaryGoalId; label: string }> = [
@@ -123,34 +137,34 @@ const EQUIPMENT_TOGGLES: Array<{ tag: EquipmentTag; label: string }> = [
 const DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
 const SLOT_OPTIONS: Array<{ value: DaySlotType; label: string }> = [
-  { value: 'sa_a', label: 'SA-A' },
-  { value: 'ba_a', label: 'BA-A' },
-  { value: 'sa_b', label: 'SA-B' },
-  { value: 'ba_b', label: 'BA-B' },
-  { value: 'football_match', label: 'Football Match' },
-  { value: 'football_a', label: 'Football Gym A (45m)' },
-  { value: 'football_b', label: 'Football Gym B (25m)' },
-  { value: 'rest', label: 'Rest' },
+  { value: 'sa_a', label: 'Straight-Arm Skills A' },
+  { value: 'ba_a', label: 'Bent-Arm Strength A' },
+  { value: 'sa_b', label: 'Straight-Arm Skills B' },
+  { value: 'ba_b', label: 'Bent-Arm Strength B' },
+  { value: 'football_match', label: 'Football Match Day' },
+  { value: 'football_a', label: 'Football Power (45m)' },
+  { value: 'football_b', label: 'Express Leg Rehab (25m)' },
+  { value: 'rest', label: 'Rest & Recovery' },
 ];
 
 type WaveCompareTab = 'sa_a' | 'ba_a' | 'sa_b' | 'ba_b' | 'c_block';
 
 const WAVE_COMPARE_TABS: Array<{ id: WaveCompareTab; label: string }> = [
-  { id: 'sa_a', label: 'SA-A' },
-  { id: 'ba_a', label: 'BA-A' },
-  { id: 'sa_b', label: 'SA-B' },
-  { id: 'ba_b', label: 'BA-B' },
-  { id: 'c_block', label: 'C-Block' },
+  { id: 'sa_a', label: 'Holds A' },
+  { id: 'ba_a', label: 'Str A' },
+  { id: 'sa_b', label: 'Holds B' },
+  { id: 'ba_b', label: 'Str B' },
+  { id: 'c_block', label: 'Block C' },
 ];
 
 const WAVE_STYLE: Record<
   'accumulation' | 'volume' | 'peak' | 'deload',
-  { short: string; badgeClass: string }
+  { badgeClass: string }
 > = {
-  accumulation: { short: 'Base', badgeClass: 'border-sa/40 bg-sa/12 text-sa' },
-  volume: { short: 'Vol', badgeClass: 'border-ba/45 bg-ba/12 text-ba' },
-  peak: { short: 'Peak', badgeClass: 'border-gtg/45 bg-gtg/15 text-gtg' },
-  deload: { short: 'Deload', badgeClass: 'border-deload/50 bg-deload/15 text-deload' },
+  accumulation: { badgeClass: 'border-sa/40 bg-sa/12 text-sa' },
+  volume: { badgeClass: 'border-ba/45 bg-ba/12 text-ba' },
+  peak: { badgeClass: 'border-gtg/45 bg-gtg/15 text-gtg' },
+  deload: { badgeClass: 'border-deload/50 bg-deload/15 text-deload' },
 };
 
 function isCuratedTrackActive(
@@ -176,9 +190,19 @@ function isCuratedTrackActive(
   );
 }
 
-export function BlueprintView({
+function getSlotDotClass(slot: DaySlotType): string {
+  if (slot === 'sa_a' || slot === 'sa_b') return 'bg-sa';
+  if (slot === 'ba_a' || slot === 'ba_b') return 'bg-ba';
+  if (slot === 'football_match' || slot === 'football_a' || slot === 'football_b') {
+    return 'bg-football';
+  }
+  return 'bg-ink-dim';
+}
+
+export function PlanView({
   program,
   profile,
+  equipmentProfileMode,
   currentWeek,
   todayIndex,
   schedule,
@@ -187,10 +211,11 @@ export function BlueprintView({
   ignoredInterferenceIds,
   libraryCount,
   nextCycleRecommendation,
+  onSetEquipmentProfileMode,
   onApplyCuratedTrack,
   onSelectWeek,
   onOpenWeekInToday,
-  onJumpToDiagnose,
+  onJumpToSkillMap,
   onChangePrimaryGoal,
   onChangeSecondaryGoal,
   onChangeSkillRole,
@@ -206,9 +231,9 @@ export function BlueprintView({
   onInjectFootball,
   onOpenLibrary,
   onOpenExercise,
-}: BlueprintViewProps) {
+}: PlanViewProps) {
   const activePhaseNum = Math.ceil(currentWeek / 4);
-  const [subTab, setSubTab] = useState<BlueprintSubTab>('gps');
+  const [subTab, setSubTab] = useState<PlanSubTab>('schedule');
   const [expandedPhase, setExpandedPhase] = useState<number>(activePhaseNum);
   const [waveTab, setWaveTab] = useState<WaveCompareTab>('sa_a');
   const [cycleRecOpen, setCycleRecOpen] = useState(false);
@@ -256,18 +281,18 @@ export function BlueprintView({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-football">
-              <Compass className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-              <span>24-Week Skill GPS</span>
+              <CalendarDays className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+              <span>Week &amp; 24-Week Plan</span>
             </div>
             <h1 className="mt-1 text-[17px] font-bold tracking-tight text-ink">
-              Blueprint &amp; Split
+              Which days &amp; what&apos;s next
             </h1>
             <p className="mt-0.5 text-xs leading-snug text-ink-muted">
               {SKILL_LADDERS[profile.primaryGoal].shortName}
               {profile.secondaryGoal
                 ? ` + ${SKILL_LADDERS[profile.secondaryGoal].shortName}`
                 : ''}{' '}
-              · 3:1 Overload Waves
+              · 3 build weeks + 1 deload
             </p>
           </div>
           <button
@@ -287,12 +312,12 @@ export function BlueprintView({
       {/* Segmented Sub-Pills */}
       <div
         role="tablist"
-        aria-label="Blueprint sections"
+        aria-label="Week and plan sections"
         className="grid grid-cols-3 gap-1.5 rounded-xl border border-border-dim bg-surface p-1"
       >
         {SUB_TABS.map((tab) => {
           const active = subTab === tab.id;
-          const showWarnDot = tab.id === 'split' && activeWarnings.length > 0;
+          const showWarnDot = tab.id === 'schedule' && activeWarnings.length > 0;
           return (
             <button
               key={tab.id}
@@ -303,7 +328,7 @@ export function BlueprintView({
                 tickHaptic(12);
                 setSubTab(tab.id);
               }}
-              className={`relative flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-2 text-center text-xs font-bold leading-tight transition active:scale-[0.97] ${
+              className={`relative flex min-h-[44px] items-center justify-center gap-1 rounded-lg px-1.5 text-center text-xs font-bold leading-tight transition active:scale-[0.97] ${
                 active
                   ? 'border border-football/50 bg-football/15 text-football'
                   : 'border border-transparent text-ink-muted hover:text-ink'
@@ -312,7 +337,9 @@ export function BlueprintView({
               <span>{tab.label}</span>
               {showWarnDot && (
                 <span
-                  aria-label={`${activeWarnings.length} schedule notice${activeWarnings.length === 1 ? '' : 's'}`}
+                  aria-label={`${activeWarnings.length} recovery guard notice${
+                    activeWarnings.length === 1 ? '' : 's'
+                  }`}
                   className="h-2 w-2 shrink-0 rounded-full bg-deload"
                 />
               )}
@@ -321,23 +348,386 @@ export function BlueprintView({
         })}
       </div>
 
-      {/* ─── SKILL GPS TAB ─── */}
-      {subTab === 'gps' && (
+      {/* ─── WEEKLY SCHEDULE TAB ─── */}
+      {subTab === 'schedule' && (
         <div className="space-y-3.5">
-          {/* Quick Active Week Jump + Active Bottleneck Pill */}
+          {/* Skill Focus Allocation (Pure Programming Summary — Zero Logs) */}
+          <section className="rounded-xl border border-sa/30 bg-surface p-3.5">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-sa">
+                Skill Speed Summary · W{currentWeek}
+              </h2>
+              <span
+                className={`rounded border px-1.5 py-0.5 text-xs font-bold ${
+                  activeWarnings.length === 0
+                    ? 'border-done/45 bg-done/12 text-done'
+                    : 'border-deload/45 bg-deload/12 text-deload'
+                }`}
+              >
+                {activeWarnings.length === 0
+                  ? 'Tendon gap OK'
+                  : `${activeWarnings.length} split notice`}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <div className="rounded-lg border border-border-dim bg-canvas/75 px-2.5 py-2">
+                <div className="font-semibold text-ink">
+                  {SKILL_LADDERS[profile.primaryGoal].shortName} (Main)
+                </div>
+                <div className="mt-0.5 text-ink-muted">
+                  Fix: {primaryBottleneckOpt?.shortLabel ?? 'Balanced'}
+                </div>
+              </div>
+              <div className="rounded-lg border border-border-dim bg-canvas/75 px-2.5 py-2">
+                <div className="font-semibold text-ink">
+                  {profile.secondaryGoal
+                    ? `${SKILL_LADDERS[profile.secondaryGoal].shortName} (2nd)`
+                    : 'No 2nd Goal'}
+                </div>
+                <div className="mt-0.5 text-ink-muted">
+                  {(() => {
+                    const saCount = DAY_INDICES.filter(
+                      (d) => schedule[d] === 'sa_a' || schedule[d] === 'sa_b'
+                    ).length;
+                    const baCount = DAY_INDICES.filter(
+                      (d) => schedule[d] === 'ba_a' || schedule[d] === 'ba_b'
+                    ).length;
+                    return `${saCount} Holds · ${baCount} Strength`;
+                  })()}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-border-dim bg-surface p-3.5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-ink">7-Day Schedule</h2>
+                <p className="text-xs text-ink-muted">
+                  Morning Gym, GtG, Football &amp; PM Physio at a glance.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {hasScheduleOverride && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      tickHaptic(12);
+                      onResetSchedule();
+                    }}
+                    aria-label="Reset weekly schedule"
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/80 text-ink-muted transition hover:text-ink active:scale-[0.96]"
+                  >
+                    <RotateCcw className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    tickHaptic(12);
+                    onOpenSwapper();
+                  }}
+                  className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
+                  <span>Swap</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Recovery Guard Notices */}
+            {activeWarnings.length > 0 && (
+              <div className="mb-3 space-y-2">
+                {activeWarnings.map((w, idx) => (
+                  <div
+                    key={w.id ?? `${w.title}-${idx}`}
+                    className={`rounded-xl border p-3 ${
+                      w.severity === 'warn'
+                        ? 'border-deload/45 bg-deload/10'
+                        : 'border-sa/40 bg-sa/8'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-start gap-2 text-xs leading-snug ${
+                        w.severity === 'warn' ? 'text-deload' : 'text-sa'
+                      }`}
+                    >
+                      {w.severity === 'warn' ? (
+                        <AlertTriangle
+                          className="mt-0.5 h-4 w-4 shrink-0"
+                          strokeWidth={2.2}
+                        />
+                      ) : (
+                        <Info className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.2} />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <span className="font-bold">Recovery Guard:</span>{' '}
+                        <span className="text-ink">{formatPlainText(w.detail)}</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-center gap-2">
+                      {w.suggestedAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            tickHaptic(12);
+                            onApplyInterferenceSuggestion(w);
+                          }}
+                          className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
+                            w.severity === 'warn'
+                              ? 'border-deload/60 bg-deload/20 text-deload hover:bg-deload/28'
+                              : 'border-sa/60 bg-sa/20 text-sa hover:bg-sa/28'
+                          }`}
+                        >
+                          Apply
+                        </button>
+                      )}
+                      {w.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            tickHaptic(12);
+                            onIgnoreInterference(w.id!);
+                          }}
+                          className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-border-dim bg-canvas/85 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97]"
+                        >
+                          Ignore
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {dismissedCount > 0 && onRestoreIgnoredInterferences && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onRestoreIgnoredInterferences();
+                }}
+                className="mb-3 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-dashed border-border-dim bg-canvas/50 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.98]"
+              >
+                Show {dismissedCount} dismissed Recovery Guard notice
+                {dismissedCount === 1 ? '' : 's'}
+              </button>
+            )}
+
+            {/* 7-Row Visual Calendar */}
+            <div className="space-y-2">
+              {DAY_INDICES.map((dayIdx) => {
+                const slot = schedule[dayIdx];
+                const isToday = dayIdx === todayIndex;
+                const gtgMeta = getPlainGtgDayLabel(slot, currentWeekPlan.isDeload, false);
+                const footballLabel =
+                  slot === 'football_match'
+                    ? 'Match (~90m)'
+                    : slot === 'football_a'
+                      ? 'Power (45m)'
+                      : slot === 'football_b'
+                        ? 'Rehab (25m)'
+                        : '—';
+                const physioLabel =
+                  slot === 'football_match' ? 'Light flush + stretch' : 'Full PM care';
+
+                return (
+                  <div
+                    key={dayIdx}
+                    className={`rounded-xl border p-2.5 ${
+                      isToday
+                        ? 'border-sa/50 bg-sa/[0.06]'
+                        : 'border-border-dim bg-canvas/70'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="flex w-14 shrink-0 items-center gap-1.5">
+                        <span
+                          aria-hidden="true"
+                          className={`h-2 w-2 rounded-full ${getSlotDotClass(slot)}`}
+                        />
+                        <span
+                          className={`font-mono text-xs font-bold uppercase ${
+                            isToday ? 'text-sa' : 'text-ink'
+                          }`}
+                        >
+                          {DAY_NAMES_SHORT[dayIdx]}
+                        </span>
+                      </div>
+                      <select
+                        aria-label={`Schedule slot for ${DAY_NAMES_FULL[dayIdx]}`}
+                        value={slot}
+                        onChange={(e) => {
+                          tickHaptic(12);
+                          onAssignSlot(dayIdx, e.target.value as DaySlotType);
+                        }}
+                        className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-border-dim bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-sa"
+                      >
+                        {SLOT_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
+                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
+                        <span className="font-semibold text-ink">Gym: </span>
+                        {getPlainSessionTitle(slot)}
+                      </div>
+                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
+                        <span className="font-semibold text-gtg">GtG: </span>
+                        {gtgMeta.short}
+                      </div>
+                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
+                        <span className="font-semibold text-football">Football: </span>
+                        {footballLabel}
+                      </div>
+                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
+                        <span className="font-semibold text-ink">PM: </span>
+                        {physioLabel}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Football Lower-Body Modules (Option A 45m / Option B 25m / Match) */}
+          <section className="rounded-xl border border-football/35 bg-surface p-3.5">
+            <div className="mb-2.5 flex items-center gap-2">
+              <Activity className="h-4 w-4 text-football" strokeWidth={2.2} />
+              <h2 className="text-sm font-bold text-ink">Football Lower-Body Modules</h2>
+            </div>
+
+            <div className="space-y-2">
+              {footballModules.map((tpl) => {
+                const isOpen = openFootballId === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className="overflow-hidden rounded-xl border border-border-dim bg-canvas/70"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        setOpenFootballId((prev) => (prev === tpl.id ? null : tpl.id));
+                      }}
+                      aria-expanded={isOpen}
+                      className="flex min-h-[54px] w-full items-start justify-between gap-2 px-3 py-2.5 text-left transition active:bg-surface-raised"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold leading-snug text-ink">
+                          {tpl.name}
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs text-football tabular-nums">
+                          {tpl.slotType === 'football_match'
+                            ? `Match (~90m) · ${tpl.prescriptions.length} flush drills (~${tpl.durationMinutes}m)`
+                            : `${tpl.durationMinutes} min · ${tpl.prescriptions.length} drills`}
+                        </div>
+                      </div>
+                      {isOpen ? (
+                        <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
+                      ) : (
+                        <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
+                      )}
+                    </button>
+
+                    {isOpen && (
+                      <div className="space-y-2 border-t border-border-dim p-3">
+                        <p className="text-xs leading-snug text-ink-muted">
+                          {tpl.description}
+                        </p>
+
+                        <div className="space-y-1.5">
+                          {tpl.prescriptions.map((rx) => {
+                            const ex = getExerciseById(rx.exerciseId);
+                            return (
+                              <button
+                                key={rx.id}
+                                type="button"
+                                onClick={() =>
+                                  onOpenExercise(rx.exerciseId, rx, 'football', tpl.id)
+                                }
+                                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-lg border border-border-dim bg-surface px-2.5 py-2 text-left transition hover:border-football/45 active:scale-[0.98]"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-bold leading-snug text-ink">
+                                    {rx.blockLabel} · {rx.name || ex?.name || rx.exerciseId}
+                                  </div>
+                                  <div className="text-xs text-ink-dim">
+                                    {rx.setsReps} · {formatPlainTempo(rx.tempoOrHold)} ·{' '}
+                                    {formatPlainRest(rx.restCue)}
+                                  </div>
+                                </div>
+                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onInjectFootball(todayIndex, tpl);
+                            }}
+                            className="mb-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-football px-3 text-xs font-bold text-canvas transition active:scale-[0.98]"
+                          >
+                            <CalendarPlus className="h-4 w-4" strokeWidth={2.2} />
+                            <span>Plug into Today ({DAY_NAMES_SHORT[todayIndex]})</span>
+                          </button>
+                          <div className="grid grid-cols-7 gap-1">
+                            {DAY_INDICES.map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => {
+                                  tickHaptic(12);
+                                  onInjectFootball(d, tpl);
+                                }}
+                                className={`flex min-h-[44px] items-center justify-center rounded-lg border font-mono text-xs font-bold transition active:scale-[0.95] ${
+                                  schedule[d] === tpl.slotType
+                                    ? 'border-football bg-football/18 text-football'
+                                    : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
+                                }`}
+                              >
+                                {DAY_NAMES_SHORT[d]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ─── 24-WEEK ROADMAP TAB ─── */}
+      {subTab === 'roadmap' && (
+        <div className="space-y-3.5">
+          {/* Quick Active Week Jump + Active Limiter */}
           <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface p-3">
             <button
               type="button"
               onClick={() => {
                 tickHaptic(12);
-                onJumpToDiagnose(profile.primaryGoal);
+                onJumpToSkillMap(profile.primaryGoal);
               }}
               className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-ba/40 bg-ba/10 px-3 py-1.5 text-left transition hover:bg-ba/16 active:scale-[0.98]"
             >
               <Crosshair className="h-4 w-4 shrink-0 text-ba" strokeWidth={2.2} />
               <div className="min-w-0 flex-1">
                 <div className="font-mono text-xs font-bold uppercase leading-none text-ba">
-                  Active Limiter
+                  Current Focus
                 </div>
                 <div className="mt-0.5 truncate text-xs font-bold text-ink">
                   {primaryBottleneckOpt?.shortLabel ?? primaryBottleneckId}
@@ -431,7 +821,7 @@ export function BlueprintView({
                             strokeWidth={2.2}
                           />
                           <span className="text-xs font-bold text-deload">
-                            W{currentWeek} Deload · Re-Test &amp; Next Route
+                            W{currentWeek} Deload &amp; Test · Next Route
                           </span>
                         </div>
                         {expanded ? (
@@ -457,10 +847,7 @@ export function BlueprintView({
                             className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-deload/55 bg-deload/14 px-3 text-xs font-bold text-deload transition hover:bg-deload/22 active:scale-[0.98]"
                           >
                             <span>Switch to {suggestedLabel}</span>
-                            <ArrowRight
-                              className="h-3.5 w-3.5 shrink-0"
-                              strokeWidth={2.2}
-                            />
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
                           </button>
                         </div>
                       )}
@@ -470,10 +857,10 @@ export function BlueprintView({
               );
             })()}
 
-          {/* Connected Vertical Phase 1 → Phase 6 Roadmap */}
+          {/* Phase 1 → Phase 6 Roadmap */}
           <section className="space-y-2">
             <h2 className="px-0.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
-              Phase 1 → Phase 6 Roadmap
+              Phase 1 → Phase 6
             </h2>
 
             <ol className="relative space-y-2.5">
@@ -611,21 +998,20 @@ export function BlueprintView({
                         )}
                       </button>
 
-                      {/* Tappable Active Bottleneck Chip */}
                       {phaseBottleneck && (
                         <div className="border-t border-border-dim/70 bg-canvas/35 px-3.5 py-1.5">
                           <button
                             type="button"
                             onClick={() => {
                               tickHaptic(12);
-                              onJumpToDiagnose(phaseSkillId);
+                              onJumpToSkillMap(phaseSkillId);
                             }}
                             className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg border border-ba/35 bg-ba/10 px-2.5 text-left text-xs font-semibold text-ba transition hover:bg-ba/16 active:scale-[0.98]"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
                               <span className="truncate">
-                                Limiter: {phaseBottleneck.shortLabel}
+                                Fix focus: {phaseBottleneck.shortLabel}
                               </span>
                             </span>
                             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
@@ -636,7 +1022,7 @@ export function BlueprintView({
                       {isExpanded && (
                         <div className="space-y-3 border-t border-border-dim bg-canvas/55 p-3.5">
                           <p className="text-xs leading-snug text-ink-muted">
-                            {phase.focusSummary}
+                            {formatPlainText(phase.focusSummary)}
                           </p>
 
                           {/* Week Selector Pills */}
@@ -644,6 +1030,10 @@ export function BlueprintView({
                             {phaseWeeks.map((week) => {
                               const isCurrent = week.weekNumber === currentWeek;
                               const style = WAVE_STYLE[week.waveStage];
+                              const shortLabel =
+                                week.waveStage === 'deload'
+                                  ? 'Deload'
+                                  : getPlainWaveLabel(week.waveStage);
                               return (
                                 <button
                                   key={week.weekNumber}
@@ -665,14 +1055,14 @@ export function BlueprintView({
                                     W{week.weekNumber}
                                   </span>
                                   <span className="text-xs font-semibold leading-none opacity-90">
-                                    {style.short}
+                                    {shortLabel}
                                   </span>
                                 </button>
                               );
                             })}
                           </div>
 
-                          {/* W1 → W2 → W3 → W4 Overload Wave Table */}
+                          {/* W1 → W2 → W3 → W4 Wave Table */}
                           <div className="rounded-xl border border-border-dim bg-surface/85 p-2.5">
                             <div className="mb-2 flex flex-wrap items-center gap-1.5">
                               {WAVE_COMPARE_TABS.map((tab) => {
@@ -686,7 +1076,7 @@ export function BlueprintView({
                                       setWaveTab(tab.id);
                                     }}
                                     aria-pressed={active}
-                                    className={`min-h-[44px] rounded-lg border px-2.5 font-mono text-xs font-bold uppercase transition active:scale-[0.96] ${
+                                    className={`min-h-[44px] rounded-lg border px-2.5 text-xs font-bold transition active:scale-[0.96] ${
                                       active
                                         ? 'border-sa bg-sa/18 text-sa'
                                         : 'border-border-dim bg-canvas/75 text-ink-dim hover:text-ink'
@@ -698,7 +1088,7 @@ export function BlueprintView({
                               })}
                             </div>
 
-                            <div className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
+                            <div className="mb-2 text-xs font-bold text-ink-muted">
                               {anchorLabel}
                             </div>
                             <div className="space-y-1.5">
@@ -712,18 +1102,24 @@ export function BlueprintView({
                                   >
                                     <div className="flex items-center justify-between gap-2">
                                       <span
-                                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none ${style.badgeClass}`}
+                                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${style.badgeClass}`}
                                       >
-                                        W{week.weekNumber} · {style.short}
+                                        W{week.weekNumber} · {getPlainWaveLabel(week.waveStage)}
                                       </span>
                                       <span className="truncate font-mono text-xs font-bold text-ink tabular-nums">
                                         {rx?.setsReps ??
-                                          `${Math.round(week.volumeMultiplier * 100)}% vol`}
+                                          `${Math.round(week.volumeMultiplier * 100)}% sets`}
                                       </span>
                                     </div>
-                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-ink-dim">
-                                      <span>{rx?.tempoOrHold ?? week.waveTitle}</span>
-                                      {rx?.intensity && <span>· {rx.intensity}</span>}
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-dim">
+                                      <span>
+                                        {rx?.tempoOrHold
+                                          ? formatPlainTempo(rx.tempoOrHold)
+                                          : week.waveTitle}
+                                      </span>
+                                      {rx?.intensity && (
+                                        <span>· {formatPlainEffort(rx.intensity)}</span>
+                                      )}
                                     </div>
                                   </div>
                                 );
@@ -731,16 +1127,16 @@ export function BlueprintView({
                             </div>
                           </div>
 
-                          {/* Interactive Graduation Gates */}
+                          {/* Pass Gates */}
                           {phase.graduationGates.length > 0 && (
                             <div className="space-y-2 rounded-xl border border-border-dim bg-surface/85 p-2.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                                  Graduation Gates
+                                  Pass Gates
                                 </span>
                                 {isFuturePhase && (
-                                  <span className="font-mono text-xs text-ink-dim">
-                                    Locked until P{phase.phaseNumber}
+                                  <span className="text-xs text-ink-dim">
+                                    Starts in Phase {phase.phaseNumber}
                                   </span>
                                 )}
                               </div>
@@ -791,7 +1187,7 @@ export function BlueprintView({
                                           resolved ? 'text-done' : 'text-ink-muted'
                                         }`}
                                       >
-                                        {gate.criterion}
+                                        {formatPlainText(gate.criterion)}
                                         {autoMet ? ' (Auto-met)' : ''}
                                       </span>
                                     </button>
@@ -806,8 +1202,8 @@ export function BlueprintView({
                                         className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-done/50 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.98]"
                                       >
                                         <span>
-                                          Graduate {SKILL_LADDERS[gate.skillId]?.shortName}{' '}
-                                          → R{gate.toRung}
+                                          Mark Gate Passed → Upgrade{' '}
+                                          {SKILL_LADDERS[gate.skillId]?.shortName}
                                         </span>
                                         <ArrowRight
                                           className="h-3.5 w-3.5"
@@ -831,282 +1227,63 @@ export function BlueprintView({
         </div>
       )}
 
-      {/* ─── SPLIT & FOOTBALL TAB ─── */}
-      {subTab === 'split' && (
+      {/* ─── GOALS & SETUP TAB ─── */}
+      {subTab === 'goals' && (
         <div className="space-y-3.5">
-          <section className="rounded-xl border border-border-dim bg-surface p-3.5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-ink">Weekly Split Editor</h2>
-                <p className="text-xs text-ink-dim">Assign any slot or swap two days.</p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {hasScheduleOverride && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      tickHaptic(12);
-                      onResetSchedule();
-                    }}
-                    aria-label="Reset weekly schedule"
-                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/80 text-ink-muted transition hover:text-ink active:scale-[0.96]"
-                  >
-                    <RotateCcw className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    tickHaptic(12);
-                    onOpenSwapper();
-                  }}
-                  className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
-                >
-                  <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
-                  <span>Swap</span>
-                </button>
-              </div>
+          {/* Quick Equipment Profile Switch */}
+          <section className="space-y-2.5 rounded-xl border border-border-dim bg-surface p-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-ink">Training Location</h2>
+              <p className="text-xs text-ink-muted">
+                Switch anytime (also in the top header bar).
+              </p>
             </div>
-
-            {activeWarnings.length > 0 && (
-              <div className="mb-3 space-y-2">
-                {activeWarnings.map((w, idx) => (
-                  <div
-                    key={w.id ?? `${w.title}-${idx}`}
-                    className={`rounded-xl border p-3 ${
-                      w.severity === 'warn'
-                        ? 'border-deload/45 bg-deload/10'
-                        : 'border-sa/40 bg-sa/8'
-                    }`}
-                  >
-                    <div
-                      className={`flex items-start gap-2 text-xs leading-snug ${
-                        w.severity === 'warn' ? 'text-deload' : 'text-sa'
-                      }`}
-                    >
-                      {w.severity === 'warn' ? (
-                        <AlertTriangle
-                          className="mt-0.5 h-4 w-4 shrink-0"
-                          strokeWidth={2.2}
-                        />
-                      ) : (
-                        <Info className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.2} />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <span className="font-bold">Notice:</span>{' '}
-                        <span className="text-ink">{w.detail}</span>
-                      </div>
-                    </div>
-
-                    <div className="mt-2.5 flex items-center gap-2">
-                      {w.suggestedAction && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            tickHaptic(12);
-                            onApplyInterferenceSuggestion(w);
-                          }}
-                          className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
-                            w.severity === 'warn'
-                              ? 'border-deload/60 bg-deload/20 text-deload hover:bg-deload/28'
-                              : 'border-sa/60 bg-sa/20 text-sa hover:bg-sa/28'
-                          }`}
-                        >
-                          Apply
-                        </button>
-                      )}
-                      {w.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            tickHaptic(12);
-                            onIgnoreInterference(w.id!);
-                          }}
-                          className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-border-dim bg-canvas/85 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97]"
-                        >
-                          Ignore
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {dismissedCount > 0 && onRestoreIgnoredInterferences && (
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   tickHaptic(12);
-                  onRestoreIgnoredInterferences();
+                  onSetEquipmentProfileMode('gym');
                 }}
-                className="mb-3 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-dashed border-border-dim bg-canvas/50 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.98]"
+                aria-pressed={equipmentProfileMode === 'gym'}
+                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] ${
+                  equipmentProfileMode === 'gym'
+                    ? 'border-sa bg-sa/18 text-sa'
+                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                }`}
               >
-                Show {dismissedCount} dismissed notice{dismissedCount === 1 ? '' : 's'}
+                <Dumbbell className="h-4 w-4" strokeWidth={2.2} />
+                <span>Gym + Low Parallettes</span>
               </button>
-            )}
-
-            <div className="space-y-1.5">
-              {DAY_INDICES.map((dayIdx) => (
-                <div
-                  key={dayIdx}
-                  className="flex items-center gap-2 rounded-xl border border-border-dim bg-canvas/70 px-2.5 py-1.5"
-                >
-                  <span
-                    className={`w-11 shrink-0 font-mono text-xs font-bold uppercase ${
-                      dayIdx === todayIndex ? 'text-sa' : 'text-ink-muted'
-                    }`}
-                  >
-                    {DAY_NAMES_SHORT[dayIdx]}
-                  </span>
-                  <select
-                    aria-label={`Schedule slot for ${DAY_NAMES_FULL[dayIdx]}`}
-                    value={schedule[dayIdx]}
-                    onChange={(e) => {
-                      tickHaptic(12);
-                      onAssignSlot(dayIdx, e.target.value as DaySlotType);
-                    }}
-                    className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-border-dim bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-sa"
-                  >
-                    {SLOT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onSetEquipmentProfileMode('home');
+                }}
+                aria-pressed={equipmentProfileMode === 'home'}
+                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] ${
+                  equipmentProfileMode === 'home'
+                    ? 'border-football bg-football/18 text-football'
+                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                }`}
+              >
+                <Home className="h-4 w-4" strokeWidth={2.2} />
+                <span>Home Parallettes Only</span>
+              </button>
             </div>
           </section>
 
-          {/* Football Lower-Body Modules (Option A 45m / Option B 25m / Match) */}
-          <section className="rounded-xl border border-football/35 bg-surface p-3.5">
-            <div className="mb-2.5 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-football" strokeWidth={2.2} />
-              <h2 className="text-sm font-bold text-ink">Football Lower-Body Modules</h2>
-            </div>
-
-            <div className="space-y-2">
-              {footballModules.map((tpl) => {
-                const isOpen = openFootballId === tpl.id;
-                return (
-                  <div
-                    key={tpl.id}
-                    className="overflow-hidden rounded-xl border border-border-dim bg-canvas/70"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        tickHaptic(12);
-                        setOpenFootballId((prev) => (prev === tpl.id ? null : tpl.id));
-                      }}
-                      aria-expanded={isOpen}
-                      className="flex min-h-[54px] w-full items-start justify-between gap-2 px-3 py-2.5 text-left transition active:bg-surface-raised"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold leading-snug text-ink">
-                          {tpl.name}
-                        </div>
-                        <div className="mt-0.5 font-mono text-xs text-football tabular-nums">
-                          {tpl.slotType === 'football_match'
-                            ? `Match (~90m) · ${tpl.prescriptions.length} recovery drills (~${tpl.durationMinutes}m)`
-                            : `${tpl.durationMinutes} min · ${tpl.prescriptions.length} drills`}
-                        </div>
-                      </div>
-                      {isOpen ? (
-                        <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
-                      ) : (
-                        <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
-                      )}
-                    </button>
-
-                    {isOpen && (
-                      <div className="space-y-2 border-t border-border-dim p-3">
-                        <p className="text-xs leading-snug text-ink-muted">
-                          {tpl.description}
-                        </p>
-
-                        <div className="space-y-1.5">
-                          {tpl.prescriptions.map((rx) => {
-                            const ex = getExerciseById(rx.exerciseId);
-                            return (
-                              <button
-                                key={rx.id}
-                                type="button"
-                                onClick={() =>
-                                  onOpenExercise(rx.exerciseId, rx, 'football', tpl.id)
-                                }
-                                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-lg border border-border-dim bg-surface px-2.5 py-2 text-left transition hover:border-football/45 active:scale-[0.98]"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-bold leading-snug text-ink">
-                                    {rx.blockLabel} · {rx.name || ex?.name || rx.exerciseId}
-                                  </div>
-                                  <div className="font-mono text-xs text-ink-dim tabular-nums">
-                                    {rx.setsReps} · {rx.tempoOrHold} · {rx.restCue}
-                                  </div>
-                                </div>
-                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              tickHaptic(12);
-                              onInjectFootball(todayIndex, tpl);
-                            }}
-                            className="mb-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-football px-3 text-xs font-bold text-canvas transition active:scale-[0.98]"
-                          >
-                            <CalendarPlus className="h-4 w-4" strokeWidth={2.2} />
-                            <span>Inject into Today ({DAY_NAMES_SHORT[todayIndex]})</span>
-                          </button>
-                          <div className="grid grid-cols-7 gap-1">
-                            {DAY_INDICES.map((d) => (
-                              <button
-                                key={d}
-                                type="button"
-                                onClick={() => {
-                                  tickHaptic(12);
-                                  onInjectFootball(d, tpl);
-                                }}
-                                className={`flex min-h-[44px] items-center justify-center rounded-lg border font-mono text-xs font-bold transition active:scale-[0.95] ${
-                                  schedule[d] === tpl.slotType
-                                    ? 'border-football bg-football/18 text-football'
-                                    : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
-                                }`}
-                              >
-                                {DAY_NAMES_SHORT[d]}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* ─── GOALS & EQUIPMENT TAB ─── */}
-      {subTab === 'goals' && (
-        <div className="space-y-3.5">
           {/* Curated Tracks */}
           <section className="rounded-xl border border-border-dim bg-surface p-3.5">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-sa" strokeWidth={2.2} />
                 <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
-                  Curated Tracks
+                  Starter Presets
                 </h2>
               </div>
-              <span className="font-mono text-xs text-ink-dim">1-tap preset</span>
+              <span className="text-xs text-ink-dim">1-tap setup</span>
             </div>
 
             <div className="flex gap-2 overflow-x-auto pb-1 overscroll-x-contain">
@@ -1219,7 +1396,7 @@ export function BlueprintView({
 
             <div className="border-t border-border-dim pt-3">
               <div className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                Supporting Skill Roles
+                Other Skills (Maintenance / GtG)
               </div>
               <div className="space-y-1.5">
                 {remainingSkills.map((skillId) => {
@@ -1272,9 +1449,9 @@ export function BlueprintView({
             <div className="mb-3 flex items-center gap-2">
               <Wrench className="h-4 w-4 text-sa" strokeWidth={2} />
               <div>
-                <h2 className="text-sm font-bold text-ink">Available Equipment</h2>
+                <h2 className="text-sm font-bold text-ink">Gym Equipment Checklist</h2>
                 <p className="text-xs text-ink-dim">
-                  Changes recompile all 6 phases instantly.
+                  Changes rebuild all 6 phases right away.
                 </p>
               </div>
             </div>
@@ -1322,15 +1499,15 @@ export function BlueprintView({
               }`}
             >
               <div className="min-w-0">
-                <div className="text-sm font-bold leading-snug">Rings</div>
+                <div className="text-sm font-bold leading-snug">Rings (optional)</div>
                 <div
                   className={`text-xs leading-snug ${
                     hasRings ? 'text-done/90' : 'text-ink-muted'
                   }`}
                 >
                   {hasRings
-                    ? 'Enabled — ring variations unlocked'
-                    : 'Enable to unlock ring variations'}
+                    ? 'On — ring exercises unlocked'
+                    : 'Off by default — turn on if you own rings'}
                 </div>
               </div>
               <span
@@ -1350,4 +1527,4 @@ export function BlueprintView({
   );
 }
 
-export default BlueprintView;
+export default PlanView;

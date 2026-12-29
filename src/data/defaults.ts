@@ -280,7 +280,7 @@ export const DEFAULT_GTG_ITEMS: GtGSkillItem[] = [
     targetHoldSec: 5,
     spacingHint: 'Space sets ≥ 45–60 min apart',
     maxRpe: 6,
-    cue: '3 crisp kick-ups aiming for ~5s quiet catch; stop before forearm pump.',
+    cue: '3 fresh kick-ups aiming for ~5s quiet catch; stop before forearm fatigue.',
     enabled: true,
   },
   {
@@ -293,7 +293,7 @@ export const DEFAULT_GTG_ITEMS: GtGSkillItem[] = [
     targetHoldSec: 6,
     spacingHint: 'Space sets ≥ 45–60 min apart',
     maxRpe: 6,
-    cue: '6s sub-max holds (~55–60% of 10s max), 0° locked elbows, scapulae protracted.',
+    cue: '6s crisp hold (~55–60% max), straight elbows, push shoulders forward.',
     enabled: true,
   },
   {
@@ -306,7 +306,7 @@ export const DEFAULT_GTG_ITEMS: GtGSkillItem[] = [
     targetReps: 1,
     spacingHint: 'Space sets ≥ 45–60 min apart',
     maxRpe: 6,
-    cue: '1 crisp single · sub-max neural groove · stop if any kip or grind.',
+    cue: 'Pull smoothly to chest and press over; stop before any swing or grind.',
     enabled: true,
   },
 ];
@@ -1104,6 +1104,7 @@ export function createDefaultState(todayDateKey?: string): PersistedState {
     profile: cloneProfile(DEFAULT_ATHLETE_PROFILE, dateKey, nowIso),
     currentWeek: 1,
     activeTab: 'today',
+    equipmentProfileMode: 'gym',
     selectedDayIndex: getLocalDayIndex(),
     workoutLogs: {},
     gtgItems: DEFAULT_GTG_ITEMS.map((item) => ({ ...item })),

@@ -66,7 +66,8 @@ describe('storage', () => {
       hspu: 'freestanding_balance',
     };
     base.currentWeek = 7;
-    base.activeTab = 'gtg';
+    base.activeTab = 'guide';
+    base.equipmentProfileMode = 'home';
     base.selectedDayIndex = 3;
     base.footballTemplateId = 'football_b';
     base.gtgItems[0].spacingHint = 'Space sets ≥ 45–60 min apart';
@@ -124,7 +125,8 @@ describe('storage', () => {
     expect(imported.state.profile.bottlenecks?.press_hs).toBe('shoulder_protraction_lean');
     expect(imported.state.profile.bottlenecks?.hspu).toBe('freestanding_balance');
     expect(imported.state.currentWeek).toBe(7);
-    expect(imported.state.activeTab).toBe('gtg');
+    expect(imported.state.activeTab).toBe('guide');
+    expect(imported.state.equipmentProfileMode).toBe('home');
     expect(imported.state.selectedDayIndex).toBe(3);
     expect(imported.state.footballTemplateId).toBe('football_b');
     expect(imported.state.gtgItems[0].spacingHint).toBe('Space sets ≥ 45–60 min apart');
@@ -168,17 +170,21 @@ describe('storage', () => {
     expect(res.ok).toBe(false);
   });
 
-  it('migrates legacy tab IDs to Today/GtG/Blueprint/Diagnose, minSpacingMinutes -> spacingHint, and safely ignores dropped legacy clutter/timer fields', () => {
+  it('migrates legacy tab IDs to Today/Week & Plan/Skill Map/Guide, minSpacingMinutes -> spacingHint, and safely ignores dropped legacy fields', () => {
     const base = createDefaultState('2026-12-26');
     const tabMigrations: Array<[string, string]> = [
       ['workout', 'today'],
       ['today', 'today'],
-      ['program', 'blueprint'],
-      ['roadmap', 'blueprint'],
-      ['football', 'blueprint'],
-      ['evaluate', 'diagnose'],
-      ['diagnose', 'diagnose'],
-      ['gtg', 'gtg'],
+      ['gtg', 'today'],
+      ['program', 'plan'],
+      ['roadmap', 'plan'],
+      ['football', 'plan'],
+      ['blueprint', 'plan'],
+      ['plan', 'plan'],
+      ['evaluate', 'skills'],
+      ['diagnose', 'skills'],
+      ['skills', 'skills'],
+      ['guide', 'guide'],
     ];
 
     for (const [legacyTab, expectedTab] of tabMigrations) {
@@ -236,6 +242,7 @@ describe('storage', () => {
       if (!res.ok) continue;
 
       expect(res.state.activeTab).toBe(expectedTab);
+      expect(res.state.equipmentProfileMode).toBe('gym');
       expect(res.state.gtgItems[0].spacingHint).toBe('Space sets ≥ 75 min apart');
       expect('minSpacingMinutes' in res.state.gtgItems[0]).toBe(false);
       expect('audioMuted' in res.state).toBe(false);

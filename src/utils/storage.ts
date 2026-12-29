@@ -79,14 +79,17 @@ const VALID_EQUIPMENT = new Set<EquipmentTag>([
   'none',
 ]);
 
-const VALID_TABS = new Set<TabId>(['today', 'gtg', 'blueprint', 'diagnose']);
+const VALID_TABS = new Set<TabId>(['today', 'plan', 'skills', 'guide']);
 
 const LEGACY_TAB_MAP: Record<string, TabId> = {
   workout: 'today',
-  program: 'blueprint',
-  roadmap: 'blueprint',
-  football: 'blueprint',
-  evaluate: 'diagnose',
+  gtg: 'today',
+  blueprint: 'plan',
+  program: 'plan',
+  roadmap: 'plan',
+  football: 'plan',
+  diagnose: 'skills',
+  evaluate: 'skills',
 };
 
 const VALID_DAY_SLOTS = new Set<DaySlotType>([
@@ -766,6 +769,10 @@ function normalizePersistedState(
     },
     currentWeek: rawWeek,
     activeTab,
+    equipmentProfileMode:
+      raw.equipmentProfileMode === 'home' || raw.equipmentProfileMode === 'gym'
+        ? raw.equipmentProfileMode
+        : 'gym',
     selectedDayIndex,
     workoutLogs: sanitizeWorkoutLogs(raw.workoutLogs),
     gtgItems,

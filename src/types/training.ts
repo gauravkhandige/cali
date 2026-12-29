@@ -23,7 +23,9 @@ export type IntensityMode = 'full' | 'moderate' | 'cervical_safe';
 
 export type DayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-export type TabId = 'today' | 'gtg' | 'blueprint' | 'diagnose';
+export type TabId = 'today' | 'plan' | 'skills' | 'guide';
+
+export type EquipmentProfileMode = 'gym' | 'home';
 
 export type BottleneckId =
   | 'bottom_sticking_point'
@@ -426,6 +428,7 @@ export interface PersistedState {
   profile: AthleteProfile;
   currentWeek: number;
   activeTab: TabId;
+  equipmentProfileMode?: EquipmentProfileMode;
   selectedDayIndex?: DayIndex;
   workoutLogs: Record<string, DayWorkoutLog>;
   gtgItems: GtGSkillItem[];

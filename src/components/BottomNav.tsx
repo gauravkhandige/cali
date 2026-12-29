@@ -1,4 +1,4 @@
-import { Check, Compass, Crosshair, Dumbbell, Zap } from 'lucide-react';
+import { BookOpen, CalendarDays, Check, Crosshair, Dumbbell } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TabId } from '../types/training';
 
@@ -29,28 +29,28 @@ const NAV_TABS: NavTabItem[] = [
     activeBgClass: 'bg-sa/8',
   },
   {
-    id: 'gtg',
-    label: 'GtG',
-    Icon: Zap,
-    activeTextClass: 'text-gtg',
-    activeBarClass: 'bg-gtg',
-    activeBgClass: 'bg-gtg/8',
-  },
-  {
-    id: 'blueprint',
-    label: 'Blueprint',
-    Icon: Compass,
+    id: 'plan',
+    label: 'Week & Plan',
+    Icon: CalendarDays,
     activeTextClass: 'text-football',
     activeBarClass: 'bg-football',
     activeBgClass: 'bg-football/8',
   },
   {
-    id: 'diagnose',
-    label: 'Diagnose',
+    id: 'skills',
+    label: 'Skill Map',
     Icon: Crosshair,
     activeTextClass: 'text-ba',
     activeBarClass: 'bg-ba',
     activeBgClass: 'bg-ba/8',
+  },
+  {
+    id: 'guide',
+    label: 'Guide',
+    Icon: BookOpen,
+    activeTextClass: 'text-gtg',
+    activeBarClass: 'bg-gtg',
+    activeBgClass: 'bg-gtg/8',
   },
 ];
 
@@ -71,14 +71,14 @@ export function BottomNav({
           const isActive = activeTab === id;
 
           const ariaLabel =
-            id === 'gtg'
+            id === 'today'
               ? gtgComplete
-                ? 'GtG tab: all daily micro-sets complete'
+                ? 'Today tab: all daily practice sets complete'
                 : gtgBadgeCount > 0
-                  ? `GtG tab: ${gtgBadgeCount} micro-sets remaining today`
-                  : 'GtG tab'
-              : id === 'diagnose' && evalReadyCount > 0
-                ? `Diagnose tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to graduate`
+                  ? `Today tab: ${gtgBadgeCount} daily practice sets remaining`
+                  : 'Today tab'
+              : id === 'skills' && evalReadyCount > 0
+                ? `Skill Map tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to level up`
                 : `${label} tab`;
 
           return (
@@ -88,27 +88,27 @@ export function BottomNav({
               onClick={() => onChange(id)}
               aria-current={isActive ? 'page' : undefined}
               aria-label={ariaLabel}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-0.5 transition active:scale-[0.96] ${
                 isActive ? `${activeTextClass} ${activeBgClass}` : 'text-ink-dim hover:text-ink-muted'
               }`}
             >
               <span
                 aria-hidden="true"
-                className={`absolute left-4 right-4 top-0 h-[2px] rounded-b-full transition-opacity ${activeBarClass} ${
+                className={`absolute left-3 right-3 top-0 h-[2px] rounded-b-full transition-opacity ${activeBarClass} ${
                   isActive ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <span className="relative">
                 <Icon className="h-[20px] w-[20px]" strokeWidth={isActive ? 2.3 : 1.85} />
 
-                {id === 'gtg' && gtgBadgeCount > 0 && !gtgComplete && (
+                {id === 'today' && gtgBadgeCount > 0 && !gtgComplete && (
                   <span
                     aria-hidden="true"
                     className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-gtg ring-2 ring-canvas"
                   />
                 )}
 
-                {id === 'gtg' && gtgComplete && (
+                {id === 'today' && gtgComplete && (
                   <span
                     aria-hidden="true"
                     className="absolute -right-1.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-done text-canvas ring-2 ring-canvas"
@@ -117,7 +117,7 @@ export function BottomNav({
                   </span>
                 )}
 
-                {id === 'diagnose' && evalReadyCount > 0 && (
+                {id === 'skills' && evalReadyCount > 0 && (
                   <span
                     aria-hidden="true"
                     className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-done ring-2 ring-canvas"
@@ -125,7 +125,7 @@ export function BottomNav({
                 )}
               </span>
               <span
-                className={`text-xs leading-none tracking-tight ${
+                className={`whitespace-nowrap text-xs leading-none tracking-tight ${
                   isActive ? 'font-bold' : 'font-medium'
                 }`}
               >

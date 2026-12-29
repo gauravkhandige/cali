@@ -480,6 +480,19 @@ describe('programCompiler', () => {
       expect(target).toBeDefined();
       expect(target?.exerciseId).toBe(replacementId);
       expect(target?.isIsometric).toBe(EXERCISE_DB[replacementId].isIsometric);
+      expect(target?.tempoOrHold).toBe(EXERCISE_DB[replacementId].defaultTempoOrHold);
+      expect(target?.targetHoldSec).toBeGreaterThanOrEqual(4);
+      expect(target?.targetReps).toBeUndefined();
+
+      const replacementRung = EXERCISE_DB[replacementId].rung ?? 0;
+      const withStep = compileProgram(
+        makeProfile({ primaryGoal: 'hspu' }),
+        undefined,
+        { [rxId]: replacementId },
+        { microStepIndex: { [`${EXERCISE_DB[replacementId].skillId}_r${replacementRung}`]: 2 } }
+      );
+      const steppedTarget = withStep.weeks[0].days[0].prescriptions.find((p) => p.id === rxId);
+      expect(steppedTarget?.microStepLabel).toMatch(/^Step 3\//);
 
       const ignored = compileProgram(makeProfile({ primaryGoal: 'hspu' }), undefined, {
         [rxId]: 'nonexistent_exercise_xyz',

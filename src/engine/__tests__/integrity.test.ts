@@ -11,6 +11,19 @@ import {
 } from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../../data/skillLadders';
+import {
+  HOW_TO_USE_SECTIONS,
+  HSPU_24WEEK_LADDER,
+  HSPU_ADJUSTMENT_EXAMPLES,
+  HSPU_PHASE1_WAVE,
+  HSPU_WEEK_BLUEPRINT,
+} from '../../data/guideData';
+import {
+  formatPlainEffort,
+  formatPlainTempo,
+  formatPlainText,
+  getPlainSessionTitle,
+} from '../../utils/plainEnglish';
 import { compileProgram } from '../programCompiler';
 import type {
   AthleteProfile,
@@ -89,6 +102,9 @@ const REMOVED_FILES = [
   'src/views/WorkoutView.tsx',
   'src/views/ProgramView.tsx',
   'src/views/EvaluateView.tsx',
+  'src/views/GtGHubView.tsx',
+  'src/views/BlueprintView.tsx',
+  'src/views/DiagnoseView.tsx',
   'src/views/TodayPlanView.tsx',
   'src/views/EvaluateGatesView.tsx',
   'src/views/RoadmapConfigView.tsx',
@@ -691,6 +707,30 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
 
       expect(rungCount).toBe(56);
       expect(violations).toEqual([]);
+    });
+
+    it('provides complete How to Use playbook, HSPU Walkthrough data, and zero-jargon plainEnglish formatters', () => {
+      expect(HOW_TO_USE_SECTIONS).toHaveLength(5);
+      for (const sec of HOW_TO_USE_SECTIONS) {
+        expect(sec.title.trim().length).toBeGreaterThan(0);
+        expect(sec.summary.trim().length).toBeGreaterThan(0);
+        expect(sec.bullets.length).toBeGreaterThanOrEqual(4);
+      }
+      expect(HSPU_WEEK_BLUEPRINT).toHaveLength(7);
+      expect(HSPU_PHASE1_WAVE).toHaveLength(4);
+      expect(HSPU_24WEEK_LADDER).toHaveLength(6);
+      expect(HSPU_ADJUSTMENT_EXAMPLES).toHaveLength(2);
+
+      expect(getPlainSessionTitle('sa_a')).toBe('Straight-Arm Skills');
+      expect(getPlainSessionTitle('ba_a')).toBe('Bent-Arm Strength');
+      expect(formatPlainTempo('Tempo 4-1-X')).toBe('4s down · 1s pause · fast up');
+      expect(formatPlainEffort('RPE 8.5')).toBe('Hard (1–2 reps left)');
+      expect(formatPlainEffort('RPE ≤ 6')).toBe('Fresh (never struggle)');
+      expect(formatPlainEffort('65% Max Hold')).toBe('Crisp hold (~65% max)');
+      expect(formatPlainText('CTW float-offs @ 3-1-3')).toBe(
+        'Chest-to-Wall float-offs (3s down · 1s pause · 3s up)'
+      );
+      expect(formatPlainText('0° Lock · PPT')).toBe('Straight elbows · tucked hips');
     });
   });
 });

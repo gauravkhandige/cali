@@ -34,49 +34,49 @@ const SLOT_META: Record<
   { label: string; short: string; pillClass: string; activeClass: string }
 > = {
   sa_a: {
-    label: 'Straight-Arm A',
-    short: 'SA A',
+    label: 'Straight-Arm Skills A',
+    short: 'Holds A',
     pillClass: 'border-sa/40 bg-sa/12 text-sa',
     activeClass: 'border-sa bg-sa/20 text-sa',
   },
   ba_a: {
-    label: 'Bent-Arm A',
-    short: 'BA A',
+    label: 'Bent-Arm Strength A',
+    short: 'Str A',
     pillClass: 'border-ba/40 bg-ba/12 text-ba',
     activeClass: 'border-ba bg-ba/20 text-ba',
   },
   sa_b: {
-    label: 'Straight-Arm B',
-    short: 'SA B',
+    label: 'Straight-Arm Skills B',
+    short: 'Holds B',
     pillClass: 'border-sa/40 bg-sa/12 text-sa',
     activeClass: 'border-sa bg-sa/20 text-sa',
   },
   ba_b: {
-    label: 'Bent-Arm B',
-    short: 'BA B',
+    label: 'Bent-Arm Strength B',
+    short: 'Str B',
     pillClass: 'border-ba/40 bg-ba/12 text-ba',
     activeClass: 'border-ba bg-ba/20 text-ba',
   },
   football_match: {
-    label: 'Football Match',
+    label: 'Football Match Day',
     short: 'Match',
     pillClass: 'border-football/45 bg-football/15 text-football',
     activeClass: 'border-football bg-football/22 text-football',
   },
   football_a: {
-    label: 'Football A',
-    short: 'Pitch A',
+    label: 'Football Power (45m)',
+    short: 'Legs 45m',
     pillClass: 'border-football/35 bg-football/10 text-football',
     activeClass: 'border-football bg-football/20 text-football',
   },
   football_b: {
-    label: 'Football B',
-    short: 'Pitch B',
+    label: 'Express Leg Rehab (25m)',
+    short: 'Legs 25m',
     pillClass: 'border-football/35 bg-football/10 text-football',
     activeClass: 'border-football bg-football/20 text-football',
   },
   rest: {
-    label: 'Rest / Recovery',
+    label: 'Rest & Recovery',
     short: 'Rest',
     pillClass: 'border-border-dim bg-surface-raised text-ink-muted',
     activeClass: 'border-ink-muted bg-surface-raised text-ink',
@@ -198,7 +198,7 @@ export function DaySwapperSheet({
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {/* Live schedule interference warnings */}
+          {/* Live Recovery Guard notices */}
           {warnings.length > 0 && (
             <div className="space-y-1.5">
               {warnings.map((w, idx) => (
