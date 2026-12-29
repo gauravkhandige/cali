@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type {
   DiagramFrame,
   DiagramProps,
@@ -7,6 +7,7 @@ import type {
   Point,
   PoseJoints,
 } from '../types/training';
+import { buildFkFrame, pingPongPhase } from '../utils/poseFk';
 
 export type DiagramAccent =
   | 'sa'
@@ -667,17 +668,84 @@ function renderFootSegment(
   const rad = (angleDeg * Math.PI) / 180;
   const toeX = ankle.x + Math.cos(rad) * 8.5;
   const toeY = ankle.y + Math.sin(rad) * 8.5;
+  return renderCapsule(
+    ankle,
+    { x: toeX, y: toeY },
+    dimmed ? 1.8 : 2.1,
+    dimmed ? 1.1 : 1.3,
+    dimmed ? '#1B2533' : color,
+    dimmed ? color : '#0B0E14',
+    dimmed ? 0.5 : 0.92,
+    dimmed ? 'foot-b' : 'foot-f'
+  );
+}
+
+/**
+ * Builds a smooth tapered anatomical capsule polygon path between points a -> b
+ * with rounded semicircular caps at rStart (proximal) and rEnd (distal).
+ */
+function buildTaperedCapsulePath(a: Point, b: Point, rStart: number, rEnd: number): string {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.01) {
+    const r = Math.max(rStart, rEnd);
+    return `M ${a.x - r} ${a.y} A ${r} ${r} 0 1 0 ${a.x + r} ${a.y} A ${r} ${r} 0 1 0 ${a.x - r} ${a.y} Z`;
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+  const p1x = a.x + nx * rStart;
+  const p1y = a.y + ny * rStart;
+  const p2x = b.x + nx * rEnd;
+  const p2y = b.y + ny * rEnd;
+  const p3x = b.x - nx * rEnd;
+  const p3y = b.y - ny * rEnd;
+  const p4x = a.x - nx * rStart;
+  const p4y = a.y - ny * rStart;
+  return [
+    `M ${p1x.toFixed(2)} ${p1y.toFixed(2)}`,
+    `L ${p2x.toFixed(2)} ${p2y.toFixed(2)}`,
+    `A ${rEnd.toFixed(2)} ${rEnd.toFixed(2)} 0 0 1 ${p3x.toFixed(2)} ${p3y.toFixed(2)}`,
+    `L ${p4x.toFixed(2)} ${p4y.toFixed(2)}`,
+    `A ${rStart.toFixed(2)} ${rStart.toFixed(2)} 0 0 1 ${p1x.toFixed(2)} ${p1y.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+function renderCapsule(
+  a: Point,
+  b: Point,
+  rStart: number,
+  rEnd: number,
+  fill: string,
+  stroke: string,
+  opacity = 1,
+  key?: string,
+  strokeWidth = 1.0
+) {
   return (
-    <line
-      x1={ankle.x}
-      y1={ankle.y}
-      x2={toeX}
-      y2={toeY}
-      stroke={color}
-      strokeWidth={dimmed ? 2.4 : 3}
-      strokeLinecap="round"
-      opacity={dimmed ? 0.55 : 1}
+    <path
+      key={key}
+      d={buildTaperedCapsulePath(a, b, rStart, rEnd)}
+      fill={fill}
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeLinejoin="round"
+      opacity={opacity}
     />
+  );
+}
+
+function renderGhostPose(joints: PoseJoints, accentHex: string) {
+  return (
+    <g opacity="0.16" stroke={accentHex} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true">
+      <line x1={joints.shoulder.x} y1={joints.shoulder.y} x2={joints.hip.x} y2={joints.hip.y} strokeWidth="5.2" />
+      <polyline points={`${joints.shoulder.x},${joints.shoulder.y} ${joints.elbow.x},${joints.elbow.y} ${joints.wrist.x},${joints.wrist.y}`} />
+      <polyline points={`${joints.hip.x},${joints.hip.y} ${joints.knee.x},${joints.knee.y} ${joints.ankle.x},${joints.ankle.y}`} />
+      <circle cx={joints.head.x} cy={joints.head.y} r={5.1} fill={accentHex} fillOpacity="0.25" />
+    </g>
   );
 }
 
@@ -685,7 +753,8 @@ function renderSkeleton(
   frame: DiagramFrame,
   accentHex: string,
   footSpec: DiagramProps['foot'] | undefined,
-  animateHighlights: boolean
+  animateHighlights: boolean,
+  glowFilterId?: string
 ) {
   const j = frame.joints;
   const highlights = new Set(frame.highlightJoints ?? []);
@@ -712,39 +781,21 @@ function renderSkeleton(
     'ankle',
   ];
 
+  const backFill = '#172030';
+  const backStroke = accentHex;
+
   return (
     <g>
-      {/* Back limbs for 3/4 depth */}
-      <g
-        opacity="0.55"
-        stroke={accentHex}
-        strokeWidth="2.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      >
-        {hasBackArm && (
-          <polyline
-            points={[
-              `${backShoulder.x},${backShoulder.y}`,
-              j.backElbow ? `${j.backElbow.x},${j.backElbow.y}` : '',
-              j.backWrist ? `${j.backWrist.x},${j.backWrist.y}` : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-          />
-        )}
-        {hasBackLeg && (
-          <polyline
-            points={[
-              `${backHip.x},${backHip.y}`,
-              j.backKnee ? `${j.backKnee.x},${j.backKnee.y}` : '',
-              j.backAnkle ? `${j.backAnkle.x},${j.backAnkle.y}` : '',
-            ]
-              .filter(Boolean)
-              .join(' ')}
-          />
-        )}
+      {/* Back limbs for crisp 3/4 depth */}
+      <g opacity="0.58">
+        {hasBackLeg && j.backKnee &&
+          renderCapsule(backHip, j.backKnee, 3.4, 2.3, backFill, backStroke, 0.85, 'b-thigh', 0.85)}
+        {hasBackLeg && j.backKnee && j.backAnkle &&
+          renderCapsule(j.backKnee, j.backAnkle, 2.3, 1.5, backFill, backStroke, 0.85, 'b-shin', 0.85)}
+        {hasBackArm && j.backElbow &&
+          renderCapsule(backShoulder, j.backElbow, 2.7, 2.0, backFill, backStroke, 0.85, 'b-uarm', 0.85)}
+        {hasBackArm && j.backElbow && j.backWrist &&
+          renderCapsule(j.backElbow, j.backWrist, 2.0, 1.4, backFill, backStroke, 0.85, 'b-farm', 0.85)}
       </g>
 
       {footSpec && j.backAnkle && footSpec.backAngleDeg !== undefined &&
@@ -755,35 +806,63 @@ function renderSkeleton(
           key={`bd-${i}`}
           cx={pt.x}
           cy={pt.y}
-          r={1.7}
+          r={1.4}
           fill="#0B0E14"
           stroke={accentHex}
-          strokeWidth="1.2"
-          opacity="0.55"
+          strokeWidth="0.9"
+          opacity="0.5"
         />
       ))}
 
-      {/* Primary skeleton limbs */}
-      <g
-        stroke={accentHex}
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
-      >
-        <line x1={j.shoulder.x} y1={j.shoulder.y} x2={j.hip.x} y2={j.hip.y} />
+      {/* Subtle accent muscle glow under primary silhouette */}
+      {glowFilterId && (
+        <g filter={`url(#${glowFilterId})`} opacity="0.34" aria-hidden="true">
+          {renderCapsule(j.shoulder, j.hip, 5.8, 4.1, accentHex, 'none', 1, 'glow-torso', 0)}
+          {renderCapsule(j.hip, j.knee, 3.9, 2.7, accentHex, 'none', 0.85, 'glow-thigh', 0)}
+          {renderCapsule(j.shoulder, j.elbow, 3.3, 2.4, accentHex, 'none', 0.85, 'glow-uarm', 0)}
+        </g>
+      )}
+
+      {/* Primary anatomical tapered capsule limbs & torso */}
+      <g>
+        {renderCapsule(j.hip, j.knee, 3.9, 2.7, '#1B2432', accentHex, 0.98, 'f-thigh', 1.1)}
+        {renderCapsule(j.knee, j.ankle, 2.7, 1.8, '#1B2432', accentHex, 0.98, 'f-shin', 1.1)}
+        {renderCapsule(j.shoulder, j.hip, 5.6, 3.9, accentHex, '#0B0E14', 0.24, 'f-torso-tint', 0)}
+        {renderCapsule(j.shoulder, j.hip, 5.6, 3.9, '#16202E', accentHex, 0.96, 'f-torso', 1.25)}
+        {renderCapsule(j.shoulder, j.hip, 4.0, 2.5, accentHex, 'none', 0.22, 'f-torso-muscle', 0)}
+        {renderCapsule(j.shoulder, j.neck, 2.3, 1.9, '#16202E', accentHex, 0.95, 'f-neck', 0.9)}
+        {renderCapsule(j.shoulder, j.elbow, 3.2, 2.3, '#1B2432', accentHex, 0.98, 'f-uarm', 1.1)}
+        {renderCapsule(j.elbow, j.wrist, 2.3, 1.6, '#1B2432', accentHex, 0.98, 'f-farm', 1.1)}
+        {/* Subtle inner anatomical highlight lines */}
         <line
           x1={j.shoulder.x}
           y1={j.shoulder.y}
-          x2={j.neck.x}
-          y2={j.neck.y}
-          strokeWidth="2.8"
+          x2={j.hip.x}
+          y2={j.hip.y}
+          stroke={accentHex}
+          strokeWidth="1.2"
+          strokeLinecap="round"
+          opacity="0.65"
         />
-        <polyline
-          points={`${j.shoulder.x},${j.shoulder.y} ${j.elbow.x},${j.elbow.y} ${j.wrist.x},${j.wrist.y}`}
+        <line
+          x1={j.shoulder.x}
+          y1={j.shoulder.y}
+          x2={j.elbow.x}
+          y2={j.elbow.y}
+          stroke={accentHex}
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          opacity="0.55"
         />
-        <polyline
-          points={`${j.hip.x},${j.hip.y} ${j.knee.x},${j.knee.y} ${j.ankle.x},${j.ankle.y}`}
+        <line
+          x1={j.hip.x}
+          y1={j.hip.y}
+          x2={j.knee.x}
+          y2={j.knee.y}
+          stroke={accentHex}
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          opacity="0.55"
         />
       </g>
 
@@ -801,11 +880,11 @@ function renderSkeleton(
             key={`hl-${key}`}
             cx={pt.x}
             cy={pt.y}
-            r={key === 'head' ? 8.5 : 5.2}
+            r={key === 'head' ? 8.5 : 5.4}
             fill={accentHex}
-            fillOpacity="0.2"
+            fillOpacity="0.18"
             stroke={accentHex}
-            strokeWidth="1.2"
+            strokeWidth="1.15"
             strokeOpacity="0.85"
             className={animateHighlights ? 'animate-pulse motion-reduce:animate-none' : undefined}
           />
@@ -823,10 +902,10 @@ function renderSkeleton(
             key={`jt-${key}`}
             cx={pt.x}
             cy={pt.y}
-            r={2.2}
+            r={key === 'shoulder' || key === 'hip' ? 2.1 : 1.75}
             fill="#090B0E"
             stroke={accentHex}
-            strokeWidth="1.35"
+            strokeWidth="1.15"
           />
         );
       })}
@@ -836,9 +915,17 @@ function renderSkeleton(
         cx={j.head.x}
         cy={j.head.y}
         r={5.5}
-        fill="#0B0E14"
+        fill="#131B26"
         stroke={accentHex}
-        strokeWidth="2.1"
+        strokeWidth="1.7"
+      />
+      <circle
+        cx={j.head.x - 1.4}
+        cy={j.head.y - 1.6}
+        r={1.7}
+        fill={accentHex}
+        opacity="0.22"
+        aria-hidden="true"
       />
     </g>
   );
@@ -853,6 +940,8 @@ interface FramePanelProps {
   compact: boolean;
   showArrows?: boolean;
   showGuides?: boolean;
+  progressT?: number;
+  ghostJoints?: PoseJoints;
 }
 
 function FramePanel({
@@ -864,32 +953,52 @@ function FramePanel({
   compact,
   showArrows = true,
   showGuides = false,
+  progressT,
+  ghostJoints,
 }: FramePanelProps) {
   const label = frame.label ?? defaultLabel;
   const arrows = showArrows ? frame.arrows ?? [] : [];
+  const glowFilterId = `glow-${markerPrefix}`;
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border-dim bg-[#0B0E14]">
+    <div className="overflow-hidden rounded-xl border border-border-dim bg-[#0B0E14]">
       <div
         className={`flex items-center justify-between border-b border-border-dim/80 bg-canvas/95 font-mono font-semibold uppercase tracking-wider text-ink-muted ${
-          compact ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-2.5 py-1 text-[10.5px]'
+          compact ? 'px-2 py-1 text-xs' : 'px-3 py-1.5 text-xs'
         }`}
       >
         <span className="truncate">{label}</span>
-        <span
-          aria-hidden="true"
-          className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full opacity-85"
-          style={{ backgroundColor: accentHex }}
-        />
+        {progressT !== undefined ? (
+          <div className="ml-2 flex items-center gap-1.5" aria-hidden="true">
+            <div className="relative h-1 w-12 overflow-hidden rounded-full bg-border-dim">
+              <div
+                className="h-full rounded-full"
+                style={{
+                  width: `${Math.round(progressT * 100)}%`,
+                  backgroundColor: accentHex,
+                }}
+              />
+            </div>
+          </div>
+        ) : (
+          <span
+            aria-hidden="true"
+            className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full opacity-85"
+            style={{ backgroundColor: accentHex }}
+          />
+        )}
       </div>
 
       <svg
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        className={`block w-full ${compact ? 'h-auto max-h-[104px]' : 'h-auto'}`}
+        className={`block w-full ${compact ? 'h-auto max-h-[112px]' : 'h-auto'}`}
         role="img"
-        aria-label={`${label} form diagram`}
+        aria-label={`${label} biomechanical diagram`}
       >
         <defs>
+          <filter id={glowFilterId} x="-35%" y="-35%" width="170%" height="170%">
+            <feGaussianBlur stdDeviation="2.0" />
+          </filter>
           {arrows.map((arrow, idx) => {
             const color = resolveArrowColor(arrow.color, accentHex);
             const markerId = `${markerPrefix}-${idx}`;
@@ -938,7 +1047,8 @@ function FramePanel({
         />
 
         {renderProps(spec.props, spec.groundY, frame.joints, showGuides)}
-        {renderSkeleton(frame, accentHex, spec.props?.foot, false)}
+        {ghostJoints && renderGhostPose(ghostJoints, accentHex)}
+        {renderSkeleton(frame, accentHex, spec.props?.foot, false, glowFilterId)}
         {showArrows && renderArrows(frame.arrows, markerPrefix, accentHex)}
         {showGuides && renderAnnotations(spec.props?.annotations)}
       </svg>
@@ -946,7 +1056,14 @@ function FramePanel({
   );
 }
 
-type PoseViewMode = 'dual' | 'start' | 'peak';
+type PoseViewMode = 'animate' | 'start' | 'peak';
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 export function ExerciseDiagram({
   spec,
@@ -958,35 +1075,109 @@ export function ExerciseDiagram({
   const reactId = useId();
   const safeId = reactId.replace(/[^a-zA-Z0-9_-]/g, '');
   const accentHex = ACCENT_HEX[accent];
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const [viewMode, setViewMode] = useState<PoseViewMode>('dual');
+  const [viewMode, setViewMode] = useState<PoseViewMode>(() =>
+    interactive && !prefersReducedMotion() ? 'animate' : 'start'
+  );
   const [showGuides, setShowGuides] = useState(false);
+  const [isVisible, setIsVisible] = useState(true);
+  const [animT, setAnimT] = useState(0);
 
   const hasGuides = Boolean(
     spec.props?.comPlumb || (spec.props?.annotations && spec.props.annotations.length > 0)
   );
 
   useEffect(() => {
-    setViewMode('dual');
+    setViewMode(interactive && !prefersReducedMotion() ? 'animate' : 'start');
     setShowGuides(false);
-  }, [spec]);
+    setAnimT(0);
+  }, [spec, interactive]);
+
+  // Pause rAF loop automatically when off-screen
+  useEffect(() => {
+    if (!interactive || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsVisible(entries.some((entry) => entry.isIntersecting));
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [interactive]);
+
+  // Rigid-bone FK ping-pong loop (respects prefers-reduced-motion & hidden tabs)
+  useEffect(() => {
+    if (!interactive || viewMode !== 'animate' || !isVisible || prefersReducedMotion()) {
+      return;
+    }
+    let rafId = 0;
+    let startMs: number | null = null;
+    let disposed = false;
+
+    const tick = (nowMs: number) => {
+      if (disposed) return;
+      if (document.visibilityState === 'hidden') {
+        startMs = null;
+        return;
+      }
+      if (startMs === null) startMs = nowMs;
+      setAnimT(pingPongPhase(nowMs - startMs, 2800));
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const onVis = () => {
+      if (document.visibilityState === 'visible' && !disposed) {
+        startMs = null;
+        window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [interactive, viewMode, isVisible, spec]);
 
   const effectiveGuides = interactive ? showGuides : false;
 
   const viewModes: Array<{ id: PoseViewMode; label: string }> = [
-    { id: 'dual', label: 'Dual' },
+    { id: 'animate', label: 'Animate' },
     { id: 'start', label: 'Start' },
     { id: 'peak', label: 'Peak' },
   ];
 
+  const activeFrame =
+    viewMode === 'animate'
+      ? buildFkFrame(spec, animT)
+      : viewMode === 'start'
+        ? spec.frames[0]
+        : spec.frames[1];
+
+  const ghostJoints =
+    viewMode === 'animate'
+      ? animT >= 0.5
+        ? spec.frames[0].joints
+        : spec.frames[1].joints
+      : undefined;
+
   return (
-    <div className={className}>
+    <div ref={containerRef} className={className}>
       {interactive && (
         <div className="mb-2 flex items-center justify-between gap-2">
           <div
             role="group"
             aria-label="Diagram pose view"
-            className="inline-flex rounded-lg border border-border-dim bg-canvas p-0.5"
+            className="inline-flex rounded-xl border border-border-dim bg-canvas p-0.5"
           >
             {viewModes.map((mode) => {
               const active = viewMode === mode.id;
@@ -996,7 +1187,7 @@ export function ExerciseDiagram({
                   type="button"
                   onClick={() => setViewMode(mode.id)}
                   aria-pressed={active}
-                  className={`min-h-[44px] rounded-md px-2.5 font-mono text-[11px] font-bold uppercase tracking-wide transition active:scale-[0.97] ${
+                  className={`min-h-[44px] rounded-lg px-2.5 text-xs font-bold transition active:scale-[0.97] ${
                     active
                       ? 'bg-surface-raised text-ink'
                       : 'text-ink-dim hover:text-ink-muted'
@@ -1013,7 +1204,7 @@ export function ExerciseDiagram({
               type="button"
               onClick={() => setShowGuides((prev) => !prev)}
               aria-pressed={showGuides}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] font-bold uppercase tracking-wide transition active:scale-[0.97] ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
                 showGuides
                   ? 'border-border-dim bg-surface-raised text-ink'
                   : 'border-border-dim/80 bg-canvas text-ink-dim hover:text-ink-muted'
@@ -1033,17 +1224,27 @@ export function ExerciseDiagram({
         </div>
       )}
 
-      {interactive && viewMode !== 'dual' ? (
-        <div className="mx-auto max-w-[300px]">
+      {interactive ? (
+        <div className="mx-auto max-w-[344px]">
           <FramePanel
-            frame={viewMode === 'start' ? spec.frames[0] : spec.frames[1]}
-            defaultLabel={viewMode === 'start' ? 'Start' : 'Peak'}
+            frame={activeFrame}
+            defaultLabel={
+              viewMode === 'animate'
+                ? animT >= 0.5
+                  ? spec.frames[1].label ?? 'Peak'
+                  : spec.frames[0].label ?? 'Start'
+                : viewMode === 'start'
+                  ? 'Start'
+                  : 'Peak'
+            }
             spec={spec}
             accentHex={accentHex}
             markerPrefix={`ed-${safeId}-${viewMode}`}
             compact={false}
             showArrows
             showGuides={effectiveGuides}
+            progressT={viewMode === 'animate' ? animT : undefined}
+            ghostJoints={ghostJoints}
           />
         </div>
       ) : (
@@ -1064,7 +1265,7 @@ export function ExerciseDiagram({
 
           <span
             aria-hidden="true"
-            className={`pointer-events-none absolute left-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-[11px] font-bold text-ink-muted shadow-sm ${
+            className={`pointer-events-none absolute left-1/2 z-10 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border-dim bg-surface text-xs font-bold text-ink-muted shadow-sm ${
               compact ? 'top-[calc(50%+10px)]' : 'top-[calc(50%+12px)]'
             }`}
           >
@@ -1087,3 +1288,4 @@ export function ExerciseDiagram({
 }
 
 export default ExerciseDiagram;
+

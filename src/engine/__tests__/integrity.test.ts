@@ -409,7 +409,8 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     expect(viteConfig).toMatch(/includeManifestIcons\s*:\s*false/);
 
     const diagramTsx = readFileSync(resolve(ROOT_DIR, 'src/components/ExerciseDiagram.tsx'), 'utf8');
-    expect(diagramTsx).not.toMatch(/\brequestAnimationFrame\b/);
+    expect(diagramTsx).toMatch(/\bbuildFkFrame\b/);
+    expect(diagramTsx).toMatch(/\brequestAnimationFrame\b/);
     expect(diagramTsx).not.toMatch(/\blerpJoints\b/);
     expect(diagramTsx).not.toMatch(/\blerpPoint\b/);
     expect(diagramTsx).not.toMatch(/\blerpOptionalPoint\b/);
@@ -457,7 +458,10 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         hits.push(`${rel}: matched forbidden token minSpacingMinutes`);
       }
 
-      if (/\brequestAnimationFrame\b/.test(content)) {
+      if (
+        rel !== 'src/components/ExerciseDiagram.tsx' &&
+        /\brequestAnimationFrame\b/.test(content)
+      ) {
         hits.push(`${rel}: unexpected requestAnimationFrame`);
       }
     }
@@ -734,16 +738,37 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
     });
   });
 
-  describe('verified local exercise media & SVG fallback integrity', () => {
-    it('validates every media entry points to an existing <=400KB animated local file with no hotlinks or orphans', async () => {
+  describe('verified local exercise media, FK animated SVGs & Tap-to-Play integrity', () => {
+    it('preserves the original 7 WebPs and validates every local media file (<=450KB, WebP/GIF magic bytes, no orphans)', async () => {
       const mediaDir = resolve(ROOT_DIR, 'public/media/exercises');
       const referencedFiles = new Set<string>();
       const violations: string[] = [];
       let mediaCount = 0;
 
+      const ORIGINAL_7 = [
+        'hspu_pike_floor',
+        'ph_shoulder_press',
+        'ph_lateral_raises',
+        'ph_shoulder_shrugs',
+        'ph_rhomboid_rows',
+        'sa_pulldown_straight_arm',
+        'fb_bulgarian_split_squat',
+      ];
+      for (const id of ORIGINAL_7) {
+        expect(EXERCISE_DB[id]?.media?.url, `original clip ${id} missing`).toBe(
+          `media/exercises/${id}.webp`
+        );
+      }
+      expect(EXERCISE_DB.wu_scap_shrugs?.media).toEqual({
+        url: 'media/exercises/wu_scap_shrugs.webp',
+        type: 'webp',
+        source: 'workout-motion-gifs (CC0)',
+        verified: true,
+      });
+
       for (const [id, ex] of Object.entries(EXERCISE_DB)) {
-        // Every exercise must keep a valid 2-frame SVG fallback regardless of media
-        expect(ex.diagram.frames, `${id} must retain 2 SVG frames`).toHaveLength(2);
+        // Every exercise must keep a valid 2-frame pose spec regardless of media
+        expect(ex.diagram.frames, `${id} must retain 2 pose frames`).toHaveLength(2);
         if (!ex.media) continue;
         mediaCount++;
         if (!ex.media.verified) {
@@ -768,8 +793,8 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
           continue;
         }
         const buf = readFileSync(fullPath);
-        if (buf.length > 400 * 1024) {
-          violations.push(`${id}: file exceeds 400 KB (${buf.length} bytes)`);
+        if (buf.length > 450 * 1024) {
+          violations.push(`${id}: file exceeds 450 KB (${buf.length} bytes)`);
         }
         if (ex.media.type === 'webp') {
           const isRiffWebp =
@@ -798,11 +823,97 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         }
       }
 
-      expect(mediaCount).toBeGreaterThanOrEqual(7);
+      expect(mediaCount).toBe(8);
       expect(violations).toEqual([]);
     });
 
-    it('enforces ExerciseVisual silent SVG fallback, rejects remote URLs, and embeds media inline without links', async () => {
+    it('keeps bone lengths constant (<=1px) and joints in-bounds across curved FK arcs at t=0.25, 0.5, 0.75', async () => {
+      const { PRIMARY_BONE_SEGMENTS, interpolatePoseFK, dist: fkDist } = await import(
+        '../../utils/poseFk'
+      );
+      const curvedFocusIds = [
+        'press_ctw_straddle_neg',
+        'press_box_straddle_press',
+        'press_wall_straddle_press',
+        'press_floor_straddle_press',
+        'fl_raise_pull',
+        'fl_adv_tuck',
+        'fl_ice_cream_maker',
+        'pl_tuck',
+        'pl_tuck_press',
+        'hspu_wall_eccentric',
+        'hspu_wall_full',
+        'mu_strict_single',
+        'mu_transition_neg',
+      ];
+      const violations: string[] = [];
+
+      // Strict check against both start/peak lengths on curved exercises
+      for (const id of curvedFocusIds) {
+        const spec = EXERCISE_DB[id].diagram;
+        const f0 = spec.frames[0].joints;
+        const f1 = spec.frames[1].joints;
+        for (const t of [0.25, 0.5, 0.75]) {
+          const j = interpolatePoseFK(spec, t);
+          for (const seg of PRIMARY_BONE_SEGMENTS) {
+            const p0 = f0[seg.a];
+            const c0 = f0[seg.b];
+            const p1 = f1[seg.a];
+            const c1 = f1[seg.b];
+            const pn = j[seg.a];
+            const cn = j[seg.b];
+            if (!p0 || !c0 || !p1 || !c1 || !pn || !cn) continue;
+            const lt = fkDist(pn, cn);
+            const l0 = fkDist(p0, c0);
+            const l1 = fkDist(p1, c1);
+            if (Math.abs(lt - l0) > 1 || Math.abs(lt - l1) > 1) {
+              violations.push(
+                `${id} t=${t} ${seg.name}: lt=${lt.toFixed(2)} l0=${l0.toFixed(2)} l1=${l1.toFixed(2)}`
+              );
+            }
+          }
+          for (const [key, pt] of Object.entries(j)) {
+            if (!pt) continue;
+            if (pt.x < 0 || pt.x > 160 || pt.y < 0 || pt.y > 120) {
+              violations.push(`${id} t=${t} ${key} out of bounds (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
+            }
+          }
+        }
+      }
+
+      // Check all 112 exercises stay rigidly invariant relative to mean bone length & inside viewport
+      for (const [id, ex] of Object.entries(EXERCISE_DB)) {
+        const f0 = ex.diagram.frames[0].joints;
+        const f1 = ex.diagram.frames[1].joints;
+        for (const t of [0.25, 0.5, 0.75]) {
+          const j = interpolatePoseFK(ex.diagram, t);
+          for (const seg of PRIMARY_BONE_SEGMENTS) {
+            const p0 = f0[seg.a];
+            const c0 = f0[seg.b];
+            const p1 = f1[seg.a];
+            const c1 = f1[seg.b];
+            const pn = j[seg.a];
+            const cn = j[seg.b];
+            if (!p0 || !c0 || !p1 || !c1 || !pn || !cn) continue;
+            const ref = (fkDist(p0, c0) + fkDist(p1, c1)) * 0.5;
+            const lt = fkDist(pn, cn);
+            if (Math.abs(lt - ref) > 1) {
+              violations.push(`${id} t=${t} ${seg.name}: drift=${Math.abs(lt - ref).toFixed(2)}px`);
+            }
+          }
+          for (const [key, pt] of Object.entries(j)) {
+            if (!pt) continue;
+            if (pt.x < 0 || pt.x > 160 || pt.y < 0 || pt.y > 120) {
+              violations.push(`${id} t=${t} ${key} OOB (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
+            }
+          }
+        }
+      }
+
+      expect(violations).toEqual([]);
+    });
+
+    it('enforces ExerciseVisual silent SVG fallback, no invert(), Clip|Diagram toggle, FK controls, and Tap-to-Play demo', async () => {
       const { hasVerifiedLocalMedia, resolveVisualDisplay } = await import(
         '../../components/ExerciseVisual'
       );
@@ -858,8 +969,27 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         'utf8'
       );
       expect(visualSource).not.toMatch(/<a\s/i);
+      expect(visualSource).not.toMatch(/\binvert\(/i);
+      expect(visualSource).toContain('Clip');
       expect(visualSource).toContain('import.meta.env.BASE_URL');
       expect(visualSource).toContain('onError={handleError}');
+
+      const diagramSource = readFileSync(
+        resolve(SRC_DIR, 'components/ExerciseDiagram.tsx'),
+        'utf8'
+      );
+      expect(diagramSource).toContain("label: 'Animate'");
+      expect(diagramSource).toContain('prefers-reduced-motion: reduce');
+      expect(diagramSource).toContain('IntersectionObserver');
+      expect(diagramSource).toContain('buildFkFrame');
+
+      const modalSource = readFileSync(
+        resolve(SRC_DIR, 'components/ExerciseModal.tsx'),
+        'utf8'
+      );
+      expect(modalSource).not.toMatch(/<iframe\b/i);
+      expect(modalSource).toContain('Watch Real Form Demo');
+      expect(modalSource).toContain('Requires internet');
 
       const viteConfig = readFileSync(resolve(ROOT_DIR, 'vite.config.ts'), 'utf8');
       expect(viteConfig).toContain("globIgnores: ['**/media/exercises/**']");

@@ -7,10 +7,12 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  PlayCircle,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Target,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
@@ -187,6 +189,10 @@ export function ExerciseModal({
   onAdvanceMicroStep,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
+  const [formDemoOpen, setFormDemoOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -196,7 +202,18 @@ export function ExerciseModal({
 
   useEffect(() => {
     setNeckCueOpen(false);
+    setFormDemoOpen(false);
   }, [exercise?.id]);
+
+  useEffect(() => {
+    const syncOnline = () => setIsOnline(navigator.onLine);
+    window.addEventListener('online', syncOnline);
+    window.addEventListener('offline', syncOnline);
+    return () => {
+      window.removeEventListener('online', syncOnline);
+      window.removeEventListener('offline', syncOnline);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -689,16 +706,53 @@ export function ExerciseModal({
             </div>
           )}
 
-          {/* Search Form on YouTube */}
-          <a
-            href={youtubeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-border-dim bg-surface-raised px-4 text-[13px] font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98]"
-          >
-            <ExternalLink className="h-4 w-4 shrink-0 text-ink-muted" strokeWidth={2} />
-            <span>Search Form on YouTube</span>
-          </a>
+          {/* Tier 3: On-demand Tap-to-Play Real Form Demo (zero background iframes / autoplay) */}
+          <div className="rounded-xl border border-border-dim bg-surface-raised">
+            <button
+              type="button"
+              onClick={() => setFormDemoOpen((prev) => !prev)}
+              aria-expanded={formDemoOpen}
+              className="flex min-h-[46px] w-full items-center justify-between gap-2 px-4 text-left text-[13px] font-semibold text-ink transition hover:bg-canvas/40 active:scale-[0.98]"
+            >
+              <span className="flex items-center gap-2">
+                {isOnline ? (
+                  <PlayCircle className="h-4 w-4 shrink-0 text-sa" strokeWidth={2} />
+                ) : (
+                  <WifiOff className="h-4 w-4 shrink-0 text-ink-dim" strokeWidth={2} />
+                )}
+                <span>Watch Real Form Demo</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-dim">
+                {!isOnline && <span>Requires internet</span>}
+                {formDemoOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            {formDemoOpen && (
+              <div className="space-y-2.5 border-t border-border-dim/80 bg-canvas/60 px-3.5 py-3">
+                <p className="text-xs leading-relaxed text-ink-muted">
+                  {isOnline
+                    ? `Opens a curated high-signal form search for "${exercise.youtubeQuery}" only when you tap below — nothing loads in the background.`
+                    : 'You appear to be offline. Real human video search requires internet; use the local Clip or animated FK Diagram above meanwhile.'}
+                </p>
+                {isOnline && (
+                  <a
+                    href={youtubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-sa/40 bg-sa/12 px-3.5 text-xs font-bold text-sa transition hover:bg-sa/20 active:scale-[0.98]"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                    <span>Open Curated Form Search on YouTube</span>
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

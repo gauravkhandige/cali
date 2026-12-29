@@ -58,8 +58,8 @@ Calisthenics OS is a local-first, Android-first Progressive Web App (PWA) built 
 - **Clarity**: Zero medical banners or disclaimer clutter on main workout cards. Keep cervical-safety guidance concise inside exercise details/swaps (`neckSafetyCue`, `cervicalSafeSwapId`).
 - **Offline Fonts**: Use system font stacks only (no remote Google Fonts requests).
 
-## Biomechanical SVG Diagram Rules
-Every verified 2-frame exercise diagram (`ExerciseDiagramSpec`) renders in a consistent coordinate space:
+## Biomechanical SVG Diagram Rules (Rigid-Bone FK Animated Engine)
+Every verified exercise diagram (`ExerciseDiagramSpec`) renders in a consistent coordinate space:
 - `viewBox="0 0 160 120"` with `groundY = 102`.
 - Joint coordinates (`PoseJoints`): required `{ head, neck, shoulder, elbow, wrist, hip, knee, ankle }`, optional `{ backShoulder, backElbow, backWrist, backHip, backKnee, backAnkle }`.
 - Realistic human segment lengths:
@@ -69,14 +69,15 @@ Every verified 2-frame exercise diagram (`ExerciseDiagramSpec`) renders in a con
   - Thigh (`hip` -> `knee`): **19–22px**
   - Shin (`knee` -> `ankle`): **18–21px**
   - Head radius: **5.5px**
-- **Physical contact**: Wrists must physically touch the support surface (floor `y=102`, parallettes bar, pull-up bar `barY`, box top, bench top, etc.).
-- **Limb styling**: Primary cyan (`#38BDF8`) or orange (`#F97316`) strokes at `strokeWidth="3.5"` and `strokeLinecap="round"`.
-- **Motion cues**: Dashed green/amber motion arrows (`MotionArrow`) connecting frame states.
+- **Rigid-Bone Forward Kinematics (`ExerciseDiagram.tsx`)**: Animate smoothly (`requestAnimationFrame` ease-in-out ping-pong, paused off-screen and under `prefers-reduced-motion: reduce`) by interpolating joint angles along the shortest arc (`[-PI, PI]`) from the anchored primary contact point (wrists on `groundY`/parallettes/`barY`, or feet on `groundY`) so every bone length stays constant within `<= 1px`.
+- **Anatomical Capsule Styling**: Layered tapered limb/torso capsules with front/back shading for 3/4 depth, subtle accent glow (Cyan SA, Orange BA, Emerald Football, Purple GtG/Physio), dashed directional motion arrows, `Animate | Start | Peak` controls (default `Animate`, or `Start` for reduced motion), and default-off `Guides` toggle.
+- **Physical contact**: Anchored hands/feet must physically stay locked to their support surface (`groundY`, parallettes bar, pull-up bar `barY`, box top, bench top, etc.).
 - **Referential integrity**: 100% of `exerciseId`, `cervicalSafeSwapId`, and `restMobilityExerciseId` references must resolve to a real `ExerciseDef` entry (112 canonical IDs).
 
-## Verified Local Exercise Media & SVG Fallback Rules
-- **Local-only animated GIF/WebP assets**: Store verified, license-safe animated demonstrations strictly under `public/media/exercises/<exercise-id>.(gif|webp)` (`<= 400 KB` each). **NO** external hotlinked URLs, **NO** `<a>` hyperlinks to remote GIFs, and **NO** Base64-inlining into JS/TS bundles.
-- **Schema (`ExerciseDef.media`)**: Optional `{ url: string; type: 'gif' | 'webp'; source: string; verified: boolean }` where `url` is a relative local path (`media/exercises/<file>`). Never remove or weaken existing `diagram` (`ExerciseDiagramSpec`) 2-frame SVGs.
-- **100% Accuracy Gate**: Attach `media` ONLY for exact, verified demonstrations of that movement. Leave `media: undefined` for specialized calisthenics drills without an exact verified clip.
-- **Workbox Caching (`vite.config.ts`)**: Exclude `media/exercises/**` from upfront precache (`globPatterns` / `globIgnores`) and cache `/\/media\/exercises\//` via `CacheFirst` runtime caching (`exercise-media-v1`).
-- **Rendering (`src/components/ExerciseVisual.tsx`)**: Auto-play inline via `<img src={`${import.meta.env.BASE_URL}${media.url}`} />` with `GIF | Diagram` toggle only when `media.verified` is true. Show `<ExerciseDiagram />` while loading and silently fall back permanently to `<ExerciseDiagram />` on error, `naturalWidth === 0`, or uncached offline load.
+## Verified Local Exercise Media, SVG Fallback & Tap-to-Play Rules
+- **Local-only animated WebP/GIF assets**: Store verified, license-safe animated demonstrations strictly under `public/media/exercises/<exercise-id>.(gif|webp)` (`<= 450 KB` each, preserving the original 7 verified clips untouched). **NO** external hotlinked URLs, **NO** `<a>` hyperlinks to remote GIFs, **NO** CSS `invert()` on WebPs, and **NO** Base64-inlining into JS/TS bundles.
+- **Schema (`ExerciseDef.media`)**: Optional `{ url: string; type: 'gif' | 'webp'; source: string; verified: boolean }` where `url` is a relative local path (`media/exercises/<file>`). Never remove or weaken existing `diagram` (`ExerciseDiagramSpec`) poses.
+- **100% Accuracy Gate**: Attach `media` ONLY for exact, verified demonstrations of that exact movement (incl. exact matches from `RomashkaHEHE/workout-motion-gifs` CC0 1.0). Leave `media: undefined` for specialized or mismatched drills so they use the FK animated SVG.
+- **Workbox Caching (`vite.config.ts`)**: Exclude `media/exercises/**` from upfront precache (`globIgnores`, `navigateFallbackDenylist`) and cache `/\/media\/exercises\//` via `CacheFirst` runtime caching (`exercise-media-v1`).
+- **Rendering (`src/components/ExerciseVisual.tsx`)**: Auto-play inline via `<img src={`${import.meta.env.BASE_URL}${media.url}`} />` inside an `aspect-[4/3] object-contain rounded-xl` container with `Clip | Diagram` toggle only when `media.verified` is true. Show `<ExerciseDiagram />` while loading and silently fall back permanently to `<ExerciseDiagram />` on error, `naturalWidth === 0`, or uncached offline load.
+- **Tier 3 Tap-to-Play Real Form Demo (`ExerciseModal.tsx`)**: Explicit tap-only `Watch Real Form Demo` action (no background iframes, no autoplay, offline-aware `"Requires internet"` hint when `navigator.onLine === false`).

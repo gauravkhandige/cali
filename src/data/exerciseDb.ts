@@ -1473,6 +1473,12 @@ const VERIFIED_LOCAL_MEDIA: Partial<Record<string, ExerciseMedia>> = {
     source: 'wger · CC BY-SA 4.0 (Goulart)',
     verified: true,
   },
+  wu_scap_shrugs: {
+    url: 'media/exercises/wu_scap_shrugs.webp',
+    type: 'webp',
+    source: 'workout-motion-gifs (CC0)',
+    verified: true,
+  },
 };
 
 function ex(input: ExerciseInput): ExerciseDef {

@@ -100,7 +100,7 @@ export function ExerciseVisual({ exercise, accent }: ExerciseVisualProps) {
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim">
-          {viewMode === 'media' ? 'Loop Demo' : 'Biomechanical Diagram'}
+          {viewMode === 'media' ? 'Loop Clip' : 'FK Diagram'}
         </span>
         <div
           role="tablist"
@@ -121,7 +121,7 @@ export function ExerciseVisual({ exercise, accent }: ExerciseVisualProps) {
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
-            GIF
+            Clip
           </button>
           <button
             type="button"
@@ -155,7 +155,7 @@ export function ExerciseVisual({ exercise, accent }: ExerciseVisualProps) {
             onError={handleError}
             className={`${
               status === 'loaded'
-                ? 'block aspect-[4/3] w-full bg-[#0D1117] object-contain'
+                ? 'block aspect-[4/3] w-full rounded-xl bg-[#0D1117] object-contain'
                 : 'pointer-events-none absolute inset-0 h-full w-full opacity-0'
             }`}
           />
