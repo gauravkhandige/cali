@@ -3,6 +3,7 @@ import type {
   DiagramProps,
   ExerciseCategory,
   ExerciseDef,
+  ExerciseMedia,
   MotionArrow,
   Point,
   PoseJoints,
@@ -1429,6 +1430,51 @@ const EXERCISE_COACH_META: Record<string, ExerciseCoachMeta> = {
   },
 };
 
+const VERIFIED_LOCAL_MEDIA: Partial<Record<string, ExerciseMedia>> = {
+  hspu_pike_floor: {
+    url: 'media/exercises/hspu_pike_floor.webp',
+    type: 'webp',
+    source: 'Wikimedia Commons · CC BY-SA 4.0 (Danielflefil)',
+    verified: true,
+  },
+  ph_shoulder_press: {
+    url: 'media/exercises/ph_shoulder_press.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+  ph_lateral_raises: {
+    url: 'media/exercises/ph_lateral_raises.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+  ph_shoulder_shrugs: {
+    url: 'media/exercises/ph_shoulder_shrugs.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+  ph_rhomboid_rows: {
+    url: 'media/exercises/ph_rhomboid_rows.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+  sa_pulldown_straight_arm: {
+    url: 'media/exercises/sa_pulldown_straight_arm.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+  fb_bulgarian_split_squat: {
+    url: 'media/exercises/fb_bulgarian_split_squat.webp',
+    type: 'webp',
+    source: 'wger · CC BY-SA 4.0 (Goulart)',
+    verified: true,
+  },
+};
+
 function ex(input: ExerciseInput): ExerciseDef {
   const meta = EXERCISE_COACH_META[input.id];
   const ladderMicroSteps =
@@ -1436,6 +1482,7 @@ function ex(input: ExerciseInput): ExerciseDef {
       ? SKILL_LADDERS[input.skillId]?.rungs.find((r) => r.rung === input.rung)?.microSteps
       : undefined;
   const microSteps = input.microSteps ?? meta?.microSteps ?? ladderMicroSteps;
+  const media = VERIFIED_LOCAL_MEDIA[input.id];
 
   return {
     id: input.id,
@@ -1469,6 +1516,7 @@ function ex(input: ExerciseInput): ExerciseDef {
     ...(input.altSwapIds ? { altSwapIds: input.altSwapIds } : {}),
     ...(input.contraindications ? { contraindications: input.contraindications } : {}),
     ...(input.gripTag ? { gripTag: input.gripTag } : {}),
+    ...(media ? { media } : {}),
     diagram: {
       groundY: GROUND_Y,
       props: input.props,

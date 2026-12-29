@@ -733,4 +733,139 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
       expect(formatPlainText('0° Lock · PPT')).toBe('Straight elbows · tucked hips');
     });
   });
+
+  describe('verified local exercise media & SVG fallback integrity', () => {
+    it('validates every media entry points to an existing <=400KB animated local file with no hotlinks or orphans', async () => {
+      const mediaDir = resolve(ROOT_DIR, 'public/media/exercises');
+      const referencedFiles = new Set<string>();
+      const violations: string[] = [];
+      let mediaCount = 0;
+
+      for (const [id, ex] of Object.entries(EXERCISE_DB)) {
+        // Every exercise must keep a valid 2-frame SVG fallback regardless of media
+        expect(ex.diagram.frames, `${id} must retain 2 SVG frames`).toHaveLength(2);
+        if (!ex.media) continue;
+        mediaCount++;
+        if (!ex.media.verified) {
+          violations.push(`${id}: media.verified must be true`);
+        }
+        if (/^https?:\/\//i.test(ex.media.url) || /^data:/i.test(ex.media.url)) {
+          violations.push(`${id}: external or data URL forbidden (${ex.media.url})`);
+        }
+        const match = /^media\/exercises\/([a-z0-9_-]+\.(gif|webp))$/i.exec(ex.media.url);
+        if (!match) {
+          violations.push(`${id}: invalid local media path (${ex.media.url})`);
+          continue;
+        }
+        const fileName = match[1];
+        referencedFiles.add(fileName);
+        if (ex.media.type !== match[2].toLowerCase()) {
+          violations.push(`${id}: media.type (${ex.media.type}) does not match extension (${match[2]})`);
+        }
+        const fullPath = join(mediaDir, fileName);
+        if (!existsSync(fullPath)) {
+          violations.push(`${id}: missing file ${fullPath}`);
+          continue;
+        }
+        const buf = readFileSync(fullPath);
+        if (buf.length > 400 * 1024) {
+          violations.push(`${id}: file exceeds 400 KB (${buf.length} bytes)`);
+        }
+        if (ex.media.type === 'webp') {
+          const isRiffWebp =
+            buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+            buf.subarray(8, 12).toString('ascii') === 'WEBP';
+          const isAnimated = buf.includes(Buffer.from('ANIM')) && buf.includes(Buffer.from('ANMF'));
+          if (!isRiffWebp || !isAnimated) {
+            violations.push(`${id}: not a valid animated WebP file`);
+          }
+        } else {
+          const header = buf.subarray(0, 6).toString('ascii');
+          if (header !== 'GIF87a' && header !== 'GIF89a') {
+            violations.push(`${id}: invalid GIF header (${header})`);
+          }
+        }
+        if (!ex.media.source.trim()) {
+          violations.push(`${id}: missing attribution source`);
+        }
+      }
+
+      if (existsSync(mediaDir)) {
+        for (const entry of readdirSync(mediaDir)) {
+          if (!referencedFiles.has(entry)) {
+            violations.push(`orphan file in public/media/exercises/: ${entry}`);
+          }
+        }
+      }
+
+      expect(mediaCount).toBeGreaterThanOrEqual(7);
+      expect(violations).toEqual([]);
+    });
+
+    it('enforces ExerciseVisual silent SVG fallback, rejects remote URLs, and embeds media inline without links', async () => {
+      const { hasVerifiedLocalMedia, resolveVisualDisplay } = await import(
+        '../../components/ExerciseVisual'
+      );
+      const validMedia = {
+        url: 'media/exercises/hspu_pike_floor.webp',
+        type: 'webp' as const,
+        source: 'Wikimedia Commons · CC BY-SA 4.0',
+        verified: true,
+      };
+
+      expect(hasVerifiedLocalMedia(validMedia)).toBe(true);
+      expect(hasVerifiedLocalMedia({ ...validMedia, verified: false })).toBe(false);
+      expect(
+        hasVerifiedLocalMedia({ ...validMedia, url: 'https://example.com/a.gif' })
+      ).toBe(false);
+      expect(
+        hasVerifiedLocalMedia({ ...validMedia, url: 'data:image/gif;base64,R0lGOD' })
+      ).toBe(false);
+
+      // Missing media -> SVG only, no toggle
+      expect(resolveVisualDisplay(undefined, 'error', 'media')).toEqual({
+        showToggle: false,
+        showMediaImg: false,
+        showDiagramFallback: true,
+      });
+      // Loading -> keep SVG fallback underneath while img loads
+      expect(resolveVisualDisplay(validMedia, 'loading', 'media')).toEqual({
+        showToggle: true,
+        showMediaImg: true,
+        showDiagramFallback: true,
+      });
+      // Loaded -> show animated clip inline with toggle
+      expect(resolveVisualDisplay(validMedia, 'loaded', 'media')).toEqual({
+        showToggle: true,
+        showMediaImg: true,
+        showDiagramFallback: false,
+      });
+      // User switches to Diagram tab
+      expect(resolveVisualDisplay(validMedia, 'loaded', 'diagram')).toEqual({
+        showToggle: true,
+        showMediaImg: false,
+        showDiagramFallback: true,
+      });
+      // Error / naturalWidth === 0 / offline uncached -> hide toggle & permanently show SVG
+      expect(resolveVisualDisplay(validMedia, 'error', 'media')).toEqual({
+        showToggle: false,
+        showMediaImg: false,
+        showDiagramFallback: true,
+      });
+
+      const visualSource = readFileSync(
+        resolve(SRC_DIR, 'components/ExerciseVisual.tsx'),
+        'utf8'
+      );
+      expect(visualSource).not.toMatch(/<a\s/i);
+      expect(visualSource).toContain('import.meta.env.BASE_URL');
+      expect(visualSource).toContain('onError={handleError}');
+
+      const viteConfig = readFileSync(resolve(ROOT_DIR, 'vite.config.ts'), 'utf8');
+      expect(viteConfig).toContain("globIgnores: ['**/media/exercises/**']");
+      expect(viteConfig).toContain("handler: 'CacheFirst'");
+      expect(viteConfig).toContain("cacheName: 'exercise-media-v1'");
+    });
+  });
 });
+

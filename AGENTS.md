@@ -73,3 +73,10 @@ Every verified 2-frame exercise diagram (`ExerciseDiagramSpec`) renders in a con
 - **Limb styling**: Primary cyan (`#38BDF8`) or orange (`#F97316`) strokes at `strokeWidth="3.5"` and `strokeLinecap="round"`.
 - **Motion cues**: Dashed green/amber motion arrows (`MotionArrow`) connecting frame states.
 - **Referential integrity**: 100% of `exerciseId`, `cervicalSafeSwapId`, and `restMobilityExerciseId` references must resolve to a real `ExerciseDef` entry (112 canonical IDs).
+
+## Verified Local Exercise Media & SVG Fallback Rules
+- **Local-only animated GIF/WebP assets**: Store verified, license-safe animated demonstrations strictly under `public/media/exercises/<exercise-id>.(gif|webp)` (`<= 400 KB` each). **NO** external hotlinked URLs, **NO** `<a>` hyperlinks to remote GIFs, and **NO** Base64-inlining into JS/TS bundles.
+- **Schema (`ExerciseDef.media`)**: Optional `{ url: string; type: 'gif' | 'webp'; source: string; verified: boolean }` where `url` is a relative local path (`media/exercises/<file>`). Never remove or weaken existing `diagram` (`ExerciseDiagramSpec`) 2-frame SVGs.
+- **100% Accuracy Gate**: Attach `media` ONLY for exact, verified demonstrations of that movement. Leave `media: undefined` for specialized calisthenics drills without an exact verified clip.
+- **Workbox Caching (`vite.config.ts`)**: Exclude `media/exercises/**` from upfront precache (`globPatterns` / `globIgnores`) and cache `/\/media\/exercises\//` via `CacheFirst` runtime caching (`exercise-media-v1`).
+- **Rendering (`src/components/ExerciseVisual.tsx`)**: Auto-play inline via `<img src={`${import.meta.env.BASE_URL}${media.url}`} />` with `GIF | Diagram` toggle only when `media.verified` is true. Show `<ExerciseDiagram />` while loading and silently fall back permanently to `<ExerciseDiagram />` on error, `naturalWidth === 0`, or uncached offline load.

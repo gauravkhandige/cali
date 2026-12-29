@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   DAY_NAMES_FULL,
   DAY_NAMES_SHORT,
+  computeActiveTrainingWeek,
   formatElapsedAgo,
   formatShortDate,
+  getClockRolloverUpdate,
   getLocalDateKey,
   getLocalDayIndex,
 } from '../../utils/dateUtils';
+import { resolveTodaySlotType } from '../analytics';
+import { DEFAULT_DAY_SCHEDULE } from '../../data/defaults';
 
 describe('dateUtils', () => {
   it('exports Monday-first day name arrays', () => {
@@ -108,4 +112,49 @@ describe('dateUtils', () => {
       expect(formatElapsedAgo(now - 72 * 60 * 60_000, now)).toBe('3d ago');
     });
   });
+
+  describe('App.tsx clock & override helpers', () => {
+    it('computes active training week cleanly across exact week boundaries and DST windows', () => {
+      expect(computeActiveTrainingWeek('2026-03-02', '2026-03-02')).toBe(1);
+      expect(computeActiveTrainingWeek('2026-03-02', '2026-03-08')).toBe(1);
+      // 2026-03-08 is US DST spring-forward; 2026-03-09 must still cleanly roll to Week 2
+      expect(computeActiveTrainingWeek('2026-03-02', '2026-03-09')).toBe(2);
+      // 2026-11-01 is US DST fall-back; 2026-11-02 is 7 days after 2026-10-26 -> Week 2
+      expect(computeActiveTrainingWeek('2026-10-26', '2026-11-02')).toBe(2);
+      // Clamps before start to 1 and far future to 24
+      expect(computeActiveTrainingWeek('2026-12-29', '2026-12-20')).toBe(1);
+      expect(computeActiveTrainingWeek('2025-01-01', '2026-12-29')).toBe(24);
+      expect(computeActiveTrainingWeek('bad', '2026-12-29')).toBe(1);
+    });
+
+    it('detects midnight clock rollover purely without redundant updates on the same day', () => {
+      const sameDay = new Date(2026, 11, 29, 14, 0, 0, 0);
+      expect(getClockRolloverUpdate({ index: 1, dateKey: '2026-12-29' }, sameDay)).toBeNull();
+
+      const nextDay = new Date(2026, 11, 30, 0, 5, 0, 0);
+      expect(getClockRolloverUpdate({ index: 1, dateKey: '2026-12-29' }, nextDay)).toEqual({
+        index: 2,
+        dateKey: '2026-12-30',
+      });
+    });
+
+    it('honors 1-day temporary overrides for todaySlotType so GtG tapering stays in sync', () => {
+      // Wednesday (index 2) is normally football_match
+      expect(resolveTodaySlotType(DEFAULT_DAY_SCHEDULE, 2, '2026-12-30', undefined)).toBe(
+        'football_match'
+      );
+      expect(
+        resolveTodaySlotType(DEFAULT_DAY_SCHEDULE, 2, '2026-12-30', {
+          '2026-12-30': 'sa_a',
+        })
+      ).toBe('sa_a');
+      // Override on another date must not leak into today
+      expect(
+        resolveTodaySlotType(DEFAULT_DAY_SCHEDULE, 2, '2026-12-30', {
+          '2026-12-31': 'sa_a',
+        })
+      ).toBe('football_match');
+    });
+  });
 });
+

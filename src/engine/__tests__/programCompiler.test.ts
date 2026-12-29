@@ -8,7 +8,13 @@ import {
   WARMUP_SA,
 } from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
-import { compileProgram, getEffectiveDaySlot, getFootballDayPlan } from '../programCompiler';
+import {
+  compileProgram,
+  compileSingleDay,
+  compileSingleWeek,
+  getEffectiveDaySlot,
+  getFootballDayPlan,
+} from '../programCompiler';
 import type {
   AthleteProfile,
   DayIndex,
@@ -698,5 +704,62 @@ describe('programCompiler', () => {
       expect(steppedFl?.microStepLabel).toBeTruthy();
       expect(steppedFl?.microStepLabel).not.toBe(baseFl?.microStepLabel);
     });
+
+    it('matches compileProgram output identically via compileSingleDay and compileSingleWeek', () => {
+      const cases: Array<{
+        goal: PrimaryGoalId;
+        mode: IntensityMode;
+        week: number;
+        day: DayIndex;
+        scheduleOverride?: Partial<Record<DayIndex, 'sa_a' | 'ba_a' | 'football_a' | 'rest'>>;
+        exOverrides?: Record<string, string>;
+      }> = [
+        { goal: 'hspu', mode: 'full', week: 1, day: 1 },
+        { goal: 'press_hs', mode: 'moderate', week: 4, day: 0 },
+        {
+          goal: 'front_lever',
+          mode: 'cervical_safe',
+          week: 3,
+          day: 2,
+          scheduleOverride: { 2: 'sa_a' },
+        },
+        {
+          goal: 'planche',
+          mode: 'full',
+          week: 8,
+          day: 4,
+          exOverrides: { w8_ba_b_A1: 'pseudo_planche_pushup' },
+        },
+        { goal: 'muscle_up', mode: 'full', week: 12, day: 6 },
+      ];
+
+      for (const c of cases) {
+        const profile = makeProfile({ primaryGoal: c.goal, intensityMode: c.mode });
+        const full = compileProgram(profile, c.scheduleOverride, c.exOverrides, {
+          bandLevels: { front_lever: 'light' },
+          microStepIndex: { hspu_r3: 1 },
+        });
+        const expectedWeek = full.weeks[c.week - 1];
+        const actualWeek = compileSingleWeek(profile, c.week, c.scheduleOverride, c.exOverrides, {
+          bandLevels: { front_lever: 'light' },
+          microStepIndex: { hspu_r3: 1 },
+        });
+        expect(actualWeek).toEqual(expectedWeek);
+
+        const actualDay = compileSingleDay(
+          profile,
+          c.week,
+          c.day,
+          c.scheduleOverride,
+          c.exOverrides,
+          {
+            bandLevels: { front_lever: 'light' },
+            microStepIndex: { hspu_r3: 1 },
+          }
+        );
+        expect(actualDay).toEqual(expectedWeek.days[c.day]);
+      }
+    });
   });
 });
+

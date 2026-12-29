@@ -102,3 +102,40 @@ export function formatElapsedAgo(
   const days = Math.floor(hours / 24);
   return `${days}d ago`;
 }
+
+/**
+ * Computes the active 1-indexed training week (clamped to 1..24) using
+ * Math.round on the noon-anchored day delta so 23h/25h DST transitions never
+ * shift week boundaries off by one day.
+ */
+export function computeActiveTrainingWeek(
+  programStartDate: string,
+  todayDateKey: string
+): number {
+  const s = programStartDate.split('-').map(Number);
+  const t = todayDateKey.split('-').map(Number);
+  if (s.length !== 3 || t.length !== 3) return 1;
+  if (s.some((n) => !Number.isFinite(n)) || t.some((n) => !Number.isFinite(n))) {
+    return 1;
+  }
+  const start = new Date(s[0], s[1] - 1, s[2], 12, 0, 0, 0).getTime();
+  const today = new Date(t[0], t[1] - 1, t[2], 12, 0, 0, 0).getTime();
+  const diffDays = Math.round((today - start) / 86_400_000);
+  if (!Number.isFinite(diffDays) || diffDays < 0) return 1;
+  return Math.min(24, Math.floor(diffDays / 7) + 1);
+}
+
+/**
+ * Pure rollover check returning next clock snapshot when the local day or
+ * calendar date changed, or null when unchanged.
+ */
+export function getClockRolloverUpdate(
+  prev: { index: LocalDayIndex; dateKey: string },
+  now: Date = new Date()
+): { index: LocalDayIndex; dateKey: string } | null {
+  const nextIndex = getLocalDayIndex(now);
+  const nextKey = getLocalDateKey(now);
+  if (prev.index === nextIndex && prev.dateKey === nextKey) return null;
+  return { index: nextIndex, dateKey: nextKey };
+}
+

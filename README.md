@@ -7,13 +7,13 @@ Local-first, Android mobile-first Progressive Web App (PWA) for plain-English St
 - **Zero tracking clutter** — lightweight `44×44px` set bubbles on `Today` and current step / limiter calibration inside `Week & Plan` / `Skill Map`.
 - **4-Tab Architecture:** `Today` (5-step daily runbook: Prime → Gym → GtG → Physio → Check-In + Quick-Jump pills & Readiness bar) | `Week & Plan` (`Weekly Schedule | 24-Week Roadmap | Goals & Setup`) | `Skill Map` (Skill Trees, `"I'm Stuck Here"` Plateau Solver, Hold Calibrator, JSON Backup) | `Guide` (`How to Use | HSPU Walkthrough` with 1-tap apply).
 - **Zero-Jargon & Gym/Home Toggle:** Plain-English formatters (`src/utils/plainEnglish.ts`) and compact `Gym` / `Home` header toggle switching between full gym setup and low parallettes only (`Rings` off by default).
-- **112 Verified Exercises / 224 Biomechanical SVG Frames:** `Dual | Start | Peak` toggle, default-off `Guides`, `Why`/`Stop if`/`To level up` progressive disclosure, and equipment-filtered swaps preserving completed set bubbles.
+- **112 Verified Exercises / 224 Biomechanical SVG Frames + 7 Local Animated WebP Loops:** Verified license-safe local demos (`public/media/exercises/*.webp`, CC BY-SA 4.0 from wger & Wikimedia Commons) auto-play inline with a `GIF | Diagram` toggle and silent permanent fallback to 2-frame SVGs (`ExerciseVisual.tsx`, Workbox `CacheFirst` runtime caching). 105 specialized drills keep crisp 2-frame SVGs with `Dual | Start | Peak` toggle and default-off `Guides`.
 - **Native Document Scrolling & Offline PWA:** `min-h-[100dvh]`, `overflow-x: clip`, `pb-28`, reference-counted `useBodyScrollLock`, `ErrorBoundary`, `localStorage` (`calisthenics_os_v1`) + JSON backup/restore.
 
 ## Tech Stack
 - **React 19 + TypeScript (strict) + Vite 6 + Tailwind CSS v4**
-- **vite-plugin-pwa** (`autoUpdate`, standalone OLED dark manifest, Workbox offline caching)
-- **Vitest** (7/7 suites, 99/99 tests)
+- **vite-plugin-pwa** (`autoUpdate`, standalone OLED dark manifest, Workbox offline caching + `exercise-media-v1` `CacheFirst` route)
+- **Vitest** (7/7 suites, 105/105 tests)
 
 ## Scripts
 ```bash

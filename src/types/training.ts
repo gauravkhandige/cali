@@ -157,6 +157,13 @@ export interface ExerciseDiagramSpec {
   frames: [DiagramFrame, DiagramFrame];
 }
 
+export interface ExerciseMedia {
+  url: string;
+  type: 'gif' | 'webp';
+  source: string;
+  verified: boolean;
+}
+
 export interface ExerciseDef {
   id: string;
   name: string;
@@ -192,6 +199,7 @@ export interface ExerciseDef {
     | 'neutral'
     | 'floor_palms'
     | 'parallettes';
+  media?: ExerciseMedia;
   diagram: ExerciseDiagramSpec;
 }
 

@@ -23,6 +23,7 @@ import {
   getLateralSwaps,
   getNextCycleRecommendation,
   graduateSkill,
+  resolveTodaySlotType,
 } from './engine/analytics';
 import {
   formatMicroStepKey,
@@ -32,7 +33,7 @@ import {
   getBottleneckRewire,
 } from './engine/bottleneckEngine';
 import { calculatePrilepin, evaluateReadiness } from './engine/prilepin';
-import { compileProgram, getEffectiveDaySlot } from './engine/programCompiler';
+import { compileProgram, compileSingleDay, getEffectiveDaySlot } from './engine/programCompiler';
 import type {
   AthleteBenchmarks,
   BandLevel,
@@ -56,7 +57,13 @@ import type {
   SkillId,
   TabId,
 } from './types/training';
-import { DAY_NAMES_SHORT, getLocalDateKey, getLocalDayIndex } from './utils/dateUtils';
+import {
+  DAY_NAMES_SHORT,
+  computeActiveTrainingWeek,
+  getClockRolloverUpdate,
+  getLocalDateKey,
+  getLocalDayIndex,
+} from './utils/dateUtils';
 import { tickHaptic } from './utils/haptics';
 import { HOME_EQUIPMENT } from './utils/plainEnglish';
 import {
@@ -116,17 +123,6 @@ function getDateKeyForWeekday(
   return getLocalDateKey(shifted);
 }
 
-function computeActiveTrainingWeek(programStartDate: string, todayDateKey: string): number {
-  const s = programStartDate.split('-').map(Number);
-  const t = todayDateKey.split('-').map(Number);
-  if (s.length !== 3 || t.length !== 3) return 1;
-  const start = new Date(s[0], s[1] - 1, s[2], 12, 0, 0, 0).getTime();
-  const today = new Date(t[0], t[1] - 1, t[2], 12, 0, 0, 0).getTime();
-  const diffDays = Math.floor((today - start) / 86_400_000);
-  if (!Number.isFinite(diffDays) || diffDays < 0) return 1;
-  return Math.min(24, Math.floor(diffDays / 7) + 1);
-}
-
 function ViewFallback() {
   return (
     <div className="space-y-3 py-2" aria-hidden="true">
@@ -142,6 +138,8 @@ export function App() {
     index: getLocalDayIndex(),
     dateKey: getLocalDateKey(),
   }));
+  const todayMetaRef = useRef(todayMeta);
+  todayMetaRef.current = todayMeta;
 
   const [state, setState] = useState<PersistedState>(() => {
     const loaded = loadState();
@@ -152,7 +150,12 @@ export function App() {
     };
   });
 
-  const [selectedDayIndex, setSelectedDayIndex] = useState<DayIndex>(todayMeta.index);
+  const selectedDayIndex: DayIndex = state.selectedDayIndex ?? todayMeta.index;
+  const handleSelectDay = useCallback((dayIndex: DayIndex) => {
+    setState((prev) =>
+      prev.selectedDayIndex === dayIndex ? prev : { ...prev, selectedDayIndex: dayIndex }
+    );
+  }, []);
   const [diagnoseFocusSkillId, setDiagnoseFocusSkillId] = useState<SkillId | undefined>(
     undefined
   );
@@ -191,17 +194,18 @@ export function App() {
     };
   }, []);
 
-  // Refresh local wall-clock date/day when app wakes up across midnight
+  // Refresh local wall-clock date/day when app wakes up across midnight (pure updaters)
   useEffect(() => {
     const refreshClock = () => {
-      const nextIndex = getLocalDayIndex();
-      const nextKey = getLocalDateKey();
-      setTodayMeta((prev) => {
-        if (prev.index === nextIndex && prev.dateKey === nextKey) return prev;
-        setSelectedDayIndex(nextIndex);
-        setState((s) => ({ ...s, lastOpenedDateKey: nextKey, selectedDayIndex: nextIndex }));
-        return { index: nextIndex, dateKey: nextKey };
-      });
+      const next = getClockRolloverUpdate(todayMetaRef.current);
+      if (!next) return;
+      todayMetaRef.current = next;
+      setTodayMeta(next);
+      setState((s) => ({
+        ...s,
+        lastOpenedDateKey: next.dateKey,
+        selectedDayIndex: next.index,
+      }));
     };
     const onVis = () => {
       if (document.visibilityState === 'visible') refreshClock();
@@ -312,17 +316,26 @@ export function App() {
     };
   }, [state.dayScheduleOverride, tempOverrideSlot, selectedDayIndex]);
 
-  // Base un-overridden program computed lazily only when an exercise modal with a prescription is open
-  const baseProgramForModal = useMemo(() => {
+  // Base un-overridden single day computed lazily only when an exercise modal with a prescription is open
+  const baseDayForModal = useMemo(() => {
     if (!modalTarget?.prescriptionId || modalTarget.footballTemplateId) return null;
-    return compileProgram(effectiveProfile, effectiveDayScheduleOverride, {}, {
-      bandLevels: state.bandLevels,
-      microStepIndex: state.microStepIndex,
-    });
+    return compileSingleDay(
+      effectiveProfile,
+      state.currentWeek,
+      selectedDayIndex,
+      effectiveDayScheduleOverride,
+      {},
+      {
+        bandLevels: state.bandLevels,
+        microStepIndex: state.microStepIndex,
+      }
+    );
   }, [
     modalTarget?.prescriptionId,
     modalTarget?.footballTemplateId,
     effectiveProfile,
+    state.currentWeek,
+    selectedDayIndex,
     effectiveDayScheduleOverride,
     state.bandLevels,
     state.microStepIndex,
@@ -354,11 +367,13 @@ export function App() {
 
   const dayPlan = currentWeekPlan.days[selectedDayIndex];
 
-  // One-day override compiles strictly for selected weekday without altering recurring split
+  // One-day override compiles strictly for the selected weekday without rebuilding 24 weeks
   const effectiveDayPlan = useMemo(() => {
     if (!tempOverrideSlot) return dayPlan;
-    const overriddenProgram = compileProgram(
+    return compileSingleDay(
       effectiveProfile,
+      state.currentWeek,
+      selectedDayIndex,
       effectiveDayScheduleOverride,
       state.exerciseOverrides,
       {
@@ -367,10 +382,6 @@ export function App() {
         microStepIndex: state.microStepIndex,
       }
     );
-    const overriddenWeek =
-      overriddenProgram.weeks.find((w) => w.weekNumber === state.currentWeek) ??
-      overriddenProgram.weeks[0];
-    return overriddenWeek.days[selectedDayIndex];
   }, [
     tempOverrideSlot,
     dayPlan,
@@ -414,7 +425,12 @@ export function App() {
     selectedDayIndex,
   ]);
 
-  const todaySlotType = schedule[todayMeta.index];
+  const todaySlotType = resolveTodaySlotType(
+    schedule,
+    todayMeta.index,
+    todayMeta.dateKey,
+    state.tempDayOverrides
+  );
   const todayGtgLogs = state.gtgLogs[todayMeta.dateKey] ?? [];
   const isGtgFullOverrideToday = useMemo(
     () => (state.gtgFullOverrideDates ?? []).includes(todayMeta.dateKey),
@@ -1319,12 +1335,12 @@ export function App() {
         ...prev,
         footballTemplateId: template.id,
         activeTab: 'today',
+        selectedDayIndex: dayIndex,
         dayScheduleOverride: {
           ...(prev.dayScheduleOverride ?? {}),
           [dayIndex]: template.slotType,
         },
       }));
-      setSelectedDayIndex(dayIndex);
       const shortLabel =
         template.id === 'football_a'
           ? 'Football A'
@@ -1360,7 +1376,6 @@ export function App() {
         selectedDayIndex: localToday,
         lastOpenedDateKey: getLocalDateKey(),
       });
-      setSelectedDayIndex(localToday);
       showToast('Backup restored');
       return { ok: true, message: 'Backup restored & program recompiled.' };
     },
@@ -1369,8 +1384,10 @@ export function App() {
 
   const handleResetDefaults = useCallback(() => {
     const fresh = resetState();
-    setState(fresh);
-    setSelectedDayIndex(getLocalDayIndex());
+    setState({
+      ...fresh,
+      selectedDayIndex: getLocalDayIndex(),
+    });
     showToast('Reset to defaults');
   }, [showToast]);
 
@@ -1390,18 +1407,14 @@ export function App() {
   }, [modalTarget, effectiveDayPlan]);
 
   const baseModalExerciseId = useMemo<string | null>(() => {
-    if (!modalTarget?.prescriptionId || !baseProgramForModal) return null;
-    const baseWeek =
-      baseProgramForModal.weeks.find((w) => w.weekNumber === state.currentWeek) ??
-      baseProgramForModal.weeks[0];
-    const baseDay = baseWeek.days[selectedDayIndex];
+    if (!modalTarget?.prescriptionId || !baseDayForModal) return null;
     return (
-      baseDay.prescriptions.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
-      baseDay.warmup?.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
-      baseDay.cooldown?.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
+      baseDayForModal.prescriptions.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
+      baseDayForModal.warmup?.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
+      baseDayForModal.cooldown?.find((p) => p.id === modalTarget.prescriptionId)?.exerciseId ??
       null
     );
-  }, [modalTarget, baseProgramForModal, state.currentWeek, selectedDayIndex]);
+  }, [modalTarget, baseDayForModal]);
 
   const activeModalExerciseId =
     liveModalPrescription?.exerciseId ?? modalTarget?.exerciseId ?? null;
@@ -1642,7 +1655,7 @@ export function App() {
               gtgLogs={todayGtgLogs}
               gtgOverrideFull={isGtgFullOverrideToday}
               gtgHint={activePrimaryRewire.gtgHint}
-              onSelectDay={setSelectedDayIndex}
+              onSelectDay={handleSelectDay}
               onOpenSwapper={() => setSwapperOpen(true)}
               onTrainAnyway={
                 state.currentWeek === activeTrainingWeek ? handleTrainAnyway : undefined

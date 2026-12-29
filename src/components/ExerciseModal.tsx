@@ -26,7 +26,8 @@ import {
   formatPlainTempo,
   formatPlainText,
 } from '../utils/plainEnglish';
-import { ExerciseDiagram, type DiagramAccent } from './ExerciseDiagram';
+import type { DiagramAccent } from './ExerciseDiagram';
+import { ExerciseVisual } from './ExerciseVisual';
 
 export interface ExerciseLadderInfo {
   skillName: string;
@@ -418,8 +419,8 @@ export function ExerciseModal({
             )}
           </div>
 
-          {/* Interactive 2-frame biomechanical diagram */}
-          <ExerciseDiagram spec={exercise.diagram} accent={resolvedAccent} interactive />
+          {/* Verified local GIF/WebP loop with guaranteed 2-frame SVG fallback */}
+          <ExerciseVisual exercise={exercise} accent={resolvedAccent} />
 
           {/* High-contrast 4-field prescription grid */}
           {prescription ? (

@@ -2410,6 +2410,171 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
 }
 
 /**
+ * Compiles a single WorkoutDayPlan for a specific week and weekday without
+ * rebuilding all 24 weeks / 168 days.
+ */
+export function compileSingleDay(
+  profile: AthleteProfile,
+  weekNumber: number,
+  dayIndex: DayIndex,
+  dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>,
+  exerciseOverrides?: Record<string, string>,
+  options?: CompileProgramOptions
+): WorkoutDayPlan {
+  const safeWeek = clamp(Math.round(weekNumber), 1, 24);
+  const phaseNumber = Math.ceil(safeWeek / 4);
+  const weekInPhase = ((safeWeek - 1) % 4) + 1;
+  const waveStage: WaveStage =
+    weekInPhase === 1
+      ? 'accumulation'
+      : weekInPhase === 2
+        ? 'volume'
+        : weekInPhase === 3
+          ? 'peak'
+          : 'deload';
+  const isDeload = waveStage === 'deload';
+  const slotType = getEffectiveDaySlot(dayIndex, dayScheduleOverride);
+
+  if (
+    slotType === 'football_match' ||
+    slotType === 'football_a' ||
+    slotType === 'football_b'
+  ) {
+    return getFootballDayPlan(slotType, dayIndex);
+  }
+
+  if (slotType === 'rest') {
+    return buildRestDayPlan(dayIndex);
+  }
+
+  const baseRaw = buildGymDaySpecs(
+    profile,
+    slotType,
+    phaseNumber,
+    weekInPhase,
+    waveStage,
+    options?.bandLevels
+  );
+
+  const raw = applyBottleneckRewire(
+    baseRaw,
+    profile,
+    slotType,
+    phaseNumber,
+    waveStage
+  );
+
+  let prescriptions = raw.specs.map((spec) =>
+    finalizePrescription(
+      spec,
+      safeWeek,
+      slotType,
+      profile,
+      waveStage,
+      exerciseOverrides,
+      options?.slotOverrides,
+      options?.microStepIndex
+    )
+  );
+
+  if (profile.intensityMode === 'cervical_safe') {
+    prescriptions = dedupeCervicalDay(
+      prescriptions,
+      waveStage,
+      profile.equipmentAvailable
+    );
+  }
+
+  const isSa = slotType === 'sa_a' || slotType === 'sa_b';
+  return {
+    dayIndex,
+    slotType,
+    title: raw.title,
+    sessionIntent: raw.sessionIntent,
+    subtitle: isDeload
+      ? `DELOAD (-40% sets) · ${raw.subtitle}`
+      : raw.subtitle,
+    accent: isDeload ? 'deload' : isSa ? 'sa' : 'ba',
+    estimatedMinutes: estimateGymMinutes(
+      prescriptions,
+      profile.intensityMode,
+      isDeload
+    ),
+    focusSkills: raw.focusSkills,
+    warmup: buildGymWarmup(
+      isDeload ? WARMUP_DELOAD : isSa ? WARMUP_SA : WARMUP_BA,
+      `w${safeWeek}_${slotType}_wu`,
+      profile.equipmentAvailable
+    ),
+    prescriptions,
+    cooldown: hydrateDefaultPrescriptions(
+      PM_PHYSIO_CHECKLIST,
+      `w${safeWeek}_${slotType}_ph`
+    ),
+    notes: isDeload
+      ? 'Automatic W4 Neural Deload: ~40% fewer working sets, crisp form, unlock phase gate check.'
+      : 'Paired sets A1/A2, B1/B2 · 90s alt | C1/C2 · 2m alt — 3+ min local recovery per pattern.',
+  };
+}
+
+/**
+ * Compiles a single WeekPlan (7 days) without rebuilding all 24 weeks.
+ */
+export function compileSingleWeek(
+  profile: AthleteProfile,
+  weekNumber: number,
+  dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>,
+  exerciseOverrides?: Record<string, string>,
+  options?: CompileProgramOptions
+): WeekPlan {
+  const safeWeek = clamp(Math.round(weekNumber), 1, 24);
+  const phaseNumber = Math.ceil(safeWeek / 4);
+  const weekInPhase = ((safeWeek - 1) % 4) + 1;
+  const waveStage: WaveStage =
+    weekInPhase === 1
+      ? 'accumulation'
+      : weekInPhase === 2
+        ? 'volume'
+        : weekInPhase === 3
+          ? 'peak'
+          : 'deload';
+  const isDeload = waveStage === 'deload';
+  const volumeMultiplier = isDeload ? 0.6 : 1.0;
+
+  const days = {} as Record<DayIndex, WorkoutDayPlan>;
+  for (const dayIndex of ALL_DAY_INDICES) {
+    days[dayIndex] = compileSingleDay(
+      profile,
+      safeWeek,
+      dayIndex,
+      dayScheduleOverride,
+      exerciseOverrides,
+      options
+    );
+  }
+
+  return {
+    weekNumber: safeWeek,
+    label: isDeload
+      ? `Week ${safeWeek} · Deload`
+      : `Week ${safeWeek} · P${phaseNumber}W${weekInPhase}`,
+    phaseNumber,
+    waveStage,
+    waveTitle: WAVE_TITLES[waveStage],
+    isDeload,
+    volumeMultiplier,
+    intensityNote: isDeload
+      ? 'W4 Neural Deload: -40% working sets, preserve clean target intensity & test gates.'
+      : profile.intensityMode === 'cervical_safe'
+        ? `${WAVE_TITLES[waveStage]} · Cervical-safe swaps active.`
+        : profile.intensityMode === 'moderate'
+          ? `${WAVE_TITLES[waveStage]} · Moderate (-1 set per exercise).`
+          : `${WAVE_TITLES[waveStage]} · 100% Full Send.`,
+    days,
+  };
+}
+
+/**
  * Compiles a full 6-phase × 4-week (24-week) SA/BA + GtG + Football program
  * with bottleneck rewiring, sub-failure Prilepin dosing (W3 <= 82% max),
  * equipment & role filtering, de-duplicated cervical-safe swaps, and strict 3:1 waves.
@@ -2445,129 +2610,16 @@ export function compileProgram(
   });
 
   const weeks: WeekPlan[] = [];
-
   for (let weekNumber = 1; weekNumber <= 24; weekNumber++) {
-    const phaseNumber = Math.ceil(weekNumber / 4);
-    const weekInPhase = ((weekNumber - 1) % 4) + 1;
-    const waveStage: WaveStage =
-      weekInPhase === 1
-        ? 'accumulation'
-        : weekInPhase === 2
-          ? 'volume'
-          : weekInPhase === 3
-            ? 'peak'
-            : 'deload';
-    const isDeload = waveStage === 'deload';
-    const volumeMultiplier = isDeload ? 0.6 : 1.0;
-
-    const days = {} as Record<DayIndex, WorkoutDayPlan>;
-
-    for (const dayIndex of ALL_DAY_INDICES) {
-      const slotType = getEffectiveDaySlot(dayIndex, dayScheduleOverride);
-
-      if (
-        slotType === 'football_match' ||
-        slotType === 'football_a' ||
-        slotType === 'football_b'
-      ) {
-        days[dayIndex] = getFootballDayPlan(slotType, dayIndex);
-        continue;
-      }
-
-      if (slotType === 'rest') {
-        days[dayIndex] = buildRestDayPlan(dayIndex);
-        continue;
-      }
-
-      const baseRaw = buildGymDaySpecs(
+    weeks.push(
+      compileSingleWeek(
         profile,
-        slotType,
-        phaseNumber,
-        weekInPhase,
-        waveStage,
-        options?.bandLevels
-      );
-
-      const raw = applyBottleneckRewire(
-        baseRaw,
-        profile,
-        slotType,
-        phaseNumber,
-        waveStage
-      );
-
-      let prescriptions = raw.specs.map((spec) =>
-        finalizePrescription(
-          spec,
-          weekNumber,
-          slotType,
-          profile,
-          waveStage,
-          exerciseOverrides,
-          options?.slotOverrides,
-          options?.microStepIndex
-        )
-      );
-
-      if (profile.intensityMode === 'cervical_safe') {
-        prescriptions = dedupeCervicalDay(
-          prescriptions,
-          waveStage,
-          profile.equipmentAvailable
-        );
-      }
-
-      const isSa = slotType === 'sa_a' || slotType === 'sa_b';
-      days[dayIndex] = {
-        dayIndex,
-        slotType,
-        title: raw.title,
-        sessionIntent: raw.sessionIntent,
-        subtitle: isDeload
-          ? `DELOAD (-40% sets) · ${raw.subtitle}`
-          : raw.subtitle,
-        accent: isDeload ? 'deload' : isSa ? 'sa' : 'ba',
-        estimatedMinutes: estimateGymMinutes(
-          prescriptions,
-          profile.intensityMode,
-          isDeload
-        ),
-        focusSkills: raw.focusSkills,
-        warmup: buildGymWarmup(
-          isDeload ? WARMUP_DELOAD : isSa ? WARMUP_SA : WARMUP_BA,
-          `w${weekNumber}_${slotType}_wu`,
-          profile.equipmentAvailable
-        ),
-        prescriptions,
-        cooldown: hydrateDefaultPrescriptions(
-          PM_PHYSIO_CHECKLIST,
-          `w${weekNumber}_${slotType}_ph`
-        ),
-        notes: isDeload
-          ? 'Automatic W4 Neural Deload: ~40% fewer working sets, crisp form, unlock phase gate check.'
-          : 'Paired sets A1/A2, B1/B2 · 90s alt | C1/C2 · 2m alt — 3+ min local recovery per pattern.',
-      };
-    }
-
-    weeks.push({
-      weekNumber,
-      label: isDeload
-        ? `Week ${weekNumber} · Deload`
-        : `Week ${weekNumber} · P${phaseNumber}W${weekInPhase}`,
-      phaseNumber,
-      waveStage,
-      waveTitle: WAVE_TITLES[waveStage],
-      isDeload,
-      volumeMultiplier,
-      intensityNote: isDeload
-        ? 'W4 Neural Deload: -40% working sets, preserve clean target intensity & test gates.'
-        : profile.intensityMode === 'cervical_safe'
-          ? `${WAVE_TITLES[waveStage]} · Cervical-safe swaps active.`
-          : profile.intensityMode === 'moderate'
-            ? `${WAVE_TITLES[waveStage]} · Moderate (-1 set per exercise).`
-            : `${WAVE_TITLES[waveStage]} · 100% Full Send.`,
-      days,
-    });
+        weekNumber,
+        dayScheduleOverride,
+        exerciseOverrides,
+        options
+      )
+    );
   }
 
   return {

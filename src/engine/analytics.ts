@@ -1066,3 +1066,18 @@ export function applyCuratedTrack(
     updatedAt: nowIso,
   };
 }
+
+/**
+ * Resolves today's effective DaySlotType, giving priority to any 1-day
+ * temporary override (e.g., "Train Anyway" or single-day swap) for today's
+ * local calendar date before falling back to the recurring weekly schedule.
+ */
+export function resolveTodaySlotType(
+  schedule: Record<DayIndex, DaySlotType>,
+  todayIndex: DayIndex,
+  todayDateKey: string,
+  tempDayOverrides?: Record<string, DaySlotType>
+): DaySlotType {
+  return tempDayOverrides?.[todayDateKey] ?? schedule[todayIndex];
+}
+

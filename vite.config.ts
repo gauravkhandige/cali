@@ -62,13 +62,30 @@ export default defineConfig({
         skipWaiting: true,
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globIgnores: ['**/media/exercises/**'],
         navigateFallbackDenylist: [
           /^\/sw\.js$/,
           /^\/registerSW\.js$/,
           /^\/manifest\.webmanifest$/,
           /^\/healthz$/,
+          /^\/media\/exercises\//,
         ],
-        runtimeCaching: [],
+        runtimeCaching: [
+          {
+            urlPattern: /\/media\/exercises\/.*\.(?:gif|webp)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'exercise-media-v1',
+              expiration: {
+                maxEntries: 60,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],
