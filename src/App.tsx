@@ -9,6 +9,7 @@ import {
   type ExerciseLateralSwap,
 } from './components/ExerciseModal';
 import { HeaderBar } from './components/HeaderBar';
+import { SkipDaySheet } from './components/SkipDaySheet';
 import {
   DEFAULT_DAY_SCHEDULE,
   DEFAULT_GTG_ITEMS,
@@ -34,6 +35,13 @@ import {
 } from './engine/bottleneckEngine';
 import { calculatePrilepin, evaluateReadiness } from './engine/prilepin';
 import { compileProgram, compileSingleDay, getEffectiveDaySlot } from './engine/programCompiler';
+import {
+  applyReadinessToDayPlan,
+  applySkipDayPlan,
+  buildSkipDayOptions,
+  countSkippedInWeek,
+  undoSkipDay,
+} from './engine/sessionCoach';
 import type {
   AthleteBenchmarks,
   BandLevel,
@@ -51,10 +59,12 @@ import type {
   IntensityMode,
   PersistedState,
   PrimaryGoalId,
+  ReadinessPreset,
   ScheduleWarning,
   SetLogEntry,
   SkillEvaluation,
   SkillId,
+  SkipDayMode,
   TabId,
 } from './types/training';
 import {
@@ -162,6 +172,7 @@ export function App() {
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
   const [applyScope, setApplyScope] = useState<'week' | 'phase'>('week');
   const [swapperOpen, setSwapperOpen] = useState(false);
+  const [skipSheetOpen, setSkipSheetOpen] = useState(false);
   const [gtgEditOpen, setGtgEditOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryMounted, setLibraryMounted] = useState(false);
@@ -269,6 +280,13 @@ export function App() {
         : state.profile,
     [equipmentProfileMode, state.profile, effectiveEquipment]
   );
+  const visibleLibraryCount = useMemo(
+    () =>
+      effectiveEquipment.includes('rings')
+        ? EXERCISE_LIST.length
+        : EXERCISE_LIST.filter((ex) => !ex.equipment.includes('rings')).length,
+    [effectiveEquipment]
+  );
 
   // Memoized 24-week compiled program (with bottleneck rewiring + microStepIndex + Gym/Home mode)
   const program = useMemo(
@@ -365,26 +383,61 @@ export function App() {
     );
   }, [program, state.currentWeek]);
 
+  const prevWeekPlan = useMemo(() => {
+    if (state.currentWeek <= 1) return null;
+    return program.weeks.find((w) => w.weekNumber === state.currentWeek - 1) ?? null;
+  }, [program, state.currentWeek]);
+
+  const activeReadiness: ReadinessPreset =
+    state.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
+  const readinessDismissed = (state.dismissedReadinessDates ?? []).includes(
+    realDateKeyForSelected
+  );
+  const skippedRecord = state.skippedDays?.[realDateKeyForSelected];
+  const weekSkippedCount = useMemo(
+    () => countSkippedInWeek(state.skippedDays, state.currentWeek),
+    [state.skippedDays, state.currentWeek]
+  );
+  const repeatWeekKey = `w${state.currentWeek}`;
+  const repeatWeekPromptDismissed = (state.dismissedRepeatWeekKeys ?? []).includes(
+    repeatWeekKey
+  );
+  const skipDayOptions = useMemo(
+    () => buildSkipDayOptions(schedule, selectedDayIndex, realDateKeyForSelected),
+    [schedule, selectedDayIndex, realDateKeyForSelected]
+  );
+
   const dayPlan = currentWeekPlan.days[selectedDayIndex];
 
-  // One-day override compiles strictly for the selected weekday without rebuilding 24 weeks
+  // One-day override & today-only readiness preset compile strictly for the selected weekday
   const effectiveDayPlan = useMemo(() => {
-    if (!tempOverrideSlot) return dayPlan;
-    return compileSingleDay(
-      effectiveProfile,
-      state.currentWeek,
-      selectedDayIndex,
-      effectiveDayScheduleOverride,
-      state.exerciseOverrides,
-      {
-        slotOverrides: state.slotOverrides,
-        bandLevels: state.bandLevels,
-        microStepIndex: state.microStepIndex,
-      }
-    );
+    const needsNeckSafe =
+      activeReadiness === 'neck_tight' && effectiveProfile.intensityMode !== 'cervical_safe';
+    const dayProfile = needsNeckSafe
+      ? { ...effectiveProfile, intensityMode: 'cervical_safe' as const }
+      : effectiveProfile;
+
+    const baseDay =
+      !tempOverrideSlot && !needsNeckSafe
+        ? dayPlan
+        : compileSingleDay(
+            dayProfile,
+            state.currentWeek,
+            selectedDayIndex,
+            effectiveDayScheduleOverride,
+            state.exerciseOverrides,
+            {
+              slotOverrides: state.slotOverrides,
+              bandLevels: state.bandLevels,
+              microStepIndex: state.microStepIndex,
+            }
+          );
+
+    return applyReadinessToDayPlan(baseDay, activeReadiness);
   }, [
     tempOverrideSlot,
     dayPlan,
+    activeReadiness,
     effectiveProfile,
     effectiveDayScheduleOverride,
     state.exerciseOverrides,
@@ -1391,6 +1444,131 @@ export function App() {
     showToast('Reset to defaults');
   }, [showToast]);
 
+  const handleSelectReadiness = useCallback(
+    (preset: ReadinessPreset) => {
+      setState((prev) => ({
+        ...prev,
+        readinessOverrides: {
+          ...(prev.readinessOverrides ?? {}),
+          [realDateKeyForSelected]: preset,
+        },
+      }));
+      const msg =
+        preset === 'fresh'
+          ? 'Readiness: Fresh (100%)'
+          : preset === 'tired'
+            ? 'Readiness: Tired (-1 set today)'
+            : preset === 'tendons_tender'
+              ? 'Readiness: Tendon-Easy (-20% SA holds)'
+              : 'Readiness: Neck-Safe today';
+      showToast(msg);
+    },
+    [realDateKeyForSelected, showToast]
+  );
+
+  const handleDismissReadiness = useCallback(() => {
+    setState((prev) => {
+      const existing = prev.dismissedReadinessDates ?? [];
+      if (existing.includes(realDateKeyForSelected)) return prev;
+      return {
+        ...prev,
+        dismissedReadinessDates: [...existing, realDateKeyForSelected],
+      };
+    });
+  }, [realDateKeyForSelected]);
+
+  const handleUndoSkip = useCallback(() => {
+    setState((prev) => undoSkipDay(prev, realDateKeyForSelected));
+    showToast('Skip undone — session restored');
+  }, [realDateKeyForSelected, showToast]);
+
+  const handleSkipDayMode = useCallback(
+    (mode: SkipDayMode) => {
+      const snapshot = stateRef.current;
+      const dateKey = realDateKeyForSelected;
+      setState((prev) =>
+        applySkipDayPlan(prev, selectedDayIndex, dateKey, prev.currentWeek, mode)
+      );
+      setSkipSheetOpen(false);
+      showToast(
+        mode === 'shift_forward'
+          ? 'Shifted week forward (Match days anchored)'
+          : mode === 'park_rest'
+            ? 'Parked session onto rest day'
+            : 'Marked skipped · recovery',
+        () => {
+          setState(snapshot);
+        }
+      );
+    },
+    [realDateKeyForSelected, selectedDayIndex, showToast]
+  );
+
+  const handleRepeatWeek = useCallback(() => {
+    setState((prev) => {
+      const parts = prev.profile.programStartDate.split('-').map(Number);
+      const nextStart =
+        parts.length === 3 && parts.every((n) => Number.isFinite(n))
+          ? getLocalDateKey(new Date(parts[0], parts[1] - 1, parts[2] + 7, 12, 0, 0, 0))
+          : prev.profile.programStartDate;
+      const dismissed = prev.dismissedRepeatWeekKeys ?? [];
+      return {
+        ...prev,
+        profile: { ...prev.profile, programStartDate: nextStart },
+        dismissedRepeatWeekKeys: dismissed.includes(`w${prev.currentWeek}`)
+          ? dismissed
+          : [...dismissed, `w${prev.currentWeek}`],
+      };
+    });
+    showToast(`Repeating Week ${stateRef.current.currentWeek}`);
+  }, [showToast]);
+
+  const handleDismissRepeatWeekPrompt = useCallback(() => {
+    setState((prev) => {
+      const key = `w${prev.currentWeek}`;
+      const existing = prev.dismissedRepeatWeekKeys ?? [];
+      if (existing.includes(key)) return prev;
+      return {
+        ...prev,
+        dismissedRepeatWeekKeys: [...existing, key],
+      };
+    });
+  }, []);
+
+  const handleStepDownMicroStepForSkill = useCallback(
+    (skillId: SkillId, rung: number) => {
+      const key = formatMicroStepKey(skillId, rung);
+      setState((prev) => {
+        const cur = prev.microStepIndex?.[key] ?? 0;
+        const next = Math.max(0, cur - 1);
+        return {
+          ...prev,
+          microStepIndex: { ...(prev.microStepIndex ?? {}), [key]: next },
+        };
+      });
+      showToast('Stepped down 1 micro-step');
+    },
+    [showToast]
+  );
+
+  const handleCycleBandLevel = useCallback(
+    (skillId: SkillId) => {
+      const order: BandLevel[] = ['heavy', 'medium', 'light', 'none'];
+      let nextLabel = 'medium';
+      setState((prev) => {
+        const cur = prev.bandLevels?.[skillId] ?? 'medium';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        nextLabel = next;
+        return {
+          ...prev,
+          bandLevels: { ...(prev.bandLevels ?? {}), [skillId]: next },
+        };
+      });
+      showToast(`Band set to ${nextLabel}`);
+    },
+    [showToast]
+  );
+
   // Live-derived modal prescription
   const liveModalPrescription = useMemo<ExercisePrescription | null>(() => {
     if (!modalTarget?.prescriptionId) return null;
@@ -1638,6 +1816,7 @@ export function App() {
           {state.activeTab === 'today' && (
             <TodayView
               weekPlan={currentWeekPlan}
+              prevWeekPlan={prevWeekPlan}
               selectedDayIndex={selectedDayIndex}
               todayIndex={todayMeta.index}
               dayPlan={effectiveDayPlan}
@@ -1645,6 +1824,12 @@ export function App() {
               primaryGoal={state.profile.primaryGoal}
               activeRungForPrimary={activePrimaryRung}
               intensityMode={state.profile.intensityMode}
+              activeReadiness={activeReadiness}
+              readinessDismissed={readinessDismissed}
+              skippedRecord={skippedRecord}
+              weekSkippedCount={weekSkippedCount}
+              repeatWeekPromptDismissed={repeatWeekPromptDismissed}
+              activeBandLevels={state.bandLevels}
               workoutLog={state.workoutLogs[selectedDayLogKey]}
               coachCheckIn={state.coachCheckIns?.[selectedDayLogKey]}
               physioChecks={state.physioChecks?.[selectedDayLogKey]}
@@ -1657,6 +1842,14 @@ export function App() {
               gtgHint={activePrimaryRewire.gtgHint}
               onSelectDay={handleSelectDay}
               onOpenSwapper={() => setSwapperOpen(true)}
+              onOpenSkipSheet={() => setSkipSheetOpen(true)}
+              onUndoSkip={handleUndoSkip}
+              onRepeatWeek={handleRepeatWeek}
+              onDismissRepeatWeekPrompt={handleDismissRepeatWeekPrompt}
+              onSelectReadiness={handleSelectReadiness}
+              onDismissReadiness={handleDismissReadiness}
+              onCycleBandLevel={handleCycleBandLevel}
+              onStepDownMicroStepForSkill={handleStepDownMicroStepForSkill}
               onTrainAnyway={
                 state.currentWeek === activeTrainingWeek ? handleTrainAnyway : undefined
               }
@@ -1695,7 +1888,7 @@ export function App() {
                 hasScheduleOverride={hasScheduleOverride}
                 gateChecks={state.gateChecks ?? {}}
                 ignoredInterferenceIds={state.ignoredInterferenceIds ?? []}
-                libraryCount={EXERCISE_LIST.length}
+                libraryCount={visibleLibraryCount}
                 nextCycleRecommendation={nextCycleRecommendation}
                 onSetEquipmentProfileMode={handleSetEquipmentProfileMode}
                 onApplyCuratedTrack={handleApplyCuratedTrack}
@@ -1753,7 +1946,7 @@ export function App() {
               <SkillMapView
                 state={state}
                 initialFocusSkillId={diagnoseFocusSkillId}
-                libraryCount={EXERCISE_LIST.length}
+                libraryCount={visibleLibraryCount}
                 canInstall={Boolean(installPrompt)}
                 onInstallApp={() => void handleInstallApp()}
                 onOpenLibrary={() => {
@@ -1854,6 +2047,15 @@ export function App() {
           warnings={visibleScheduleWarnings}
         />
 
+        <SkipDaySheet
+          open={skipSheetOpen}
+          dayName={DAY_NAMES_SHORT[selectedDayIndex]}
+          sessionTitle={effectiveDayPlan.title}
+          options={skipDayOptions}
+          onClose={() => setSkipSheetOpen(false)}
+          onSelectMode={handleSkipDayMode}
+        />
+
         {gtgEditOpen && (
           <Suspense fallback={null}>
             <GtGEditModal
@@ -1900,13 +2102,15 @@ export function App() {
           </button>
         )}
 
-        {/* Interactive Toast anchored cleanly below HeaderBar with optional Undo & Dismiss */}
+        {/* Interactive Toast anchored cleanly above BottomNav so it never occludes the Mon–Sun strip */}
         {toast && (
           <div
             role="status"
             aria-live="polite"
-            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 58px)' }}
-            className="pointer-events-auto fixed top-[58px] left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-1.5 rounded-full border border-sa/40 bg-surface-raised/95 py-1 pl-4 pr-1 text-xs font-semibold text-ink shadow-xl backdrop-blur-md"
+            style={{
+              bottom: `calc(env(safe-area-inset-bottom, 0px) + ${swUpdateReady ? 126 : 76}px)`,
+            }}
+            className="pointer-events-auto fixed left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-1.5 rounded-full border border-sa/40 bg-surface-raised/95 py-1 pl-4 pr-1 text-xs font-semibold text-ink shadow-xl backdrop-blur-md"
           >
             <span className="min-w-0 truncate">{toast.message}</span>
             {toast.onUndo && (

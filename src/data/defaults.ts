@@ -888,14 +888,14 @@ export const FOOTBALL_TEMPLATES: FootballTemplate[] = [
         pairGroup: 'C',
       },
     ],
-    notes: 'Keep contacts springy and leave 1–2 crisp reps in reserve on unilateral work.',
+    notes: 'Microdose ~40–80 crisp reactive contacts (PMC 2024–26) — stop while rebounds feel bouncy and leave 1–2 reps in reserve.',
   },
   {
     id: 'football_b',
     name: 'Option B — Express Prehab & Tendon Stiffness',
     shortName: 'Express Prehab',
     description:
-      '25-min low-fatigue conditioning micro-dose protecting Achilles, hamstrings, groin, shins, and anti-rotation core stability.',
+      '25-min low-fatigue conditioning micro-dose (~30–40 crisp contacts) protecting Achilles, hamstrings, groin, shins, and anti-rotation core stability.',
     slotType: 'football_b',
     durationMinutes: 25,
     intensity: 'moderate',
@@ -1129,6 +1129,10 @@ export function createDefaultState(todayDateKey?: string): PersistedState {
     tempDayOverrides: {},
     microStepIndex: {},
     coachCheckIns: {},
+    skippedDays: {},
+    readinessOverrides: {},
+    dismissedReadinessDates: [],
+    dismissedRepeatWeekKeys: [],
     updatedAt: nowIso,
   };
 }

@@ -15,6 +15,7 @@ import {
   Dumbbell,
   Home,
   Info,
+  Lock,
   Milestone,
   RotateCcw,
   Sparkles,
@@ -943,16 +944,41 @@ export function PlanView({
                     >
                       {phase.phaseNumber < activePhaseNum ? (
                         <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                      ) : isFuturePhase ? (
+                        <Lock className="h-3 w-3" strokeWidth={2.4} />
                       ) : (
                         phase.phaseNumber
                       )}
                     </span>
 
+                    {isFuturePhase ? (
+                      <article
+                        aria-label={`${phase.title} locked`}
+                        className="rounded-2xl border border-dashed border-border-dim bg-surface/55 px-3.5 py-3 opacity-80"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Lock className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+                              <span className="truncate text-sm font-bold text-ink-muted">
+                                Phase {phase.phaseNumber} · Locked
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-ink-dim">
+                              Pass Phase {phase.phaseNumber - 1} Graduation Gates to unlock Weeks {phase.weekStart}–{phase.weekEnd}
+                            </p>
+                          </div>
+                          <span className="shrink-0 rounded-md border border-border-dim bg-canvas/70 px-2 py-0.5 font-mono text-xs text-ink-dim">
+                            W{phase.weekStart}–W{phase.weekEnd}
+                          </span>
+                        </div>
+                      </article>
+                    ) : (
                     <article
-                      className={`overflow-hidden rounded-xl border transition ${
+                      className={`overflow-hidden rounded-2xl transition ${
                         containsCurrent
-                          ? 'border-deload/50 bg-surface'
-                          : 'border-border-dim bg-surface'
+                          ? 'glass-card-deload'
+                          : 'glass-card'
                       }`}
                     >
                       <button
@@ -1127,33 +1153,40 @@ export function PlanView({
                             </div>
                           </div>
 
-                          {/* Pass Gates */}
+                          {/* Week 4 Deload & Gate Test Mode + Pass/Fail Criteria */}
                           {phase.graduationGates.length > 0 && (
-                            <div className="space-y-2 rounded-xl border border-border-dim bg-surface/85 p-2.5">
+                            <div
+                              className={`space-y-2 rounded-xl border p-2.5 ${
+                                currentWeek === phase.weekEnd
+                                  ? 'border-deload/55 bg-deload/8'
+                                  : 'border-border-dim bg-surface/85'
+                              }`}
+                            >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                                  Pass Gates
+                                <span
+                                  className={`font-mono text-xs font-bold uppercase tracking-wider ${
+                                    currentWeek === phase.weekEnd ? 'text-deload' : 'text-ink-dim'
+                                  }`}
+                                >
+                                  {currentWeek === phase.weekEnd
+                                    ? 'Week 4 Gate Test Mode'
+                                    : 'Pass Gates'}
                                 </span>
-                                {isFuturePhase && (
-                                  <span className="text-xs text-ink-dim">
-                                    Starts in Phase {phase.phaseNumber}
-                                  </span>
-                                )}
+                                <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
+                                  {gatesDone}/{phase.graduationGates.length} Passed
+                                </span>
                               </div>
                               {phase.graduationGates.map((gate) => {
-                                const autoMet =
-                                  !isFuturePhase &&
-                                  isGateMet(
-                                    gate,
-                                    profile.evaluations[gate.skillId],
-                                    profile.benchmarks
-                                  );
+                                const autoMet = isGateMet(
+                                  gate,
+                                  profile.evaluations[gate.skillId],
+                                  profile.benchmarks
+                                );
                                 const manualChecked = Boolean(gateChecks[gate.id]);
                                 const resolved = autoMet || manualChecked;
                                 const currentRung =
                                   profile.evaluations[gate.skillId]?.currentRung ?? 0;
-                                const canGraduate =
-                                  !isFuturePhase && resolved && currentRung < gate.toRung;
+                                const canGraduate = resolved && currentRung < gate.toRung;
 
                                 return (
                                   <div
@@ -1171,24 +1204,35 @@ export function PlanView({
                                         onToggleGateCheck(gate.id);
                                       }}
                                       aria-pressed={manualChecked}
-                                      className="flex min-h-[44px] w-full items-start gap-2.5 py-1 text-left active:opacity-80"
+                                      className="flex min-h-[44px] w-full items-start justify-between gap-2.5 py-1 text-left active:opacity-80"
                                     >
-                                      <span
-                                        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                                          resolved
-                                            ? 'border-done bg-done/25 text-done'
-                                            : 'border-border-dim bg-surface text-transparent'
-                                        }`}
-                                      >
-                                        <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                                        <span
+                                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                                            resolved
+                                              ? 'border-done bg-done/25 text-done'
+                                              : 'border-border-dim bg-surface text-transparent'
+                                          }`}
+                                        >
+                                          <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                                        </span>
+                                        <span
+                                          className={`min-w-0 flex-1 text-xs leading-snug ${
+                                            resolved ? 'text-done' : 'text-ink-muted'
+                                          }`}
+                                        >
+                                          {formatPlainText(gate.criterion)}
+                                          {autoMet ? ' (Auto-met)' : ''}
+                                        </span>
                                       </span>
                                       <span
-                                        className={`min-w-0 flex-1 text-xs leading-snug ${
-                                          resolved ? 'text-done' : 'text-ink-muted'
+                                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-bold ${
+                                          resolved
+                                            ? 'bg-done/20 text-done'
+                                            : 'bg-surface-raised text-ink-dim'
                                         }`}
                                       >
-                                        {formatPlainText(gate.criterion)}
-                                        {autoMet ? ' (Auto-met)' : ''}
+                                        {resolved ? 'PASS' : 'TEST'}
                                       </span>
                                     </button>
 
@@ -1214,11 +1258,30 @@ export function PlanView({
                                   </div>
                                 );
                               })}
+
+                              {/* Glowing Unlock Button when ALL active-phase gates pass */}
+                              {phase.phaseNumber === activePhaseNum &&
+                                phase.phaseNumber < 6 &&
+                                gatesDone === phase.graduationGates.length && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      tickHaptic(12);
+                                      onOpenWeekInToday(phase.weekEnd + 1);
+                                    }}
+                                    className="gate-unlock-glow flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-done/20 px-4 text-sm font-bold text-done transition hover:bg-done/28 active:scale-[0.98]"
+                                  >
+                                    <Sparkles className="h-4 w-4" strokeWidth={2.3} />
+                                    <span>Start Phase {phase.phaseNumber + 1}</span>
+                                    <ArrowRight className="h-4 w-4" strokeWidth={2.3} />
+                                  </button>
+                                )}
                             </div>
                           )}
                         </div>
                       )}
                     </article>
+                    )}
                   </li>
                 );
               })}

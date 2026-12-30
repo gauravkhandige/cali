@@ -20,6 +20,7 @@ import {
   Smartphone,
   Upload,
 } from 'lucide-react';
+import { ConstellationSkillMap } from '../components/ConstellationSkillMap';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
 import { getSkillPrerequisites } from '../engine/analytics';
 import {
@@ -373,6 +374,13 @@ export function SkillMapView({
           See every skill ladder, pick what stops you first, and dial in exact training holds.
         </p>
       </section>
+
+      {/* Unified Branching RPG / Constellation SVG Map */}
+      <ConstellationSkillMap
+        profile={profile}
+        selectedSkillId={focusedSkillId}
+        onSelectSkill={(skillId) => setFocusedSkillId(skillId)}
+      />
 
       {/* Skill Switcher Pills */}
       <div className="flex flex-wrap gap-1.5">

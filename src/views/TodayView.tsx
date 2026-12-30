@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   Calendar,
+  CalendarOff,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,11 +13,14 @@ import {
   Eye,
   Flame,
   HeartPulse,
+  Minus,
+  Plus,
   RotateCcw,
   Settings2,
   ShieldAlert,
   Sparkles,
   Target,
+  X,
   Zap,
 } from 'lucide-react';
 import type { DiagramAccent } from '../components/ExerciseDiagram';
@@ -24,7 +28,13 @@ import { getExerciseById } from '../data/exerciseDb';
 import { SKILL_LADDERS } from '../data/skillLadders';
 import { getEffectiveGtgTarget } from '../engine/analytics';
 import { getCoachCheckInSuggestion } from '../engine/bottleneckEngine';
+import {
+  computeTendonFreshness,
+  detectBicepsTendonClash,
+  getWeekChangeBrief,
+} from '../engine/sessionCoach';
 import type {
+  BandLevel,
   CoachCheckIn,
   DayIndex,
   DaySlotType,
@@ -34,7 +44,9 @@ import type {
   GtGSkillItem,
   IntensityMode,
   PrimaryGoalId,
+  ReadinessPreset,
   SkillId,
+  SkippedDayRecord,
   WeekPlan,
   WorkoutDayPlan,
 } from '../types/training';
@@ -55,6 +67,7 @@ import {
 
 export interface TodayViewProps {
   weekPlan: WeekPlan;
+  prevWeekPlan?: WeekPlan | null;
   selectedDayIndex: DayIndex;
   todayIndex: DayIndex;
   dayPlan: WorkoutDayPlan;
@@ -62,6 +75,12 @@ export interface TodayViewProps {
   primaryGoal: PrimaryGoalId;
   activeRungForPrimary: number;
   intensityMode: IntensityMode;
+  activeReadiness?: ReadinessPreset;
+  readinessDismissed?: boolean;
+  skippedRecord?: SkippedDayRecord;
+  weekSkippedCount?: number;
+  repeatWeekPromptDismissed?: boolean;
+  activeBandLevels?: Partial<Record<SkillId, BandLevel>>;
   workoutLog?: DayWorkoutLog;
   coachCheckIn?: CoachCheckIn;
   physioChecks?: Record<string, boolean>;
@@ -74,6 +93,14 @@ export interface TodayViewProps {
   gtgHint?: string;
   onSelectDay: (dayIndex: DayIndex) => void;
   onOpenSwapper: () => void;
+  onOpenSkipSheet?: () => void;
+  onUndoSkip?: () => void;
+  onRepeatWeek?: () => void;
+  onDismissRepeatWeekPrompt?: () => void;
+  onSelectReadiness?: (preset: ReadinessPreset) => void;
+  onDismissReadiness?: () => void;
+  onCycleBandLevel?: (skillId: SkillId) => void;
+  onStepDownMicroStepForSkill?: (skillId: SkillId, rung: number) => void;
   onTrainAnyway?: (slotType: 'sa_a' | 'ba_a' | 'football_a' | 'football_b') => void;
   onClearTempDayOverride?: () => void;
   onToggleSet: (prescription: ExercisePrescription, setIndex: number) => void;
@@ -214,6 +241,7 @@ type CheckInChoice = 'easy' | 'dialed' | 'form_broke' | 'tight';
 
 export function TodayView({
   weekPlan,
+  prevWeekPlan = null,
   selectedDayIndex,
   todayIndex,
   dayPlan,
@@ -221,6 +249,12 @@ export function TodayView({
   primaryGoal,
   activeRungForPrimary,
   intensityMode,
+  activeReadiness = 'fresh',
+  readinessDismissed = false,
+  skippedRecord,
+  weekSkippedCount = 0,
+  repeatWeekPromptDismissed = false,
+  activeBandLevels = {},
   workoutLog,
   coachCheckIn,
   physioChecks = {},
@@ -233,6 +267,14 @@ export function TodayView({
   gtgHint,
   onSelectDay,
   onOpenSwapper,
+  onOpenSkipSheet,
+  onUndoSkip,
+  onRepeatWeek,
+  onDismissRepeatWeekPrompt,
+  onSelectReadiness,
+  onDismissReadiness,
+  onCycleBandLevel,
+  onStepDownMicroStepForSkill,
   onTrainAnyway,
   onClearTempDayOverride,
   onToggleSet,
@@ -250,6 +292,7 @@ export function TodayView({
   const [warmupOpen, setWarmupOpen] = useState(false);
   const [physioOpen, setPhysioOpen] = useState(false);
   const [upNextRxId, setUpNextRxId] = useState<string | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [expandedUnlock, setExpandedUnlock] = useState<Record<string, boolean>>({});
   const [easyPicked, setEasyPicked] = useState(false);
   const [pendingJumpId, setPendingJumpId] = useState<string | null>(null);
@@ -278,6 +321,21 @@ export function TodayView({
   const readiness = useMemo(
     () => getTendonReadiness(schedule, selectedDayIndex, weekPlan.isDeload),
     [schedule, selectedDayIndex, weekPlan.isDeload]
+  );
+
+  const tendonDots = useMemo(
+    () => computeTendonFreshness(schedule, selectedDayIndex, dayPlan, activeReadiness),
+    [schedule, selectedDayIndex, dayPlan, activeReadiness]
+  );
+
+  const weekChangeBrief = useMemo(
+    () => getWeekChangeBrief(weekPlan, prevWeekPlan),
+    [weekPlan, prevWeekPlan]
+  );
+
+  const bicepsClash = useMemo(
+    () => detectBicepsTendonClash(dayPlan),
+    [dayPlan]
   );
 
   const isSetDone = (prescriptionId: string, setIndex: number): boolean => {
@@ -486,18 +544,91 @@ export function TodayView({
         ))}
       </div>
 
-      {/* Compact Readiness Bar */}
-      <div
-        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs leading-snug ${
-          readiness.tendonsTone === 'caution' || readiness.freshnessTone === 'caution'
-            ? 'border-deload/45 bg-deload/10 text-deload'
-            : 'border-border-dim bg-surface text-ink-muted'
-        }`}
-      >
-        <div className="min-w-0 flex-1">
-          <span className="font-semibold text-ink">Tendons:</span> {readiness.tendons}{' '}
-          <span className="text-ink-dim">·</span>{' '}
-          <span className="font-semibold text-ink">Freshness:</span> {readiness.freshness}
+      {/* Dismissible 1-Row Session Readiness Auto-Adjust Bar */}
+      {onSelectReadiness && !readinessDismissed && (
+        <div
+          aria-label="Session readiness check"
+          className="glass-card rounded-2xl p-2.5"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+            <span className="text-xs font-semibold text-ink">
+              Today&apos;s Readiness
+              {activeReadiness !== 'fresh' && (
+                <span className="ml-1.5 text-deload">· Adjusted</span>
+              )}
+            </span>
+            {onDismissReadiness && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onDismissReadiness();
+                }}
+                aria-label="Dismiss readiness bar"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-dim transition hover:bg-surface-raised hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {(
+              [
+                { id: 'fresh', label: 'Fresh' },
+                { id: 'tired', label: 'Tired' },
+                { id: 'tendons_tender', label: 'Tendons' },
+                { id: 'neck_tight', label: 'Neck' },
+              ] as Array<{ id: ReadinessPreset; label: string }>
+            ).map((opt) => {
+              const active = activeReadiness === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    tickHaptic(12);
+                    onSelectReadiness(opt.id);
+                  }}
+                  aria-pressed={active}
+                  className={`flex min-h-[44px] items-center justify-center rounded-xl border px-1.5 text-xs font-bold transition active:scale-[0.96] ${
+                    active
+                      ? opt.id === 'fresh'
+                        ? 'border-done/60 bg-done/15 text-done'
+                        : opt.id === 'neck_tight'
+                          ? 'border-gtg/60 bg-gtg/15 text-gtg'
+                          : 'border-deload/60 bg-deload/15 text-deload'
+                      : 'border-border-dim bg-canvas/75 text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Minimal Tendon Freshness Dots (no body silhouettes) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface/80 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {tendonDots.map((dot) => {
+            const dotClass =
+              dot.status === 'fresh'
+                ? 'bg-done'
+                : dot.status === 'moderate'
+                  ? 'bg-deload'
+                  : 'bg-ba';
+            return (
+              <span
+                key={dot.area}
+                title={dot.note}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted"
+              >
+                <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotClass}`} />
+                <span>{dot.label}</span>
+              </span>
+            );
+          })}
         </div>
         {(readiness.tendonsTone === 'caution' || readiness.freshnessTone === 'caution') && (
           <button
@@ -506,18 +637,80 @@ export function TodayView({
               tickHaptic(12);
               onOpenSwapper();
             }}
-            className="shrink-0 rounded-lg border border-deload/55 bg-canvas/85 px-2.5 py-1.5 text-xs font-bold text-deload active:scale-[0.96]"
+            className="shrink-0 rounded-lg border border-deload/55 bg-canvas/85 px-2.5 py-1 text-xs font-bold text-deload active:scale-[0.96]"
           >
             Fix Split
           </button>
         )}
       </div>
 
+      {/* Wave-Safety Prompt when >= 2 workouts skipped this week */}
+      {weekSkippedCount >= 2 && !repeatWeekPromptDismissed && onRepeatWeek && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-deload/45 bg-deload/10 px-3 py-2.5">
+          <p className="min-w-0 flex-1 text-xs leading-snug text-ink">
+            <span className="font-bold text-deload">{weekSkippedCount} sessions skipped this week</span> — repeat Week {weekPlan.weekNumber} before stepping up to keep base volume solid?
+          </p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                tickHaptic(12);
+                onRepeatWeek();
+              }}
+              className="min-h-[44px] rounded-lg border border-deload/60 bg-deload/20 px-2.5 text-xs font-bold text-deload active:scale-[0.96]"
+            >
+              Repeat W{weekPlan.weekNumber}
+            </button>
+            {onDismissRepeatWeekPrompt && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onDismissRepeatWeekPrompt();
+                }}
+                className="min-h-[44px] rounded-lg border border-border-dim bg-canvas/80 px-2.5 text-xs font-semibold text-ink-muted active:scale-[0.96]"
+              >
+                Continue
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Skipped Day Calm Banner with Undo Skip */}
+      {skippedRecord && (
+        <div className="flex items-center justify-between gap-2.5 rounded-xl border border-border-dim bg-surface-raised/80 px-3.5 py-2.5">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-ink">Skipped · Recovery</p>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              {skippedRecord.mode === 'shift_forward' && skippedRecord.movedToDayIndex !== undefined
+                ? `Shifted forward into ${DAY_NAMES_SHORT[skippedRecord.movedToDayIndex]} (match days anchored).`
+                : skippedRecord.mode === 'park_rest' && skippedRecord.movedToDayIndex !== undefined
+                  ? `Parked onto ${DAY_NAMES_SHORT[skippedRecord.movedToDayIndex]} rest day.`
+                  : 'Kept tomorrow unchanged. Light GtG stays optional.'}
+            </p>
+          </div>
+          {onUndoSkip && (
+            <button
+              type="button"
+              onClick={() => {
+                tickHaptic(12);
+                onUndoSkip();
+              }}
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-sa/45 bg-sa/12 px-3 text-xs font-bold text-sa active:scale-[0.96]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Undo Skip</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ─── STEP 1 · MORNING WARM-UP (5 MINS) — ACTIVATION PRIME ─── */}
       {warmupItems.length > 0 && (
         <section
           id="today-step-prime"
-          className="scroll-mt-[64px] overflow-hidden rounded-xl border border-border-dim bg-surface"
+          className="glass-card scroll-mt-[64px] overflow-hidden rounded-2xl"
         >
           <button
             type="button"
@@ -614,7 +807,19 @@ export function TodayView({
 
       {/* ─── STEP 2 · MORNING GYM (≤ 55 MINS) — MAIN SKILL SESSION ─── */}
       <section id="today-step-gym" className="scroll-mt-[64px] space-y-2.5">
-        <div className="space-y-1.5 rounded-xl border border-border-dim bg-surface px-3.5 py-2.5">
+        <div
+          className={`space-y-2 rounded-2xl px-3.5 py-3 ${
+            dayPlan.accent === 'deload'
+              ? 'glass-card-deload'
+              : dayPlan.accent === 'ba'
+                ? 'glass-card-ba'
+                : dayPlan.accent === 'football'
+                  ? 'glass-card-football'
+                  : dayPlan.accent === 'sa'
+                    ? 'glass-card-sa'
+                    : 'glass-card'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="font-mono text-xs font-bold uppercase tracking-wider text-sa">
@@ -627,22 +832,47 @@ export function TodayView({
                 {getPlainSessionSubtitle(dayPlan.slotType)}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                tickHaptic(12);
-                onOpenSwapper();
-              }}
-              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-              <span>Swap Day</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!isSpecialBannerDay && !skippedRecord && onOpenSkipSheet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    tickHaptic(12);
+                    onOpenSkipSheet();
+                  }}
+                  aria-label="Skip today's workout"
+                  className="flex min-h-[44px] items-center gap-1 rounded-xl border border-border-dim bg-canvas/80 px-2.5 text-xs font-semibold text-ink-muted transition hover:border-deload/45 hover:text-deload active:scale-[0.96]"
+                >
+                  <CalendarOff className="h-3.5 w-3.5 shrink-0" />
+                  <span>Skip</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onOpenSwapper();
+                }}
+                className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-border-dim bg-surface-raised px-2.5 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                <span>Swap</span>
+              </button>
+            </div>
           </div>
 
-          <p className="text-xs leading-snug text-ink-muted">
-            {formatPlainText(dayPlan.sessionIntent)}
+          {/* Why This Week Changed — 1 crisp sentence */}
+          <p className="rounded-lg border border-border-dim/70 bg-canvas/55 px-2.5 py-1.5 text-xs leading-snug text-ink-muted">
+            <span className="font-bold text-ink">Week {weekPlan.weekNumber}: </span>
+            {weekChangeBrief}
           </p>
+
+          {bicepsClash && (
+            <div className="flex items-start gap-2 rounded-lg border border-deload/45 bg-deload/10 px-2.5 py-1.5 text-xs leading-snug text-deload">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{bicepsClash}</span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             <span
@@ -863,51 +1093,47 @@ export function TodayView({
                         )}
 
                         <article
-                          className={`flex flex-col gap-2.5 rounded-xl border border-l-[3px] p-3.5 transition ${colors.leftRail} ${
+                          className={`flex flex-col gap-2 rounded-2xl border-l-[3px] p-3.5 transition ${colors.leftRail} ${
                             isUpNext
-                              ? `${colors.glowBorder} bg-surface-raised/85`
+                              ? `${colors.glowBorder} bg-surface-raised/90`
                               : allDone
-                                ? 'border-done/40 bg-done/[0.04]'
-                                : 'border-border-dim bg-surface'
+                                ? 'border border-done/40 bg-done/[0.04]'
+                                : dayPlan.accent === 'deload'
+                                  ? 'glass-card-deload'
+                                  : dayPlan.accent === 'ba'
+                                    ? 'glass-card-ba'
+                                    : dayPlan.accent === 'football'
+                                      ? 'glass-card-football'
+                                      : 'glass-card-sa'
                           }`}
                         >
-                          {/* Line 1: Slot + Name + Swap / > */}
-                          <div className="flex items-start justify-between gap-2">
+                          {/* Line 1: Slot + Name + Expand Chevron */}
+                          <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
                               onClick={() =>
                                 onOpenExercise(rx.exerciseId, rx, effectiveAccent)
                               }
-                              className="flex min-h-[44px] min-w-0 flex-1 items-start gap-2 text-left transition active:opacity-80"
+                              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left transition active:opacity-80"
                             >
                               <span
-                                className={`mt-0.5 shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${colors.badge}`}
+                                className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${colors.badge}`}
                               >
                                 {rx.blockLabel}
                               </span>
                               <div className="min-w-0 flex-1">
-                                <h2 className="text-[15px] font-bold leading-snug text-ink">
+                                <h2 className="truncate text-[15px] font-bold leading-snug text-ink">
                                   {rx.name || ex?.name || rx.exerciseId}
                                 </h2>
-                                {(isOverridden || isUpNext || rx.bandAssistance) && (
-                                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                    {isUpNext && (
-                                      <span className="rounded border border-sa/60 bg-sa/18 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-sa">
-                                        Up Next
-                                      </span>
-                                    )}
-                                    {isOverridden && (
-                                      <span className="rounded border border-deload/45 bg-deload/12 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-deload">
-                                        {slotOverrides[slotKey] ? 'Phase Swap' : 'Swapped'}
-                                      </span>
-                                    )}
-                                    {rx.bandAssistance && (
-                                      <span className="rounded border border-gtg/40 bg-gtg/10 px-1.5 py-0.5 font-mono text-xs font-bold leading-none text-gtg">
-                                        {rx.bandAssistance}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
+                                <p className="truncate text-xs font-medium text-ink-muted tabular-nums">
+                                  <span className="font-mono font-bold text-ink">
+                                    {rx.setsReps}
+                                  </span>
+                                  {' · '}
+                                  {formatPlainTempo(rx.tempoOrHold)}
+                                  {' · '}
+                                  {formatPlainEffort(rx.intensity)}
+                                </p>
                               </div>
                             </button>
 
@@ -916,98 +1142,25 @@ export function TodayView({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 tickHaptic(12);
-                                onOpenExercise(rx.exerciseId, rx, effectiveAccent);
-                              }}
-                              aria-label={`Swap or inspect ${rx.name || ex?.name || rx.exerciseId}`}
-                              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-canvas/75 px-2.5 text-xs font-semibold text-ink-muted transition hover:border-sa/40 hover:text-sa active:scale-[0.95]"
-                            >
-                              <span>Swap</span>
-                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
-                            </button>
-                          </div>
-
-                          {/* Line 2: Why + Plain-English Spec Pills */}
-                          <div className="space-y-1.5">
-                            <p className="text-xs leading-snug text-ink-muted">
-                              <span className="font-bold text-sa">Why: </span>
-                              <span className="text-ink">{formatPlainText(rx.role)}</span>
-                            </p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold tabular-nums">
-                              <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-ink">
-                                {rx.setsReps}
-                              </span>
-                              <span className="rounded-md border border-border-dim bg-canvas/85 px-2 py-0.5 text-ink-muted">
-                                {formatPlainTempo(rx.tempoOrHold)}
-                              </span>
-                              <span className="rounded-md border border-border-dim bg-canvas/85 px-2 py-0.5 text-ink-muted">
-                                {formatPlainEffort(rx.intensity)}
-                              </span>
-                              <span className="rounded-md border border-border-dim bg-canvas/85 px-2 py-0.5 text-ink-dim">
-                                {formatPlainRest(rx.restCue)}
-                              </span>
-                              {rx.microStepLabel && (
-                                <span className="rounded-md border border-gtg/40 bg-gtg/10 px-2 py-0.5 text-gtg">
-                                  {formatPlainText(rx.microStepLabel)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Line 3: Stop if + To level up */}
-                          <div className="space-y-1.5 rounded-xl border border-border-dim bg-canvas/65 p-2.5">
-                            <div className="flex items-start gap-1.5 text-xs leading-snug">
-                              <ShieldAlert
-                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-deload"
-                                strokeWidth={2.2}
-                              />
-                              <span className="min-w-0 flex-1 text-ink-muted">
-                                <span className="font-bold text-deload">Stop if: </span>
-                                {formatPlainText(rx.stopRule)}
-                              </span>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedUnlock((prev) => ({
+                                setExpandedCards((prev) => ({
                                   ...prev,
                                   [rx.id]: !prev[rx.id],
-                                }))
-                              }
-                              aria-expanded={unlockOpen}
-                              className="flex w-full items-start gap-1.5 text-left text-xs leading-snug transition hover:text-ink"
+                                }));
+                              }}
+                              aria-expanded={Boolean(expandedCards[rx.id])}
+                              aria-label={`${expandedCards[rx.id] ? 'Hide' : 'Show'} details for ${rx.name || ex?.name || rx.exerciseId}`}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border-dim bg-canvas/70 text-ink-muted transition hover:border-sa/40 hover:text-ink active:scale-[0.95]"
                             >
-                              <Target
-                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-done"
-                                strokeWidth={2.2}
-                              />
-                              <span
-                                className={`min-w-0 flex-1 text-ink-muted ${
-                                  unlockOpen ? '' : 'line-clamp-2'
-                                }`}
-                              >
-                                <span className="font-bold text-done">To level up: </span>
-                                {formatPlainText(rx.unlockRule)}
-                              </span>
+                              {expandedCards[rx.id] ? (
+                                <ChevronUp className="h-4 w-4" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4" />
+                              )}
                             </button>
-
-                            {canAdvanceStep && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  tickHaptic(12);
-                                  onAdvanceMicroStep(rx.skillId!, rx.rung!);
-                                }}
-                                className="mt-1 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-done/45 bg-done/10 px-3 text-xs font-bold text-done transition hover:bg-done/18 active:scale-[0.98]"
-                              >
-                                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
-                                <span>I Hit This Gate → Level Up</span>
-                              </button>
-                            )}
                           </div>
 
-                          {/* Line 4: Numbered 44x44px set bubbles */}
-                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {/* Line 2: Clean 44x44px set bubbles */}
+                          <div className="flex flex-wrap items-center gap-2">
                             {Array.from({ length: rx.sets }).map((_, setIdx) => {
                               const done = isSetDone(rx.id, setIdx);
                               const isActiveNext = isUpNext && setIdx === nextUndoneIdx;
@@ -1039,10 +1192,158 @@ export function TodayView({
                                 </button>
                               );
                             })}
-                            <span className="ml-auto font-mono text-xs font-semibold text-ink-dim tabular-nums">
-                              {doneCount}/{rx.sets}
+                            <span className="ml-auto flex items-center gap-1.5 font-mono text-xs font-semibold text-ink-dim tabular-nums">
+                              {isUpNext && (
+                                <span className="rounded bg-sa/18 px-1.5 py-0.5 text-xs font-bold text-sa">
+                                  Next
+                                </span>
+                              )}
+                              {isOverridden && (
+                                <span className="rounded bg-deload/15 px-1.5 py-0.5 text-xs font-bold text-deload">
+                                  {slotOverrides[slotKey] ? 'Phase Swap' : 'Swapped'}
+                                </span>
+                              )}
+                              <span>
+                                {doneCount}/{rx.sets}
+                              </span>
                             </span>
                           </div>
+
+                          {/* Expandable Coaching Details, Stop/Gate Rules & Inline Step Selector */}
+                          {expandedCards[rx.id] && (
+                            <div className="space-y-2 border-t border-border-dim/80 pt-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="rounded-md border border-border-dim bg-canvas/80 px-2 py-0.5 text-ink-muted">
+                                  {formatPlainRest(rx.restCue)}
+                                </span>
+                                {rx.bandAssistance && (
+                                  <span className="rounded-md border border-gtg/40 bg-gtg/10 px-2 py-0.5 font-mono text-gtg">
+                                    {rx.bandAssistance}
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="text-xs leading-snug text-ink-muted">
+                                <span className="font-bold text-sa">Why: </span>
+                                <span className="text-ink">{formatPlainText(rx.role)}</span>
+                              </p>
+
+                              {/* Inline Equipment / Pad / Band Step Selector */}
+                              {(rx.microStepLabel || (rx.skillId && rx.bandAssistance)) && (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gtg/35 bg-gtg/8 px-2.5 py-2">
+                                  <div className="min-w-0 flex-1 text-xs leading-snug text-gtg">
+                                    {rx.microStepLabel
+                                      ? formatPlainText(rx.microStepLabel)
+                                      : `Band: ${activeBandLevels[rx.skillId!] ?? 'medium'}`}
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {canAdvanceStep && onStepDownMicroStepForSkill && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          tickHaptic(12);
+                                          onStepDownMicroStepForSkill(rx.skillId!, rx.rung!);
+                                        }}
+                                        aria-label="Easier micro-step"
+                                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-gtg/40 bg-canvas/80 text-gtg active:scale-[0.95]"
+                                      >
+                                        <Minus className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                    {canAdvanceStep && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          tickHaptic(12);
+                                          onAdvanceMicroStep(rx.skillId!, rx.rung!);
+                                        }}
+                                        aria-label="Harder micro-step"
+                                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-done/45 bg-done/12 text-done active:scale-[0.95]"
+                                      >
+                                        <Plus className="h-3.5 w-3.5" />
+                                      </button>
+                                    )}
+                                    {rx.skillId && onCycleBandLevel && rx.bandAssistance && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          tickHaptic(12);
+                                          onCycleBandLevel(rx.skillId!);
+                                        }}
+                                        className="min-h-[40px] rounded-lg border border-gtg/45 bg-canvas/80 px-2.5 text-xs font-bold text-gtg active:scale-[0.95]"
+                                      >
+                                        Band ▾
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="space-y-1.5 rounded-xl border border-border-dim bg-canvas/65 p-2.5">
+                                <div className="flex items-start gap-1.5 text-xs leading-snug">
+                                  <ShieldAlert
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-deload"
+                                    strokeWidth={2.2}
+                                  />
+                                  <span className="min-w-0 flex-1 text-ink-muted">
+                                    <span className="font-bold text-deload">Stop if: </span>
+                                    {formatPlainText(rx.stopRule)}
+                                  </span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedUnlock((prev) => ({
+                                      ...prev,
+                                      [rx.id]: !prev[rx.id],
+                                    }))
+                                  }
+                                  aria-expanded={unlockOpen}
+                                  className="flex w-full items-start gap-1.5 text-left text-xs leading-snug transition hover:text-ink"
+                                >
+                                  <Target
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-done"
+                                    strokeWidth={2.2}
+                                  />
+                                  <span
+                                    className={`min-w-0 flex-1 text-ink-muted ${
+                                      unlockOpen ? '' : 'line-clamp-2'
+                                    }`}
+                                  >
+                                    <span className="font-bold text-done">To level up: </span>
+                                    {formatPlainText(rx.unlockRule)}
+                                  </span>
+                                </button>
+
+                                {canAdvanceStep && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      tickHaptic(12);
+                                      onAdvanceMicroStep(rx.skillId!, rx.rung!);
+                                    }}
+                                    className="mt-1 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-done/45 bg-done/10 px-3 text-xs font-bold text-done transition hover:bg-done/18 active:scale-[0.98]"
+                                  >
+                                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
+                                    <span>I Hit This Gate → Level Up</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  tickHaptic(12);
+                                  onOpenExercise(rx.exerciseId, rx, effectiveAccent);
+                                }}
+                                className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface-raised/85 px-3 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.98]"
+                              >
+                                <span>Open Diagram, Clip &amp; Swap</span>
+                                <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" />
+                              </button>
+                            </div>
+                          )}
 
                           {/* Rest-period mobility chip */}
                           {mobilityParts && rx.restMobilityExerciseId && (

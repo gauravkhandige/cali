@@ -17,9 +17,12 @@ import {
   type IntensityMode,
   type PersistedState,
   type PrimaryGoalId,
+  type ReadinessPreset,
   type SetLogEntry,
   type SkillEvaluation,
   type SkillId,
+  type SkipDayMode,
+  type SkippedDayRecord,
   type TabId,
 } from '../types/training';
 import { getLocalDateKey } from './dateUtils';
@@ -275,6 +278,107 @@ function sanitizeCoachCheckIns(raw: unknown): Record<string, CoachCheckIn> {
     ) {
       out[k] = v as CoachCheckIn;
     }
+  }
+  return out;
+}
+
+const VALID_READINESS_PRESETS = new Set<ReadinessPreset>([
+  'fresh',
+  'tired',
+  'tendons_tender',
+  'neck_tight',
+]);
+
+const VALID_SKIP_MODES = new Set<SkipDayMode>([
+  'shift_forward',
+  'park_rest',
+  'clean_skip',
+]);
+
+function sanitizeReadinessOverrides(raw: unknown): Record<string, ReadinessPreset> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, ReadinessPreset> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      DATE_KEY_RE.test(k) &&
+      typeof v === 'string' &&
+      VALID_READINESS_PRESETS.has(v as ReadinessPreset)
+    ) {
+      out[k] = v as ReadinessPreset;
+    }
+  }
+  return out;
+}
+
+function sanitizeSkippedDays(raw: unknown): Record<string, SkippedDayRecord> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, SkippedDayRecord> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!DATE_KEY_RE.test(k) || !isPlainObject(v)) continue;
+    const dayIndex = Number(v.dayIndex);
+    const weekNumber = Number(v.weekNumber);
+    if (
+      !Number.isInteger(dayIndex) ||
+      dayIndex < 0 ||
+      dayIndex > 6 ||
+      !Number.isInteger(weekNumber) ||
+      weekNumber < 1 ||
+      weekNumber > 24 ||
+      typeof v.originalSlotType !== 'string' ||
+      !VALID_DAY_SLOTS.has(v.originalSlotType as DaySlotType) ||
+      typeof v.mode !== 'string' ||
+      !VALID_SKIP_MODES.has(v.mode as SkipDayMode)
+    ) {
+      continue;
+    }
+    const rec: SkippedDayRecord = {
+      dateKey: k,
+      weekNumber,
+      dayIndex: dayIndex as DayIndex,
+      originalSlotType: v.originalSlotType as DaySlotType,
+      mode: v.mode as SkipDayMode,
+      timestampMs:
+        typeof v.timestampMs === 'number' && Number.isFinite(v.timestampMs)
+          ? v.timestampMs
+          : Date.now(),
+    };
+    if (typeof v.movedToDateKey === 'string' && DATE_KEY_RE.test(v.movedToDateKey)) {
+      rec.movedToDateKey = v.movedToDateKey;
+    }
+    if (
+      typeof v.movedToDayIndex === 'number' &&
+      Number.isInteger(v.movedToDayIndex) &&
+      v.movedToDayIndex >= 0 &&
+      v.movedToDayIndex <= 6
+    ) {
+      rec.movedToDayIndex = v.movedToDayIndex as DayIndex;
+    }
+    if (
+      typeof v.previousDateOverride === 'string' &&
+      VALID_DAY_SLOTS.has(v.previousDateOverride as DaySlotType)
+    ) {
+      rec.previousDateOverride = v.previousDateOverride as DaySlotType;
+    }
+    if (
+      typeof v.previousMovedOverride === 'string' &&
+      VALID_DAY_SLOTS.has(v.previousMovedOverride as DaySlotType)
+    ) {
+      rec.previousMovedOverride = v.previousMovedOverride as DaySlotType;
+    }
+    if (isPlainObject(v.previousScheduleSnapshot)) {
+      const snap: Record<string, DaySlotType> = {};
+      for (const [sk, sv] of Object.entries(v.previousScheduleSnapshot)) {
+        if (
+          DATE_KEY_RE.test(sk) &&
+          typeof sv === 'string' &&
+          VALID_DAY_SLOTS.has(sv as DaySlotType)
+        ) {
+          snap[sk] = sv as DaySlotType;
+        }
+      }
+      if (Object.keys(snap).length > 0) rec.previousScheduleSnapshot = snap;
+    }
+    out[k] = rec;
   }
   return out;
 }
@@ -797,6 +901,13 @@ function normalizePersistedState(
     tempDayOverrides: sanitizeTempDayOverrides(raw.tempDayOverrides),
     microStepIndex: sanitizeMicroStepIndex(raw.microStepIndex),
     coachCheckIns: sanitizeCoachCheckIns(raw.coachCheckIns),
+    skippedDays: sanitizeSkippedDays(raw.skippedDays),
+    readinessOverrides: sanitizeReadinessOverrides(raw.readinessOverrides),
+    dismissedReadinessDates: sanitizeStringArray(
+      raw.dismissedReadinessDates,
+      DATE_KEY_RE
+    ),
+    dismissedRepeatWeekKeys: sanitizeStringArray(raw.dismissedRepeatWeekKeys),
     lastExportedAt:
       typeof raw.lastExportedAt === 'string' ? raw.lastExportedAt : undefined,
     updatedAt:

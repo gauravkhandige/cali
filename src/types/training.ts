@@ -431,6 +431,33 @@ export interface DayWorkoutLog {
   updatedAtMs: number;
 }
 
+export type ReadinessPreset = 'fresh' | 'tired' | 'tendons_tender' | 'neck_tight';
+
+export type SkipDayMode = 'shift_forward' | 'park_rest' | 'clean_skip';
+
+export interface SkippedDayRecord {
+  dateKey: string;
+  weekNumber: number;
+  dayIndex: DayIndex;
+  originalSlotType: DaySlotType;
+  mode: SkipDayMode;
+  movedToDateKey?: string;
+  movedToDayIndex?: DayIndex;
+  previousDateOverride?: DaySlotType;
+  previousMovedOverride?: DaySlotType;
+  previousScheduleSnapshot?: Record<string, DaySlotType>;
+  timestampMs: number;
+}
+
+export type TendonArea = 'elbows' | 'wrists' | 'shoulders' | 'neck';
+
+export interface TendonFreshnessItem {
+  area: TendonArea;
+  label: string;
+  status: 'fresh' | 'moderate' | 'loaded';
+  note: string;
+}
+
 export interface PersistedState {
   schemaVersion: number;
   profile: AthleteProfile;
@@ -455,6 +482,10 @@ export interface PersistedState {
   tempDayOverrides?: Record<string, DaySlotType>;
   microStepIndex?: Partial<Record<string, number>>;
   coachCheckIns?: Record<string, CoachCheckIn>;
+  skippedDays?: Record<string, SkippedDayRecord>;
+  readinessOverrides?: Record<string, ReadinessPreset>;
+  dismissedReadinessDates?: string[];
+  dismissedRepeatWeekKeys?: string[];
   lastExportedAt?: string;
   updatedAt: string;
 }
