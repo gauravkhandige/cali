@@ -1,6 +1,7 @@
 import { DEFAULT_BOTTLENECKS, createDefaultState } from '../data/defaults';
 import { EXERCISE_DB } from '../data/exerciseDb';
 import { BOTTLENECK_OPTIONS } from '../engine/bottleneckEngine';
+import { evaluateReadiness } from '../engine/prilepin';
 import {
   SCHEMA_VERSION,
   STORAGE_KEY,
@@ -411,7 +412,8 @@ function sanitizeBenchmarks(
 function sanitizeEvaluations(
   raw: unknown,
   fallback: PersistedState['profile']['evaluations'],
-  fallbackDateKey: string
+  fallbackDateKey: string,
+  benchmarks: PersistedState['profile']['benchmarks']
 ): PersistedState['profile']['evaluations'] {
   if (!isPlainObject(raw)) return { ...fallback };
   const out: Partial<Record<SkillId, SkillEvaluation>> = { ...fallback };
@@ -423,31 +425,45 @@ function sanitizeEvaluations(
         ? Math.min(7, Math.max(0, Math.round(v.currentRung)))
         : out[skillId]?.currentRung ?? 0;
 
+    const maxHoldSec =
+      typeof v.maxHoldSec === 'number' && Number.isFinite(v.maxHoldSec) && v.maxHoldSec >= 0
+        ? v.maxHoldSec
+        : out[skillId]?.maxHoldSec;
+    const maxReps =
+      typeof v.maxReps === 'number' && Number.isFinite(v.maxReps) && v.maxReps >= 0
+        ? v.maxReps
+        : out[skillId]?.maxReps;
+    const plancheLeanCm =
+      typeof v.plancheLeanCm === 'number' &&
+      Number.isFinite(v.plancheLeanCm) &&
+      v.plancheLeanCm >= 0
+        ? Math.min(60, Math.round(v.plancheLeanCm))
+        : out[skillId]?.plancheLeanCm;
+    const computedReady = evaluateReadiness(
+      skillId,
+      currentRung,
+      maxHoldSec,
+      maxReps,
+      benchmarks
+    ).readyToGraduate;
+
     out[skillId] = {
       skillId,
       currentRung,
-      maxHoldSec:
-        typeof v.maxHoldSec === 'number' && Number.isFinite(v.maxHoldSec) && v.maxHoldSec >= 0
-          ? v.maxHoldSec
-          : out[skillId]?.maxHoldSec,
-      maxReps:
-        typeof v.maxReps === 'number' && Number.isFinite(v.maxReps) && v.maxReps >= 0
-          ? v.maxReps
-          : out[skillId]?.maxReps,
+      maxHoldSec,
+      maxReps,
       rpe:
         typeof v.rpe === 'number' && Number.isFinite(v.rpe) && v.rpe >= 1 && v.rpe <= 10
           ? v.rpe
           : out[skillId]?.rpe,
       cleanForm:
         typeof v.cleanForm === 'boolean' ? v.cleanForm : out[skillId]?.cleanForm,
-      readyToGraduate:
-        typeof v.readyToGraduate === 'boolean'
-          ? v.readyToGraduate
-          : out[skillId]?.readyToGraduate,
+      readyToGraduate: computedReady,
       bandLevel:
         typeof v.bandLevel === 'string' && VALID_BAND_LEVELS.has(v.bandLevel as BandLevel)
           ? (v.bandLevel as BandLevel)
           : out[skillId]?.bandLevel,
+      plancheLeanCm,
       evaluatedAt:
         typeof v.evaluatedAt === 'string' && v.evaluatedAt.length >= 8
           ? v.evaluatedAt
@@ -775,7 +791,8 @@ function normalizePersistedState(
   const mergedEvaluations = sanitizeEvaluations(
     raw.profile.evaluations,
     defaults.profile.evaluations,
-    fallbackDateKey
+    fallbackDateKey,
+    mergedBenchmarks
   );
 
   const equipmentAvailable = Array.isArray(raw.profile.equipmentAvailable)

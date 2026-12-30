@@ -4,7 +4,7 @@
   --color-canvas: #080A0D;
   --color-surface: #0F1217;
   --color-surface-raised: #161B22;
-  --color-border-dim: rgba(255, 255, 255, 0.08);
+  --color-border-dim: rgba(255, 255, 255, 0.06);
 
   /* Single disciplined active focus accent + semantic completion */
   --color-sa: #38BDF8;
@@ -50,6 +50,18 @@
   select,
   textarea {
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible,
+  [role="tab"]:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid rgba(56, 189, 248, 0.72);
+    outline-offset: 2px;
   }
 
   /* Subtle OLED-friendly dark scrollbars */
@@ -126,4 +138,38 @@
   box-shadow:
     0 0 0 1px rgba(34, 197, 94, 0.45),
     0 0 24px -4px rgba(34, 197, 94, 0.42);
+}
+
+@layer components {
+  /* Elevated matte tactile surface for unmistakably clickable controls */
+  .tap-control {
+    background-color: #161B22;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    min-height: 44px;
+    transition:
+      background-color 150ms ease,
+      border-color 150ms ease,
+      color 150ms ease,
+      transform 120ms ease;
+  }
+
+  .tap-control:hover {
+    border-color: rgba(255, 255, 255, 0.18);
+  }
+
+  .tap-control:active {
+    transform: scale(0.97);
+  }
+
+  /* Unmistakably non-clickable static info/readouts */
+  .static-meta {
+    cursor: default;
+    user-select: none;
+    color: #94A3B8;
+  }
+
+  /* SVG constellation nodes render their own circular sky focus ring */
+  svg g.csm-node:focus-visible {
+    outline: none;
+  }
 }

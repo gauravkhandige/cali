@@ -17,6 +17,7 @@ import {
   getSkillPrerequisites,
   graduateSkill,
   holdIncrementSeconds,
+  recommendSkillPriority,
 } from '../analytics';
 import { formatMicroStepKey } from '../bottleneckEngine';
 import { compileProgram } from '../programCompiler';
@@ -59,6 +60,56 @@ describe('analytics', () => {
       const state = createDefaultState('2026-12-27');
       expect(graduateSkill(state, 'hspu', 99).profile.evaluations.hspu?.currentRung).toBe(7);
       expect(graduateSkill(state, 'hspu', -5).profile.evaluations.hspu?.currentRung).toBe(0);
+    });
+
+    it('scales maxHoldSec and maxReps upward to prevent phantom carryover and preserves targetHoldSec on hs_kickup_drill', () => {
+      const state = createDefaultState('2026-12-27');
+      state.profile.evaluations.front_lever = {
+        skillId: 'front_lever',
+        currentRung: 2,
+        maxHoldSec: 12,
+        readyToGraduate: true,
+        evaluatedAt: '2026-12-20',
+      };
+      const gradFl = graduateSkill(state, 'front_lever');
+      expect(gradFl.profile.evaluations.front_lever?.currentRung).toBe(3);
+      expect(gradFl.profile.evaluations.front_lever?.maxHoldSec).toBe(8); // round(12 * 0.65)
+      expect(gradFl.profile.evaluations.front_lever?.readyToGraduate).toBe(false);
+
+      // Tiny hold floors at 4s on upward graduation
+      state.profile.evaluations.planche = {
+        skillId: 'planche',
+        currentRung: 2,
+        maxHoldSec: 5,
+        evaluatedAt: '2026-12-20',
+      };
+      expect(graduateSkill(state, 'planche').profile.evaluations.planche?.maxHoldSec).toBe(4);
+
+      // Dynamic reps scale to 60% (floor 1) upward, stay unchanged downward
+      state.profile.evaluations.hspu = {
+        skillId: 'hspu',
+        currentRung: 2,
+        maxReps: 10,
+        evaluatedAt: '2026-12-20',
+      };
+      expect(graduateSkill(state, 'hspu').profile.evaluations.hspu?.maxReps).toBe(6);
+      expect(graduateSkill(state, 'hspu', 1).profile.evaluations.hspu?.maxReps).toBe(10);
+
+      // Handstand graduation onto rung 3 (hs_kickup_drill) preserves targetHoldSec
+      state.profile.evaluations.handstand = {
+        skillId: 'handstand',
+        currentRung: 2,
+        maxHoldSec: 30,
+        evaluatedAt: '2026-12-20',
+      };
+      state.gtgItems = state.gtgItems.map((g) =>
+        g.skillId === 'handstand' ? { ...g, targetHoldSec: 6 } : g
+      );
+      const gradHs = graduateSkill(state, 'handstand', 3);
+      const hsGtg = gradHs.gtgItems.find((g) => g.skillId === 'handstand');
+      expect(hsGtg?.exerciseId).toBe('hs_kickup_drill');
+      expect(hsGtg?.targetHoldSec).toBe(6);
+      expect(hsGtg?.cue).toContain('~6s');
     });
   });
 
@@ -119,7 +170,7 @@ describe('analytics', () => {
   });
 
   describe('getEffectiveGtgTarget', () => {
-    const item = createDefaultState('2026-12-27').gtgItems[1]; // dailyTargetSets: 5
+    const item = createDefaultState('2026-12-27').gtgItems[1]; // gtg_pl_tuck dailyTargetSets: 4
 
     it('returns full target on normal training days', () => {
       const res = getEffectiveGtgTarget(item, false, 'sa_a');
@@ -130,7 +181,7 @@ describe('analytics', () => {
     it('tapers to ~50% on W4 deload weeks and restores full target with overrideFull', () => {
       const res = getEffectiveGtgTarget(item, true, 'sa_a');
       expect(res.mode).toBe('deload');
-      expect(res.effectiveSets).toBe(3); // round(5 * 0.5)
+      expect(res.effectiveSets).toBe(2); // round(4 * 0.5)
 
       const overridden = getEffectiveGtgTarget(item, true, 'sa_a', true);
       expect(overridden.mode).toBe('full');
@@ -143,7 +194,7 @@ describe('analytics', () => {
       expect(res.mode).toBe('match_optional');
       expect(res.effectiveSets).toBeGreaterThanOrEqual(1);
       expect(res.effectiveSets).toBeLessThanOrEqual(2);
-      expect(res.effectiveSets).toBe(2); // clamp(round(5 * 0.35), 1, 2)
+      expect(res.effectiveSets).toBe(1); // clamp(round(4 * 0.35), 1, 2)
 
       const smallItem = { ...item, dailyTargetSets: 2 };
       const smallRes = getEffectiveGtgTarget(smallItem, false, 'football_match');
@@ -385,6 +436,41 @@ describe('analytics', () => {
       const inSeason = CURATED_TRACKS.find((t) => t.id === 'in_season_football')!;
       const seasonUpdated = applyCuratedTrack(minUpdated, inSeason);
       expect(seasonUpdated.dayScheduleOverride).toEqual(inSeason.scheduleOverride);
+    });
+  });
+
+  describe('recommendSkillPriority', () => {
+    it('recommends press_hs + hspu on default athlete and clears shouldSuggestChange once already press_hs', () => {
+      const state = createDefaultState('2026-12-27');
+      const rec = recommendSkillPriority(state.profile);
+      expect(rec.recommendedPrimary).toBe('press_hs');
+      expect(rec.recommendedSecondary).toBe('hspu');
+      expect(rec.shouldSuggestChange).toBe(true);
+      expect(rec.headline.trim().length).toBeGreaterThan(0);
+      expect(rec.rationale.trim().length).toBeGreaterThan(0);
+      expect(rec.gtgTip.trim().length).toBeGreaterThan(0);
+
+      const alreadyPress = recommendSkillPriority({
+        ...state.profile,
+        primaryGoal: 'press_hs',
+      });
+      expect(alreadyPress.recommendedPrimary).toBe('press_hs');
+      expect(alreadyPress.shouldSuggestChange).toBe(false);
+    });
+
+    it('rebalances to front_lever when pulling base trails pushing base', () => {
+      const state = createDefaultState('2026-12-27');
+      const weakPull = recommendSkillPriority({
+        ...state.profile,
+        benchmarks: {
+          ...state.profile.benchmarks,
+          weightedPullUpKg: 0,
+          maxPullUps: 5,
+        },
+      });
+      expect(weakPull.recommendedPrimary).toBe('front_lever');
+      expect(weakPull.recommendedSecondary).toBe('muscle_up');
+      expect(weakPull.shouldSuggestChange).toBe(true);
     });
   });
 });

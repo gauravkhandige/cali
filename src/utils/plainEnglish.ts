@@ -127,46 +127,58 @@ export function formatPlainEffort(raw: string): string {
   const s = raw.trim();
   if (!s) return s;
 
+  const bandMatch = s.match(
+    /(?:(?:heavy|medium|med|light|micro)(?:→(?:heavy|medium|med|light|micro|free))?\s*band)/i
+  );
+  const bandTag = bandMatch ? bandMatch[0] : undefined;
+  const hasDeload = /\bdeload\b/i.test(s);
+
+  const appendDeload = (text: string): string =>
+    hasDeload && !/deload/i.test(text) ? `${text} · Deload` : text;
+
   // Check percentages first ("65% Max Hold", "63% Max · RPE 8", "70% Max")
   const pctMatch = s.match(/(\d+)\s*%\s*(?:Max(?:\s+Hold)?)?/i);
   if (pctMatch) {
     const pct = Number(pctMatch[1]);
-    const bandSuffix = /band/i.test(s)
-      ? s.match(/(heavy|medium|med|light|micro)\s*band/i)?.[0]
-      : undefined;
     const prefix =
       pct <= 60
         ? `Easy crisp hold (~${pct}% max)`
         : pct <= 70
           ? `Crisp hold (~${pct}% max)`
           : `Strong hold (~${pct}% max)`;
-    return bandSuffix ? `${prefix} · ${bandSuffix}` : prefix;
+    const withBand = bandTag ? `${prefix} · ${bandTag}` : prefix;
+    return appendDeload(withBand);
   }
+
+  const withBandPrefix = (label: string): string =>
+    bandTag ? `${bandTag} · ${label}` : label;
 
   if (/RPE\s*≤\s*6/i.test(s) || /RPE\s*[1-5]\b/i.test(s)) {
-    if (/warmup|warm-up|prime/i.test(s)) return 'Easy warm-up';
-    return 'Fresh (never struggle)';
+    if (/warmup|warm-up|prime/i.test(s)) return appendDeload(withBandPrefix('Easy warm-up'));
+    return appendDeload(withBandPrefix('Fresh (never struggle)'));
   }
   if (/RPE\s*9(?:\.5)?\b/i.test(s)) {
-    return 'Very hard (1 rep left)';
+    return appendDeload(withBandPrefix('Very hard (1 rep left)'));
   }
   if (/RPE\s*8\.5\b/i.test(s) || /RPE\s*8[–-]9/i.test(s)) {
-    return 'Hard (1–2 reps left)';
+    return appendDeload(withBandPrefix('Hard (1–2 reps left)'));
   }
   if (/RPE\s*8\b/i.test(s)) {
-    return 'Solid effort (2 reps left)';
+    return appendDeload(withBandPrefix('Solid effort (2 reps left)'));
   }
   if (/RPE\s*7\.5\b/i.test(s) || /RPE\s*7[–-]8/i.test(s)) {
-    return 'Crisp (2–3 reps left)';
+    return appendDeload(withBandPrefix('Crisp (2–3 reps left)'));
   }
   if (/RPE\s*7\b/i.test(s)) {
-    return /deload/i.test(s) ? 'Light & crisp (deload)' : 'Light & crisp (3 left)';
+    return hasDeload
+      ? withBandPrefix('Light & crisp (deload)')
+      : withBandPrefix('Light & crisp (3 left)');
   }
   if (/RPE\s*6\b/i.test(s)) {
-    return 'Fresh (plenty left)';
+    return appendDeload(withBandPrefix('Fresh (plenty left)'));
   }
 
-  return s.replace(/\bRPE\s*/gi, 'Effort ');
+  return appendDeload(s.replace(/\bRPE\s*/gi, 'Effort '));
 }
 
 export function formatPlainRest(raw: string): string {

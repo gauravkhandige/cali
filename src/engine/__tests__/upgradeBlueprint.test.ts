@@ -14,6 +14,7 @@ import {
   undoSkipDay,
 } from '../sessionCoach';
 import { exportStateJson, importStateJson } from '../../utils/storage';
+import { formatPlainEffort } from '../../utils/plainEnglish';
 
 const ROOT_DIR = resolve(process.cwd());
 
@@ -198,6 +199,134 @@ describe('upgrade blueprint engines (sessionCoach, skip-day, readiness, constell
     expect(todayView).toContain('active-focus-glow');
     expect(todayView).toContain("mode === 'gym'");
     expect(todayView).toContain("mode === 'gtg'");
+  });
+
+  it('trims SA dynamic movements (press_ctw_straddle_neg, pl_tuck_press) under tendons_tender readiness', () => {
+    const state = createDefaultState('2026-12-29');
+    const baseDay = compileSingleDay(state.profile, 1, 0);
+    const dynamicSaDay = {
+      ...baseDay,
+      prescriptions: [
+        { ...baseDay.prescriptions[0], exerciseId: 'press_ctw_straddle_neg', isIsometric: false, sets: 3, setsReps: '3 × 2' },
+        { ...baseDay.prescriptions[1], exerciseId: 'pl_tuck_press', isIsometric: false, sets: 4, setsReps: '4 × 3' },
+      ],
+    };
+
+    const trimmed = applyReadinessToDayPlan(dynamicSaDay, 'tendons_tender');
+    expect(trimmed.prescriptions[0].sets).toBe(2);
+    expect(trimmed.prescriptions[0].intensity).toContain('Tendon-Easy');
+    expect(trimmed.prescriptions[1].sets).toBe(3);
+    expect(trimmed.prescriptions[1].intensity).toContain('Tendon-Easy');
+  });
+
+  it('flags cross-session Planche GtG + Back Lever clash, 48h window, and daily mu_strict_single load via computeTendonFreshness', () => {
+    const state = createDefaultState('2026-12-29');
+    const baseDay = compileSingleDay(state.profile, 1, 0);
+    const blDay = {
+      ...baseDay,
+      prescriptions: [{ ...baseDay.prescriptions[0], exerciseId: 'bl_tuck' }],
+    };
+    const plancheGtg = [
+      { ...state.gtgItems[1], exerciseId: 'pl_tuck', enabled: true },
+    ];
+    const clashDots = computeTendonFreshness(DEFAULT_DAY_SCHEDULE, 0, blDay, 'fresh', plancheGtg);
+    const clashElbow = clashDots.find((d) => d.area === 'elbows');
+    expect(clashElbow?.status).toBe('loaded');
+    expect(clashElbow?.note).toMatch(/Planche GtG \+ Back Lever clash/i);
+
+    // 48h window: day 2 (Wed, football_match) with prev2Idx = day 0 (Mon, sa_a)
+    const restMatchDay = compileSingleDay(state.profile, 1, 2);
+    const windowDots = computeTendonFreshness(DEFAULT_DAY_SCHEDULE, 2, restMatchDay, 'fresh', []);
+    expect(windowDots.find((d) => d.area === 'elbows')?.status).toBe('moderate');
+    expect(windowDots.find((d) => d.area === 'elbows')?.note).toMatch(/48h SA tendon window/i);
+
+    // Daily 1RM mu_strict_single elbow-load warning
+    const muGtg = [
+      { ...state.gtgItems[0], exerciseId: 'mu_strict_single', enabled: true },
+    ];
+    const muDots = computeTendonFreshness(DEFAULT_DAY_SCHEDULE, 2, restMatchDay, 'fresh', muGtg);
+    expect(muDots.find((d) => d.area === 'elbows')?.status).toBe('loaded');
+    expect(muDots.find((d) => d.area === 'elbows')?.note).toMatch(/mu.*high pulls/i);
+  });
+
+  it('preserves Band prefixes and Deload suffixes in formatPlainEffort', () => {
+    expect(formatPlainEffort('Med Band · 65% Max')).toMatch(/Med Band/i);
+    expect(formatPlainEffort('Med Band · 65% Max')).toMatch(/65%/);
+    expect(formatPlainEffort('Light→Free Band · RPE 8 · Deload')).toMatch(/Light→Free Band/i);
+    expect(formatPlainEffort('Light→Free Band · RPE 8 · Deload')).toMatch(/Deload/);
+    expect(formatPlainEffort('Heavy Band · Deload')).toMatch(/Heavy Band.*Deload/i);
+  });
+
+  it('recomputes readyToGraduate on import and sanitizes plancheLeanCm in storage.ts', () => {
+    const state = createDefaultState('2026-12-29');
+    const tampered = {
+      ...state,
+      profile: {
+        ...state.profile,
+        evaluations: {
+          ...state.profile.evaluations,
+          front_lever: {
+            skillId: 'front_lever' as const,
+            currentRung: 2,
+            maxHoldSec: 5, // far below R2 target 15s
+            readyToGraduate: true, // forged true -> must recompute false
+            evaluatedAt: '2026-12-29',
+          },
+          planche: {
+            skillId: 'planche' as const,
+            currentRung: 2,
+            maxHoldSec: 25, // meets/exceeds target -> must recompute true
+            readyToGraduate: false,
+            plancheLeanCm: 14.6,
+            evaluatedAt: '2026-12-29',
+          },
+        },
+      },
+    };
+    const reimported = importStateJson(JSON.stringify(tampered));
+    expect(reimported.ok).toBe(true);
+    if (reimported.ok) {
+      expect(reimported.state.profile.evaluations.front_lever?.readyToGraduate).toBe(false);
+      expect(reimported.state.profile.evaluations.planche?.readyToGraduate).toBe(true);
+      expect(reimported.state.profile.evaluations.planche?.plancheLeanCm).toBe(15);
+    }
+
+    const clamped = {
+      ...state,
+      profile: {
+        ...state.profile,
+        evaluations: {
+          ...state.profile.evaluations,
+          planche: {
+            skillId: 'planche' as const,
+            currentRung: 2,
+            plancheLeanCm: 99,
+            evaluatedAt: '2026-12-29',
+          },
+        },
+      },
+    };
+    const clampedResult = importStateJson(JSON.stringify(clamped));
+    expect(clampedResult.ok).toBe(true);
+    if (clampedResult.ok) {
+      expect(clampedResult.state.profile.evaluations.planche?.plancheLeanCm).toBe(60);
+    }
+  });
+
+  it('keeps ConstellationSkillMap roots unboxed (no bordered rect stroke) and provides keyboard focus-visible rings', () => {
+    const constellation = readFileSync(
+      resolve(ROOT_DIR, 'src/components/ConstellationSkillMap.tsx'),
+      'utf8'
+    );
+    const rootBlockMatch = constellation.match(
+      /Non-Clickable Foundation Root Anchors[\s\S]*?Clickable Skill Nodes/
+    );
+    expect(rootBlockMatch).not.toBeNull();
+    expect(rootBlockMatch![0]).not.toContain('<rect');
+    expect(rootBlockMatch![0]).toContain("cursor: 'default'");
+    expect(constellation).toContain('static-meta');
+    expect(constellation).toContain('csm-node');
+    expect(constellation).toContain('group-focus-visible:opacity-95');
   });
 });
 

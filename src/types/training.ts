@@ -265,6 +265,7 @@ export interface SkillEvaluation {
   cleanForm?: boolean;
   readyToGraduate?: boolean;
   bandLevel?: BandLevel;
+  plancheLeanCm?: number;
   evaluatedAt: string;
 }
 
@@ -493,7 +494,12 @@ export interface PersistedState {
 export interface PrilepinResult {
   maxValue: number;
   isIsometric: boolean;
-  intensityZone: 'strength' | 'power' | 'endurance' | 'grease_the_groove';
+  intensityZone:
+    | 'strength'
+    | 'power'
+    | 'endurance'
+    | 'grease_the_groove'
+    | 'eccentric';
   sets: number;
   perSetTarget: number;
   totalVolume: number;
@@ -556,6 +562,7 @@ export interface SkillPrereqChip {
 export type CuratedTrackId =
   | 'hspu_press'
   | 'press_hs_balance'
+  | 'press_hs_hspu'
   | 'front_lever_mu'
   | 'planche_hspu'
   | 'minimal_gear'

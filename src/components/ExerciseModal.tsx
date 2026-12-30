@@ -21,6 +21,7 @@ import type {
   ExerciseCategory,
   ExerciseDef,
   ExercisePrescription,
+  SkillId,
 } from '../types/training';
 import {
   formatPlainEffort,
@@ -71,6 +72,7 @@ export interface ExerciseModalProps {
   returnLabel?: string;
   microStepInfo?: ExerciseMicroStepInfo;
   onAdvanceMicroStep?: () => void;
+  onGraduateSkill?: (skillId: SkillId, toRung: number) => void;
 }
 
 const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
@@ -116,19 +118,6 @@ function formatContraindication(tag: string): string {
     tag.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
   );
 }
-
-const ACCENT_BADGE_CLASS: Record<DiagramAccent, string> = {
-  sa: 'border-sa/40 bg-sa/12 text-sa',
-  cyan: 'border-sa/40 bg-sa/12 text-sa',
-  ba: 'border-ba/40 bg-ba/12 text-ba',
-  orange: 'border-ba/40 bg-ba/12 text-ba',
-  football: 'border-football/40 bg-football/12 text-football',
-  emerald: 'border-football/40 bg-football/12 text-football',
-  gtg: 'border-gtg/40 bg-gtg/12 text-gtg',
-  purple: 'border-gtg/40 bg-gtg/12 text-gtg',
-  deload: 'border-deload/40 bg-deload/12 text-deload',
-  amber: 'border-deload/40 bg-deload/12 text-deload',
-};
 
 const ACCENT_TEXT_CLASS: Record<DiagramAccent, string> = {
   sa: 'text-sa',
@@ -187,6 +176,7 @@ export function ExerciseModal({
   returnLabel,
   microStepInfo,
   onAdvanceMicroStep,
+  onGraduateSkill,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
   const [formDemoOpen, setFormDemoOpen] = useState(false);
@@ -258,7 +248,6 @@ export function ExerciseModal({
   }
 
   const resolvedAccent = accent ?? inferAccent(exercise.category);
-  const badgeClass = ACCENT_BADGE_CLASS[resolvedAccent];
   const accentTextClass = ACCENT_TEXT_CLASS[resolvedAccent];
   const isIso = exercise.isIsometric || Boolean(prescription?.isIsometric);
   const youtubeUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
@@ -276,7 +265,6 @@ export function ExerciseModal({
   );
   const hasFalseGrip = exercise.gripTag === 'false_grip';
   const contraindications = exercise.contraindications ?? [];
-  const hasLoadMetaRow = hasFalseGrip || contraindications.length > 0;
   const stepNumber =
     microStepInfo && microStepInfo.total > 0
       ? Math.min(microStepInfo.total, Math.max(1, microStepInfo.index + 1))
@@ -286,6 +274,38 @@ export function ExerciseModal({
   );
   const activeStepLabel = microStepInfo?.label ?? prescription?.microStepLabel;
 
+  const resolvedSkillId = prescription?.skillId ?? exercise.skillId;
+  const resolvedRung = prescription?.rung ?? exercise.rung ?? ladderInfo?.rung;
+  const canGraduateNextRung = Boolean(
+    isFinalMicroStep &&
+      onGraduateSkill &&
+      resolvedSkillId &&
+      resolvedRung !== undefined &&
+      (!ladderInfo || resolvedRung < ladderInfo.totalRungs)
+  );
+  const showGateButton = Boolean(canGraduateNextRung || onAdvanceMicroStep);
+
+  const primaryMetaParts: string[] = [CATEGORY_LABELS[exercise.category]];
+  if (exercise.methodologyTag) {
+    primaryMetaParts.push(exercise.methodologyTag);
+  }
+  primaryMetaParts.push(isIso ? 'Hold' : 'Reps');
+  if (exercise.equipment.length > 0) {
+    primaryMetaParts.push(
+      exercise.equipment.map((eq) => EQUIPMENT_LABELS[eq] ?? eq).join(', ')
+    );
+  }
+
+  const secondaryMetaParts: string[] = [];
+  if (hasFalseGrip) {
+    secondaryMetaParts.push('False Grip');
+  }
+  if (contraindications.length > 0) {
+    secondaryMetaParts.push(
+      `Load: ${contraindications.map(formatContraindication).join(', ')}`
+    );
+  }
+
   const headerActions = (
     <div className="flex shrink-0 items-center gap-1.5">
       {onTogglePin && (
@@ -294,11 +314,10 @@ export function ExerciseModal({
           onClick={onTogglePin}
           aria-pressed={isPinned}
           aria-label={isPinned ? 'Unpin exercise' : 'Pin exercise'}
-          title={isPinned ? 'Pinned in Library' : 'Pin to Library'}
-          className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition active:scale-[0.96] ${
+          className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
             isPinned
               ? 'border-deload/50 bg-deload/15 text-deload'
-              : 'border-border-dim bg-surface-raised text-ink-muted hover:text-ink'
+              : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
           }`}
         >
           <Bookmark
@@ -312,10 +331,9 @@ export function ExerciseModal({
         type="button"
         onClick={onClose}
         aria-label={returnLabel ?? 'Close exercise modal'}
-        title={returnLabel ?? 'Close'}
-        className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border-dim bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.96]"
+        className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
       >
-        <X className="h-4.5 w-4.5" strokeWidth={2} />
+        <X className="h-5 w-5" strokeWidth={2} />
       </button>
     </div>
   );
@@ -330,26 +348,26 @@ export function ExerciseModal({
     >
       <div
         ref={sheetRef}
-        className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
+        className="matte-panel flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-3xl border-b-0"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Pinned modal header */}
-        <div className="shrink-0 rounded-t-2xl border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
-          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
+        <div className="shrink-0 rounded-t-3xl border-b border-white/[0.06] px-4 pb-3 pt-3">
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/15" aria-hidden="true" />
           {returnLabel ? (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-ink-muted transition hover:text-sa active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-ink-muted transition hover:text-sa active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                 >
                   <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
                   <span>{returnLabel}</span>
                 </button>
                 {headerActions}
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 cursor-default select-none">
                 <h2 className="text-[17px] font-bold leading-snug tracking-tight text-ink">
                   {exercise.name}
                 </h2>
@@ -360,7 +378,7 @@ export function ExerciseModal({
             </div>
           ) : (
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="min-w-0 cursor-default select-none">
                 <h2 className="text-[17px] font-bold leading-snug tracking-tight text-ink">
                   {exercise.name}
                 </h2>
@@ -374,98 +392,59 @@ export function ExerciseModal({
         </div>
 
         {/* Scrollable sheet body */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-          {/* Badges */}
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className={`rounded-md border px-2 py-0.5 text-xs font-semibold ${badgeClass}`}
-              >
-                {CATEGORY_LABELS[exercise.category]}
-              </span>
-              {exercise.methodologyTag && (
-                <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 text-xs font-semibold text-ink">
-                  {exercise.methodologyTag}
-                </span>
-              )}
-              <span className="rounded-md border border-border-dim bg-surface-raised px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                {isIso ? 'Hold' : 'Reps'}
-              </span>
-              {exercise.equipment.map((eq) => (
-                <span
-                  key={eq}
-                  className="rounded-md border border-border-dim bg-canvas px-2 py-0.5 text-xs font-medium text-ink-dim"
-                >
-                  {EQUIPMENT_LABELS[eq]}
-                </span>
-              ))}
-            </div>
-
-            {hasLoadMetaRow && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {hasFalseGrip && (
-                  <span className="rounded-md border border-sa/30 bg-sa/10 px-2 py-0.5 text-xs font-semibold text-sa">
-                    False Grip
-                  </span>
-                )}
-                {contraindications.length > 0 && (
-                  <>
-                    <span className="font-mono text-xs text-ink-dim">Load:</span>
-                    {contraindications.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md border border-deload/25 bg-deload/8 px-2 py-0.5 text-xs font-medium text-ink-muted"
-                      >
-                        {formatContraindication(tag)}
-                      </span>
-                    ))}
-                  </>
-                )}
-              </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-3">
+          {/* Plain unbordered metadata lines */}
+          <div className="cursor-default select-none space-y-1">
+            <p className="text-xs leading-snug text-ink-muted">
+              {primaryMetaParts.join(' · ')}
+            </p>
+            {secondaryMetaParts.length > 0 && (
+              <p className="text-xs leading-snug text-ink-dim">
+                {secondaryMetaParts.join(' · ')}
+              </p>
             )}
-
             {roleText && (
-              <div className="rounded-lg border border-border-dim bg-canvas/80 px-2.5 py-1.5 text-xs leading-snug text-ink">
+              <p className="pt-1 text-xs leading-snug text-ink-muted">
                 <span
                   className={`mr-1.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
                 >
-                  Why:
+                  Why
                 </span>
                 <span>{roleText}</span>
-              </div>
+              </p>
             )}
           </div>
 
           {/* Verified local GIF/WebP loop with guaranteed 2-frame SVG fallback */}
           <ExerciseVisual exercise={exercise} accent={resolvedAccent} />
 
-          {/* High-contrast 4-field prescription grid */}
+          {/* Unboxed hairline prescription grid */}
           {prescription ? (
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
+            <div className="grid cursor-default select-none grid-cols-2 gap-x-4 gap-y-3 border-y border-white/[0.06] py-3">
               <SpecCell label="Sets & Reps" value={prescription.setsReps} emphasize />
               <SpecCell label="Tempo / Hold" value={formatPlainTempo(prescription.tempoOrHold)} />
               <SpecCell label="Effort" value={formatPlainEffort(prescription.intensity)} />
               <SpecCell label="Rest" value={formatPlainRest(prescription.restCue)} />
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border-dim bg-border-dim">
+            <div className="grid cursor-default select-none grid-cols-2 gap-x-4 gap-y-3 border-y border-white/[0.06] py-3">
               <SpecCell label="Tempo / Hold" value={formatPlainTempo(exercise.defaultTempoOrHold)} emphasize />
               <SpecCell label="Effort" value={formatPlainEffort(exercise.defaultIntensity)} />
             </div>
           )}
 
           {bandText && (
-            <div className="rounded-xl border border-border-dim bg-canvas/70 px-3 py-2 text-xs text-ink-muted">
+            <p className="cursor-default select-none text-xs leading-snug text-ink-muted">
               <span className="mr-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                Band Step:
+                Band Step
               </span>
               <span className="text-ink">{formatPlainText(bandText)}</span>
-            </div>
+            </p>
           )}
 
-          {/* Key Cue + Stop if + To level up */}
-          <section className="space-y-2.5 rounded-xl border border-border-dim bg-canvas/80 p-3">
-            <div>
+          {/* Key Cue + Stop if + To level up (unboxed hairline-separated prose) */}
+          <section className="space-y-3">
+            <div className="cursor-default select-none">
               <div
                 className={`mb-0.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
               >
@@ -475,20 +454,20 @@ export function ExerciseModal({
             </div>
 
             {stopRuleText && (
-              <div className="border-t border-border-dim pt-2">
+              <div className="cursor-default select-none border-t border-white/[0.06] pt-3">
                 <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-deload">
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                   <span>Stop if</span>
                 </div>
                 <p className="text-[12.5px] leading-snug text-ink-muted">{stopRuleText}</p>
               </div>
             )}
 
-            {(unlockRuleText || activeStepLabel || onAdvanceMicroStep) && (
-              <div className="space-y-2 border-t border-border-dim pt-2">
-                <div>
+            {(unlockRuleText || activeStepLabel || showGateButton) && (
+              <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                <div className="cursor-default select-none">
                   <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-done">
-                    <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} />
+                    <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} aria-hidden="true" />
                     <span>To level up</span>
                   </div>
                   {unlockRuleText && (
@@ -499,18 +478,39 @@ export function ExerciseModal({
                 </div>
 
                 {activeStepLabel && (
-                  <div className="rounded-lg border border-done/25 bg-done/8 px-2.5 py-1.5 font-mono text-xs font-semibold leading-snug text-ink">
-                    {microStepInfo && microStepInfo.total > 0
-                      ? `Step ${stepNumber}/${microStepInfo.total} · ${formatPlainText(activeStepLabel)}`
-                      : formatPlainText(activeStepLabel)}
-                  </div>
+                  <p className="cursor-default select-none text-xs leading-snug text-ink-muted">
+                    {microStepInfo && microStepInfo.total > 0 ? (
+                      <>
+                        <span className="font-mono font-semibold text-done">
+                          Step {stepNumber}/{microStepInfo.total}
+                        </span>
+                        <span className="mx-1.5 text-ink-dim" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
+                      </>
+                    ) : (
+                      <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
+                    )}
+                  </p>
                 )}
 
-                {onAdvanceMicroStep && (
+                {showGateButton && (
                   <button
                     type="button"
-                    onClick={onAdvanceMicroStep}
-                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/15 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98]"
+                    onClick={() => {
+                      if (
+                        canGraduateNextRung &&
+                        onGraduateSkill &&
+                        resolvedSkillId &&
+                        resolvedRung !== undefined
+                      ) {
+                        onGraduateSkill(resolvedSkillId, resolvedRung + 1);
+                        return;
+                      }
+                      onAdvanceMicroStep?.();
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/12 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                   >
                     <span>
                       {isFinalMicroStep
@@ -523,21 +523,21 @@ export function ExerciseModal({
             )}
           </section>
 
-          {/* Optional Apply Scope chip for swaps */}
+          {/* Optional Apply Scope selector for swaps */}
           {showSwapScope && applyScope && onChangeApplyScope && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-dim bg-canvas/60 px-3 py-2">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+              <span className="cursor-default select-none font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
                 Apply Swap To
               </span>
-              <div className="inline-flex rounded-lg border border-border-dim bg-surface p-0.5">
+              <div className="inline-flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => onChangeApplyScope('week')}
                   aria-pressed={applyScope === 'week'}
-                  className={`min-h-[44px] rounded-md px-3 text-xs font-semibold transition ${
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                     applyScope === 'week'
-                      ? 'bg-sa text-canvas'
-                      : 'text-ink-dim hover:text-ink-muted'
+                      ? 'border-sa/50 bg-sa/12 text-ink'
+                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                   }`}
                 >
                   This week
@@ -546,10 +546,10 @@ export function ExerciseModal({
                   type="button"
                   onClick={() => onChangeApplyScope('phase')}
                   aria-pressed={applyScope === 'phase'}
-                  className={`min-h-[44px] rounded-md px-3 text-xs font-semibold transition ${
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                     applyScope === 'phase'
-                      ? 'bg-sa text-canvas'
-                      : 'text-ink-dim hover:text-ink-muted'
+                      ? 'border-sa/50 bg-sa/12 text-ink'
+                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                   }`}
                 >
                   Full phase
@@ -560,17 +560,22 @@ export function ExerciseModal({
 
           {/* 1-Tap Difficulty Adjuster */}
           {ladderInfo && (
-            <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
+            <section className="space-y-2.5 border-t border-white/[0.06] pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 cursor-default select-none">
+                  <div className="flex flex-wrap items-baseline gap-x-1.5">
                     <span className="truncate text-xs font-semibold text-ink">
                       {ladderInfo.skillName}
                     </span>
                     {ladderInfo.isOverridden && (
-                      <span className="shrink-0 rounded border border-deload/40 bg-deload/15 px-1.5 py-0.5 font-mono text-xs font-bold uppercase text-deload">
-                        Swapped
-                      </span>
+                      <>
+                        <span className="text-xs text-ink-dim" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="shrink-0 text-xs font-semibold text-deload">
+                          Swapped
+                        </span>
+                      </>
                     )}
                   </div>
                   <div className="font-mono text-xs text-ink-muted tabular-nums">
@@ -581,7 +586,7 @@ export function ExerciseModal({
                   <button
                     type="button"
                     onClick={ladderInfo.onResetOverride}
-                    className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg border border-border-dim bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
+                    className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                   >
                     <RotateCcw className="h-3.5 w-3.5" strokeWidth={2} />
                     <span>Default</span>
@@ -594,7 +599,7 @@ export function ExerciseModal({
                   type="button"
                   onClick={ladderInfo.onRegress}
                   disabled={!ladderInfo.canRegress}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98] disabled:opacity-35 disabled:active:scale-100"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-white/[0.18] active:scale-[0.97] disabled:opacity-35 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                 >
                   <ArrowLeft className="h-4 w-4 shrink-0" strokeWidth={2} />
                   <span>Easier Rung</span>
@@ -603,7 +608,7 @@ export function ExerciseModal({
                   type="button"
                   onClick={ladderInfo.onProgress}
                   disabled={!ladderInfo.canProgress}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-ink-dim active:scale-[0.98] disabled:opacity-35 disabled:active:scale-100"
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-white/[0.18] active:scale-[0.97] disabled:opacity-35 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                 >
                   <span>Harder Rung</span>
                   <ArrowRight className="h-4 w-4 shrink-0" strokeWidth={2} />
@@ -614,9 +619,9 @@ export function ExerciseModal({
 
           {/* Lateral gym / equipment swaps */}
           {lateralSwaps.length > 0 && (
-            <section className="rounded-xl border border-border-dim bg-canvas/70 p-3">
-              <div className="mb-2 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
+            <section className="space-y-2 border-t border-white/[0.06] pt-3">
+              <div className="flex cursor-default select-none items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 <span>Equipment / Lateral Swaps</span>
               </div>
               <div className="space-y-1.5">
@@ -625,7 +630,7 @@ export function ExerciseModal({
                     key={swap.id}
                     type="button"
                     onClick={swap.onSwap}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface-raised px-3 text-left text-xs font-semibold text-ink transition hover:border-sa/45 hover:text-sa active:scale-[0.98]"
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-left text-xs font-semibold text-ink transition hover:border-sa/45 hover:text-sa active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                   >
                     <span className="min-w-0 truncate">{swap.name}</span>
                     <span className="shrink-0 font-mono text-xs uppercase tracking-wider text-ink-dim">
@@ -637,104 +642,97 @@ export function ExerciseModal({
             </section>
           )}
 
-          {/* Setup / Execution / Form cues */}
-          <div className="space-y-2.5">
-            {exercise.setupCues.length > 0 && (
-              <CueSection title="Setup" items={exercise.setupCues} />
-            )}
-            {exercise.executionCues.length > 0 && (
-              <CueSection title="Execution" items={exercise.executionCues} />
-            )}
-            {exercise.formCues.length > 0 && (
-              <CueSection title="Form Cues" items={exercise.formCues} />
-            )}
-          </div>
+          {/* Setup / Execution / Form cues (unboxed hairline sections) */}
+          {exercise.setupCues.length > 0 && (
+            <CueSection title="Setup" items={exercise.setupCues} />
+          )}
+          {exercise.executionCues.length > 0 && (
+            <CueSection title="Execution" items={exercise.executionCues} />
+          )}
+          {exercise.formCues.length > 0 && (
+            <CueSection title="Form Cues" items={exercise.formCues} />
+          )}
 
-          {/* Concise collapsible cervical / joint alignment cue + 1-tap swap */}
+          {/* Collapsible cervical / joint alignment cue + 1-tap swap */}
           {hasNeckSection && (
-            <div className="rounded-xl border border-gtg/30 bg-gtg/6">
+            <section className="space-y-2 border-t border-white/[0.06] pt-3">
               {exercise.neckSafetyCue && (
-                <button
-                  type="button"
-                  onClick={() => setNeckCueOpen((prev) => !prev)}
-                  aria-expanded={neckCueOpen}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:scale-[0.99]"
-                >
-                  <span className="flex items-center gap-2 text-xs font-semibold text-gtg">
-                    <ShieldCheck className="h-4 w-4 shrink-0" strokeWidth={2} />
-                    <span>Cervical / joint alignment cue</span>
-                  </span>
-                  {neckCueOpen ? (
-                    <ChevronUp className="h-4 w-4 shrink-0 text-gtg/80" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 shrink-0 text-gtg/80" />
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setNeckCueOpen((prev) => !prev)}
+                    aria-expanded={neckCueOpen}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-left transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                  >
+                    <span className="flex items-center gap-2 text-xs font-semibold text-ink">
+                      <ShieldCheck className="h-4 w-4 shrink-0 text-gtg" strokeWidth={2} aria-hidden="true" />
+                      <span>Cervical / joint alignment cue</span>
+                    </span>
+                    {neckCueOpen ? (
+                      <ChevronUp className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                    )}
+                  </button>
+                  {neckCueOpen && (
+                    <p className="cursor-default select-none px-1 pt-2.5 text-xs leading-relaxed text-ink-muted">
+                      {exercise.neckSafetyCue}
+                    </p>
                   )}
-                </button>
-              )}
-
-              {exercise.neckSafetyCue && neckCueOpen && (
-                <p className="border-t border-gtg/20 px-3.5 py-2.5 text-xs leading-relaxed text-ink-muted">
-                  {exercise.neckSafetyCue}
-                </p>
+                </div>
               )}
 
               {onSwapCervicalSafe && (
-                <div
-                  className={
-                    exercise.neckSafetyCue ? 'border-t border-gtg/20 p-2.5' : 'p-2.5'
-                  }
+                <button
+                  type="button"
+                  onClick={onSwapCervicalSafe}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-left text-xs font-semibold text-ink transition hover:border-sa/45 hover:text-sa active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                 >
-                  <button
-                    type="button"
-                    onClick={onSwapCervicalSafe}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg border border-gtg/40 bg-canvas/80 px-3 text-left text-xs font-semibold text-gtg transition hover:bg-gtg/12 active:scale-[0.98]"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                      <span className="truncate">
-                        {cervicalSwapName
-                          ? `Swap: ${cervicalSwapName}`
-                          : 'Use cervical-safe variation'}
-                      </span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-gtg" strokeWidth={2} aria-hidden="true" />
+                    <span className="truncate">
+                      {cervicalSwapName
+                        ? `Swap: ${cervicalSwapName}`
+                        : 'Use cervical-safe variation'}
                     </span>
-                    <span className="shrink-0 font-mono text-xs uppercase tracking-wider text-gtg/80">
-                      1-Tap
-                    </span>
-                  </button>
-                </div>
+                  </span>
+                  <span className="shrink-0 font-mono text-xs uppercase tracking-wider text-ink-dim">
+                    1-Tap
+                  </span>
+                </button>
               )}
-            </div>
+            </section>
           )}
 
           {/* Tier 3: On-demand Tap-to-Play Real Form Demo (zero background iframes / autoplay) */}
-          <div className="rounded-xl border border-border-dim bg-surface-raised">
+          <div className="border-t border-white/[0.06] pt-3">
             <button
               type="button"
               onClick={() => setFormDemoOpen((prev) => !prev)}
               aria-expanded={formDemoOpen}
-              className="flex min-h-[46px] w-full items-center justify-between gap-2 px-4 text-left text-[13px] font-semibold text-ink transition hover:bg-canvas/40 active:scale-[0.98]"
+              className="flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-4 text-left text-[13px] font-semibold text-ink transition hover:border-white/[0.18] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             >
               <span className="flex items-center gap-2">
                 {isOnline ? (
-                  <PlayCircle className="h-4 w-4 shrink-0 text-sa" strokeWidth={2} />
+                  <PlayCircle className="h-4 w-4 shrink-0 text-sa" strokeWidth={2} aria-hidden="true" />
                 ) : (
-                  <WifiOff className="h-4 w-4 shrink-0 text-ink-dim" strokeWidth={2} />
+                  <WifiOff className="h-4 w-4 shrink-0 text-ink-dim" strokeWidth={2} aria-hidden="true" />
                 )}
                 <span>Watch Real Form Demo</span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-dim">
                 {!isOnline && <span>Requires internet</span>}
                 {formDemoOpen ? (
-                  <ChevronUp className="h-4 w-4" />
+                  <ChevronUp className="h-4 w-4" aria-hidden="true" />
                 ) : (
-                  <ChevronDown className="h-4 w-4" />
+                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
                 )}
               </span>
             </button>
 
             {formDemoOpen && (
-              <div className="space-y-2.5 border-t border-border-dim/80 bg-canvas/60 px-3.5 py-3">
-                <p className="text-xs leading-relaxed text-ink-muted">
+              <div className="space-y-2.5 px-1 pt-2.5">
+                <p className="cursor-default select-none text-xs leading-relaxed text-ink-muted">
                   {isOnline
                     ? `Opens a curated high-signal form search for "${exercise.youtubeQuery}" only when you tap below — nothing loads in the background.`
                     : 'You appear to be offline. Real human video search requires internet; use the local Clip or animated FK Diagram above meanwhile.'}
@@ -744,9 +742,9 @@ export function ExerciseModal({
                     href={youtubeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-sa/40 bg-sa/12 px-3.5 text-xs font-bold text-sa transition hover:bg-sa/20 active:scale-[0.98]"
+                    className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-sa/45 bg-sa/12 px-3.5 text-xs font-bold text-sa transition hover:bg-sa/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                   >
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                    <ExternalLink className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                     <span>Open Curated Form Search on YouTube</span>
                   </a>
                 )}
@@ -769,12 +767,12 @@ function SpecCell({
   emphasize?: boolean;
 }) {
   return (
-    <div className="bg-canvas/85 px-3 py-2">
+    <div>
       <div className="text-xs font-medium uppercase tracking-wider text-ink-dim">
         {label}
       </div>
       <div
-        className={`mt-0.5 font-mono text-[12.5px] leading-snug tabular-nums ${
+        className={`mt-0.5 font-mono text-[13px] leading-snug tabular-nums ${
           emphasize ? 'font-bold text-ink' : 'font-semibold text-ink-muted'
         }`}
       >
@@ -786,7 +784,7 @@ function SpecCell({
 
 function CueSection({ title, items }: { title: string; items: string[] }) {
   return (
-    <section className="rounded-xl border border-border-dim bg-canvas/60 p-3">
+    <section className="cursor-default select-none border-t border-white/[0.06] pt-3">
       <h3 className="mb-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
         {title}
       </h3>

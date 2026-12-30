@@ -47,18 +47,17 @@ const EQUIPMENT_CHIPS: Array<{ id: EquipmentTag; label: string }> = [
   { id: 'dumbbell', label: 'Dumbbell' },
 ];
 
-const CATEGORY_BADGE_CLASS: Record<ExerciseCategory, string> = {
-  sa_push: 'border-sa/40 bg-sa/12 text-sa',
-  sa_pull: 'border-sa/40 bg-sa/12 text-sa',
-  sa_skill: 'border-sa/40 bg-sa/12 text-sa',
-  ba_push: 'border-ba/40 bg-ba/12 text-ba',
-  ba_pull: 'border-ba/40 bg-ba/12 text-ba',
-  ba_legs: 'border-ba/40 bg-ba/12 text-ba',
-  core: 'border-gtg/40 bg-gtg/12 text-gtg',
-  mobility: 'border-gtg/35 bg-gtg/10 text-gtg',
-  prehab: 'border-deload/40 bg-deload/10 text-deload',
-  football: 'border-football/40 bg-football/12 text-football',
-  gtg: 'border-gtg/40 bg-gtg/12 text-gtg',
+const EQUIPMENT_LABELS: Record<EquipmentTag, string> = {
+  floor: 'Floor',
+  wall: 'Wall',
+  bar: 'Bar',
+  rings: 'Rings',
+  parallettes: 'Parallettes',
+  box: 'Box',
+  bench: 'Bench',
+  band: 'Band',
+  dumbbell: 'Dumbbell',
+  none: 'Bodyweight',
 };
 
 const CATEGORY_SHORT_LABEL: Record<ExerciseCategory, string> = {
@@ -74,6 +73,10 @@ const CATEGORY_SHORT_LABEL: Record<ExerciseCategory, string> = {
   football: 'Football',
   gtg: 'GtG',
 };
+
+const ACTIVE_CHIP_CLASS = 'border-sa/50 bg-sa/12 text-ink';
+const INACTIVE_CHIP_CLASS =
+  'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(
@@ -196,15 +199,15 @@ export function ExerciseLibrarySheet({
     >
       <div
         ref={sheetRef}
-        className="flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-2xl border border-border-dim bg-surface shadow-2xl"
+        className="matte-panel flex max-h-[85dvh] w-full max-w-[430px] flex-col rounded-t-3xl border-b-0"
         onClick={(event) => event.stopPropagation()}
       >
         {/* Pinned header + search & filters */}
-        <div className="shrink-0 space-y-2.5 rounded-t-2xl border-b border-border-dim bg-surface px-4 pb-3 pt-2.5">
-          <div className="mx-auto h-1 w-10 rounded-full bg-border-dim" aria-hidden="true" />
+        <div className="shrink-0 space-y-2.5 rounded-t-3xl border-b border-white/[0.06] px-4 pb-3 pt-3">
+          <div className="mx-auto h-1 w-10 rounded-full bg-white/15" aria-hidden="true" />
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[16px] font-bold tracking-tight text-ink">
+            <div className="cursor-default select-none">
+              <h2 className="text-base font-bold tracking-tight text-ink">
                 Exercise Library
               </h2>
               <p className="font-mono text-xs text-ink-dim tabular-nums">
@@ -216,9 +219,9 @@ export function ExerciseLibrarySheet({
               type="button"
               onClick={onClose}
               aria-label="Close exercise library"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border-dim bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.96]"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             >
-              <X className="h-4.5 w-4.5" strokeWidth={2} />
+              <X className="h-5 w-5" strokeWidth={2} />
             </button>
           </div>
 
@@ -234,14 +237,14 @@ export function ExerciseLibrarySheet({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search skill, cue, or movement..."
               aria-label="Search exercises"
-              className="min-h-[44px] w-full rounded-xl border border-border-dim bg-canvas pl-9 pr-11 text-[13px] text-ink placeholder:text-ink-dim focus:border-sa/60 focus:outline-none"
+              className="min-h-[44px] w-full rounded-xl border border-white/[0.10] bg-canvas pl-9 pr-11 text-[13px] text-ink placeholder:text-ink-dim focus-visible:border-sa/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
                 aria-label="Clear search"
-                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-ink-dim hover:text-ink"
+                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-ink-dim hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
               >
                 <X className="h-4 w-4" strokeWidth={2.2} />
               </button>
@@ -249,120 +252,126 @@ export function ExerciseLibrarySheet({
           </div>
 
           {/* Category filter chips */}
-          <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5">
-            <button
-              type="button"
-              onClick={() => setCategory('all')}
-              aria-pressed={category === 'all'}
-              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
-                category === 'all'
-                  ? 'border-sa/60 bg-sa/15 text-sa'
-                  : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
-              }`}
-            >
-              All
-            </button>
-            <button
-              type="button"
-              onClick={() => setPinnedOnly((prev) => !prev)}
-              aria-pressed={pinnedOnly}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
-                pinnedOnly
-                  ? 'border-deload/60 bg-deload/15 text-deload'
-                  : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
-              }`}
-            >
-              <Bookmark
-                className={`h-3.5 w-3.5 shrink-0 ${pinnedOnly ? 'fill-deload' : ''}`}
-                strokeWidth={2}
-                aria-hidden="true"
-              />
-              <span>Pinned</span>
-              {pinnedAvailableCount > 0 && (
-                <span className="font-mono text-xs tabular-nums opacity-85">
-                  {pinnedAvailableCount}
-                </span>
-              )}
-            </button>
-            {CATEGORY_CHIPS.filter((chip) => chip.id !== 'all').map((chip) => {
-              const active = category === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setCategory(chip.id)}
-                  aria-pressed={active}
-                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] ${
-                    active
-                      ? 'border-sa/60 bg-sa/15 text-sa'
-                      : 'border-border-dim bg-canvas text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Equipment filter pills */}
-          <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5">
-            {!ringsEnabled && (
+          <div className="relative -mx-4">
+            <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5 pr-10">
               <button
                 type="button"
-                onClick={() =>
-                  setShowRings((prev) => {
-                    const next = !prev;
-                    if (!next && equipment === 'rings') {
-                      setEquipment(null);
-                    }
-                    return next;
-                  })
-                }
-                aria-pressed={showRings}
-                className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold transition active:scale-[0.96] ${
-                  showRings
-                    ? 'border-deload/60 bg-deload/15 text-deload'
-                    : 'border-dashed border-border-dim bg-canvas text-ink-dim hover:text-ink-muted'
+                onClick={() => setCategory('all')}
+                aria-pressed={category === 'all'}
+                className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                  category === 'all' ? ACTIVE_CHIP_CLASS : INACTIVE_CHIP_CLASS
                 }`}
               >
-                Show Rings
+                All
               </button>
-            )}
-            {EQUIPMENT_CHIPS.filter((eq) => eq.id !== 'rings' || ringsVisible).map((eq) => {
-              const active = equipment === eq.id;
-              return (
+              <button
+                type="button"
+                onClick={() => setPinnedOnly((prev) => !prev)}
+                aria-pressed={pinnedOnly}
+                className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                  pinnedOnly ? ACTIVE_CHIP_CLASS : INACTIVE_CHIP_CLASS
+                }`}
+              >
+                <Bookmark
+                  className={`h-3.5 w-3.5 shrink-0 ${pinnedOnly ? 'fill-sa text-sa' : ''}`}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+                <span>Pinned</span>
+                {pinnedAvailableCount > 0 && (
+                  <span className="font-mono text-xs tabular-nums opacity-85">
+                    {pinnedAvailableCount}
+                  </span>
+                )}
+              </button>
+              {CATEGORY_CHIPS.filter((chip) => chip.id !== 'all').map((chip) => {
+                const active = category === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => setCategory(chip.id)}
+                    aria-pressed={active}
+                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                      active ? ACTIVE_CHIP_CLASS : INACTIVE_CHIP_CLASS
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface via-surface/80 to-transparent"
+              aria-hidden="true"
+            />
+          </div>
+
+          {/* Equipment filter chips */}
+          <div className="relative -mx-4">
+            <div className="flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-0.5 pr-10">
+              {!ringsEnabled && (
                 <button
-                  key={eq.id}
                   type="button"
-                  onClick={() => setEquipment((prev) => (prev === eq.id ? null : eq.id))}
-                  aria-pressed={active}
-                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold uppercase tracking-wide transition active:scale-[0.96] ${
-                    active
-                      ? 'border-gtg/60 bg-gtg/15 text-gtg'
-                      : 'border-border-dim bg-surface-raised text-ink-dim hover:text-ink-muted'
+                  onClick={() =>
+                    setShowRings((prev) => {
+                      const next = !prev;
+                      if (!next && equipment === 'rings') {
+                        setEquipment(null);
+                      }
+                      return next;
+                    })
+                  }
+                  aria-pressed={showRings}
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                    showRings
+                      ? ACTIVE_CHIP_CLASS
+                      : 'border-dashed border-white/[0.18] bg-surface-raised text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {eq.label}
+                  Show Rings
                 </button>
-              );
-            })}
+              )}
+              {EQUIPMENT_CHIPS.filter((eq) => eq.id !== 'rings' || ringsVisible).map((eq) => {
+                const active = equipment === eq.id;
+                return (
+                  <button
+                    key={eq.id}
+                    type="button"
+                    onClick={() => setEquipment((prev) => (prev === eq.id ? null : eq.id))}
+                    aria-pressed={active}
+                    className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md border px-3 font-mono text-xs font-bold uppercase tracking-wide transition active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                      active ? ACTIVE_CHIP_CLASS : INACTIVE_CHIP_CLASS
+                    }`}
+                  >
+                    {eq.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface via-surface/80 to-transparent"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
         {/* Scrollable list */}
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.25rem,env(safe-area-inset-bottom))]">
           {filtered.length === 0 ? (
-            <div className="rounded-xl border border-border-dim bg-canvas/70 px-4 py-8 text-center">
-              <p className="text-[13px] font-semibold text-ink">
-                {pinnedOnly && pinnedSet.size === 0
-                  ? 'No pinned exercises yet'
-                  : 'No matching exercises'}
-              </p>
-              <p className="mt-1 text-xs text-ink-dim">
-                {pinnedOnly && pinnedSet.size === 0
-                  ? 'Open any exercise and tap the bookmark icon to pin it.'
-                  : 'Try clearing search or toggling off a filter chip.'}
-              </p>
+            <div className="px-4 py-10 text-center">
+              <div className="cursor-default select-none">
+                <p className="text-[13px] font-semibold text-ink">
+                  {pinnedOnly && pinnedSet.size === 0
+                    ? 'No pinned exercises yet'
+                    : 'No matching exercises'}
+                </p>
+                <p className="mt-1 text-xs text-ink-dim">
+                  {pinnedOnly && pinnedSet.size === 0
+                    ? 'Open any exercise and tap the bookmark icon to pin it.'
+                    : 'Try clearing search or toggling off a filter chip.'}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -371,80 +380,77 @@ export function ExerciseLibrarySheet({
                   setEquipment(null);
                   setPinnedOnly(false);
                 }}
-                className="mt-3 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-border-dim bg-surface-raised px-4 text-xs font-semibold text-sa active:scale-[0.97]"
+                className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-4 text-xs font-semibold text-sa transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
               >
                 Reset filters
               </button>
             </div>
           ) : (
-            filtered.map((ex) => {
-              const isPinned = pinnedSet.has(ex.id);
-              return (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => onSelectExercise(ex.id)}
-                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-border-dim bg-canvas/75 p-3 text-left transition hover:border-sa/45 active:scale-[0.99]"
-                >
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-center gap-1.5">
-                      {isPinned && (
-                        <span
-                          className="inline-flex h-2 w-2 shrink-0 rounded-full bg-deload"
-                          role="img"
-                          aria-label="Pinned"
-                          title="Pinned"
-                        />
-                      )}
-                      <span className="min-w-0 truncate text-[13.5px] font-bold leading-snug text-ink">
-                        {ex.name}
-                      </span>
-                    </div>
+            <div className="divide-y divide-white/[0.06]">
+              {filtered.map((ex) => {
+                const isPinned = pinnedSet.has(ex.id);
+                const metaParts: string[] = [CATEGORY_SHORT_LABEL[ex.category]];
+                if (ex.methodologyTag) {
+                  metaParts.push(ex.methodologyTag);
+                }
+                if (ex.gripTag === 'false_grip') {
+                  metaParts.push('False Grip');
+                }
+                if (isPinned) {
+                  metaParts.push('Pinned');
+                }
+                const equipSummary = ex.equipment
+                  .slice(0, 3)
+                  .map((eq) => EQUIPMENT_LABELS[eq] ?? eq)
+                  .join(', ');
+                if (equipSummary) {
+                  metaParts.push(equipSummary);
+                }
 
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-xs font-bold uppercase tracking-wide ${CATEGORY_BADGE_CLASS[ex.category]}`}
-                      >
-                        {CATEGORY_SHORT_LABEL[ex.category]}
-                      </span>
-                      {ex.methodologyTag && (
-                        <span className="rounded border border-border-dim bg-surface-raised px-1.5 py-0.5 text-xs font-semibold text-ink-muted">
-                          {ex.methodologyTag}
+                return (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => onSelectExercise(ex.id)}
+                    className="flex min-h-[44px] w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-white/[0.03] active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sa/60"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        {isPinned && (
+                          <span
+                            className="inline-flex h-2 w-2 shrink-0 rounded-full bg-deload"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="min-w-0 truncate text-[13.5px] font-bold leading-snug text-ink">
+                          {ex.name}
                         </span>
-                      )}
-                      {ex.gripTag === 'false_grip' && (
-                        <span className="rounded border border-sa/30 bg-sa/10 px-1.5 py-0.5 text-xs font-semibold text-sa">
-                          False Grip
-                        </span>
-                      )}
-                      {ex.equipment.slice(0, 3).map((eq) => (
-                        <span
-                          key={eq}
-                          className="rounded border border-border-dim bg-surface px-1.5 py-0.5 font-mono text-xs uppercase text-ink-dim"
-                        >
-                          {eq}
-                        </span>
-                      ))}
-                    </div>
+                      </div>
 
-                    {ex.defaultRole && (
-                      <p className="line-clamp-1 text-xs font-medium text-ink-dim">
-                        {ex.defaultRole}
+                      <p className="text-xs leading-snug text-ink-dim">
+                        {metaParts.join(' · ')}
                       </p>
-                    )}
 
-                    <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
-                      {ex.keyCue}
-                    </p>
-                  </div>
+                      {ex.defaultRole && (
+                        <p className="line-clamp-1 text-xs font-medium text-ink-dim">
+                          {ex.defaultRole}
+                        </p>
+                      )}
 
-                  <ChevronRight
-                    className="h-4 w-4 shrink-0 text-ink-dim"
-                    strokeWidth={2}
-                  />
-                </button>
-              );
-            })
+                      <p className="line-clamp-2 text-xs leading-snug text-ink-muted">
+                        {ex.keyCue}
+                      </p>
+                    </div>
+
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-ink-dim"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

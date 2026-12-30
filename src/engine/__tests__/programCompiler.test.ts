@@ -15,8 +15,12 @@ import {
   getEffectiveDaySlot,
   getFootballDayPlan,
 } from '../programCompiler';
+import { calculatePrilepin } from '../prilepin';
+import { getLocalDateKey } from '../../utils/dateUtils';
+import { HOME_EQUIPMENT } from '../../utils/plainEnglish';
 import type {
   AthleteProfile,
+  BottleneckId,
   DayIndex,
   EquipmentTag,
   ExercisePrescription,
@@ -66,6 +70,7 @@ function makeProfile(overrides?: {
   goals?: Partial<AthleteProfile['goals']>;
   benchmarks?: Partial<AthleteProfile['benchmarks']>;
   evaluations?: Partial<AthleteProfile['evaluations']>;
+  bottlenecks?: Partial<Record<PrimaryGoalId, BottleneckId>>;
 }): AthleteProfile {
   return {
     ...DEFAULT_ATHLETE_PROFILE,
@@ -87,6 +92,9 @@ function makeProfile(overrides?: {
       ...DEFAULT_ATHLETE_PROFILE.evaluations,
       ...overrides?.evaluations,
     },
+    bottlenecks: overrides?.bottlenecks
+      ? { ...DEFAULT_ATHLETE_PROFILE.bottlenecks, ...overrides.bottlenecks }
+      : DEFAULT_ATHLETE_PROFILE.bottlenecks,
   };
 }
 
@@ -758,6 +766,182 @@ describe('programCompiler', () => {
           }
         );
         expect(actualDay).toEqual(expectedWeek.days[c.day]);
+      }
+    });
+  });
+
+  describe('Wave 2 coaching safety, bottleneck dosing, Home mode & tendon ramp', () => {
+    it('keeps W1–W4 holds safe (true % Max, <=82%, honors prilepin.sets) across maxHoldSec = [4, 5, 10, 20, 30, 45]', () => {
+      for (const maxHold of [4, 5, 10, 20, 30, 45]) {
+        const profile = makeProfile({
+          primaryGoal: 'planche',
+          evaluations: {
+            planche: {
+              skillId: 'planche',
+              currentRung: 2,
+              maxHoldSec: maxHold,
+              evaluatedAt: '2026-01-01', // outside 28-day tendon ramp
+            },
+          },
+        });
+        const expectedPrilepin = calculatePrilepin(maxHold, true, 'strength');
+        const expectedSets = Math.min(6, Math.max(2, expectedPrilepin.sets));
+
+        for (let w = 1; w <= 4; w++) {
+          const day = compileSingleDay(profile, w, 0);
+          const a1 = day.prescriptions.find((r) => r.blockLabel === 'A1');
+          expect(a1?.skillId).toBe('planche');
+          expect(a1?.isIsometric).toBe(true);
+          expect(a1?.targetHoldSec).toBeDefined();
+          const hold = a1!.targetHoldSec!;
+          expect(hold / maxHold, `max=${maxHold}s W${w} hold=${hold}s`).toBeLessThanOrEqual(0.8201);
+          if (w < 4) {
+            expect(a1?.sets, `max=${maxHold}s W${w} sets`).toBe(expectedSets);
+          }
+          const actualPct = Math.round((hold / maxHold) * 100);
+          expect(a1?.intensity, `max=${maxHold}s W${w} true % Max`).toContain(`${actualPct}% Max`);
+        }
+      }
+    });
+
+    it('caps W3 peak hold at <=72% during the 4-week post-graduation tendon ramp', () => {
+      const profile = makeProfile({
+        primaryGoal: 'planche',
+        evaluations: {
+          planche: {
+            skillId: 'planche',
+            currentRung: 2,
+            maxHoldSec: 20,
+            evaluatedAt: getLocalDateKey(), // fresh graduation today -> inside 28-day ramp
+          },
+        },
+      });
+      const w3 = compileSingleDay(profile, 3, 0);
+      const a1 = w3.prescriptions.find((r) => r.blockLabel === 'A1');
+      expect(a1?.targetHoldSec).toBeDefined();
+      expect(a1!.targetHoldSec! / 20).toBeLessThanOrEqual(0.7201);
+      expect(a1?.intensity).toContain('Tendon Ramp');
+    });
+
+    it('preserves bandAssistance on rewired fl_band_full, padStackForPhase on hspu_wall_partial, and safe maxHoldSec in buildBottleneckSpec', () => {
+      const flProfile = makeProfile({
+        primaryGoal: 'front_lever',
+        bottlenecks: { front_lever: 'scapular_depression_lockout' },
+      });
+      const flDay = compileSingleDay(flProfile, 1, 0, undefined, undefined, {
+        bandLevels: { front_lever: 'heavy' },
+      });
+      const flBand = flDay.prescriptions.find((r) => r.exerciseId === 'fl_band_full');
+      expect(flBand).toBeDefined();
+      expect(flBand?.bandAssistance).toMatch(/Heavy Band/i);
+
+      const hspuProfile = makeProfile({
+        primaryGoal: 'hspu',
+        bottlenecks: { hspu: 'bottom_sticking_point' },
+      });
+      const hspuDay = compileSingleDay(hspuProfile, 1, 1);
+      const partial = hspuDay.prescriptions.find((r) => r.exerciseId === 'hspu_wall_partial');
+      expect(partial).toBeDefined();
+      expect(partial?.tempoOrHold).toMatch(/Dead-Stop · \d+ pad/i);
+
+      const pressProfile = makeProfile({
+        primaryGoal: 'press_hs',
+        bottlenecks: { press_hs: 'shoulder_protraction_lean' },
+        evaluations: {
+          press_hs: {
+            skillId: 'press_hs',
+            currentRung: 2,
+            maxHoldSec: 8,
+            evaluatedAt: '2026-01-01',
+          },
+        },
+      });
+      const pressDay = compileSingleDay(pressProfile, 1, 0);
+      const tiptoeFloat = pressDay.prescriptions.find(
+        (r) => r.exerciseId === 'press_wall_tiptoe_float'
+      );
+      expect(tiptoeFloat).toBeDefined();
+      expect(tiptoeFloat!.targetHoldSec!).toBeLessThan(8);
+      expect(tiptoeFloat!.targetHoldSec! / 8).toBeLessThanOrEqual(0.8201);
+    });
+
+    it('uses non-strength Quiet Catch tempo on hs_kickup_drill', () => {
+      const profile = makeProfile({
+        primaryGoal: 'press_hs',
+        evaluations: {
+          handstand: {
+            skillId: 'handstand',
+            currentRung: 3,
+            evaluatedAt: '2026-01-01',
+          },
+        },
+      });
+      const w1 = compileSingleDay(profile, 1, 3);
+      const w4 = compileSingleDay(profile, 4, 3);
+      const hsW1 = w1.prescriptions.find((r) => r.exerciseId === 'hs_kickup_drill');
+      const hsW4 = w4.prescriptions.find((r) => r.exerciseId === 'hs_kickup_drill');
+      if (hsW1) {
+        expect(hsW1.tempoOrHold).toContain('Quiet Catch');
+        expect(hsW1.tempoOrHold).not.toContain('Tempo 4-1-X');
+      }
+      if (hsW4) {
+        expect(hsW4.tempoOrHold).toContain('Easy Catch');
+      }
+
+      // Direct check via override guarantees coverage regardless of slot routing
+      const overridden = compileSingleDay(profile, 1, 0, undefined, {
+        w1_sa_a_B1: 'hs_kickup_drill',
+      });
+      const drill = overridden.prescriptions.find((r) => r.exerciseId === 'hs_kickup_drill');
+      expect(drill).toBeDefined();
+      expect(drill?.tempoOrHold).not.toContain('Tempo 4-1-X');
+    });
+
+    it('has zero missing-bar or unavailable equipment leaks in Home mode across all 5 goals', () => {
+      const allowed = new Set<EquipmentTag>([...HOME_EQUIPMENT, 'none']);
+      const leaks: string[] = [];
+
+      for (const goal of ALL_GOALS) {
+        const homeProfile = makeProfile({
+          primaryGoal: goal,
+          equipmentAvailable: [...HOME_EQUIPMENT],
+        });
+        for (const weekNum of [1, 4, 5]) {
+          const week = compileSingleWeek(homeProfile, weekNum);
+          for (const dayIndex of GYM_DAYS) {
+            const day = week.days[dayIndex];
+            // Check warmups and main workout prescriptions (PM physio checklist is a separate optional cooldown)
+            for (const rx of [...(day.warmup ?? []), ...day.prescriptions]) {
+              const eq = EXERCISE_DB[rx.exerciseId]?.equipment ?? [];
+              if (!eq.every((tag) => allowed.has(tag))) {
+                leaks.push(`${goal}/W${weekNum}/d${dayIndex}/${rx.exerciseId}:[${eq.join(',')}]`);
+              }
+            }
+          }
+        }
+      }
+
+      expect(leaks).toEqual([]);
+    });
+
+    it('avoids Planche triple-stack on hspu sa_b (rings off), adds W4 Peak-Test cue on A1, keeps 5-MED limit, and has zero C2 in notes', () => {
+      const hspuSaB = compileSingleDay(makeProfile({ primaryGoal: 'hspu' }), 1, 3);
+      const plancheCount = hspuSaB.prescriptions.filter((r) =>
+        r.exerciseId.startsWith('pl_')
+      ).length;
+      expect(plancheCount).toBeLessThanOrEqual(1);
+
+      for (const goal of ALL_GOALS) {
+        const w4 = compileSingleWeek(makeProfile({ primaryGoal: goal }), 4);
+        for (const dayIndex of GYM_DAYS) {
+          const day = w4.days[dayIndex];
+          expect(day.prescriptions).toHaveLength(5);
+          expect(day.notes ?? '').not.toMatch(/\bC2\b/);
+        }
+        const primaryDayIdx = goal === 'hspu' || goal === 'muscle_up' ? 1 : 0;
+        const primaryA1 = w4.days[primaryDayIdx].prescriptions.find((r) => r.blockLabel === 'A1');
+        expect(primaryA1?.progressionTrigger).toContain('W4 Peak Test');
+        expect(primaryA1?.unlockRule).toContain('W4 max');
       }
     });
   });

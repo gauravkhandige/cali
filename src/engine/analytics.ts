@@ -121,34 +121,57 @@ export function graduateSkill(
   const rungData = getLadderRung(skillId, nextRung);
   const todayKey = getLocalDateKey();
 
+  const isUpward = nextRung > currentEval.currentRung;
+  const nextMaxHoldSec =
+    typeof currentEval.maxHoldSec === 'number' && currentEval.maxHoldSec > 0
+      ? isUpward
+        ? Math.max(4, Math.round(currentEval.maxHoldSec * 0.65))
+        : currentEval.maxHoldSec
+      : undefined;
+  const nextMaxReps =
+    typeof currentEval.maxReps === 'number' && currentEval.maxReps > 0
+      ? isUpward
+        ? Math.max(1, Math.round(currentEval.maxReps * 0.6))
+        : currentEval.maxReps
+      : undefined;
+
   const updatedEvaluations: PersistedState['profile']['evaluations'] = {
     ...state.profile.evaluations,
     [skillId]: {
       ...currentEval,
       skillId,
       currentRung: nextRung,
+      maxHoldSec: nextMaxHoldSec,
+      maxReps: nextMaxReps,
       readyToGraduate: false,
       evaluatedAt: todayKey,
     },
   };
 
-  // Recalibrate matching GtG items cleanly
+  // Recalibrate matching GtG items cleanly from the scaled new-rung max
   const updatedGtgItems: GtGSkillItem[] = state.gtgItems.map((item) => {
     if (item.skillId !== skillId || !rungData) return item;
     const baseMax = rungData.isIsometric
-      ? Math.max(6, Math.round((rungData.targetHoldSec ?? 12) * 0.65))
-      : Math.max(1, Math.round((rungData.targetReps ?? 4) * 0.7));
+      ? nextMaxHoldSec ?? Math.max(6, Math.round((rungData.targetHoldSec ?? 12) * 0.65))
+      : nextMaxReps ?? Math.max(1, Math.round((rungData.targetReps ?? 4) * 0.7));
     const dosed = calculatePrilepin(baseMax, rungData.isIsometric, 'grease_the_groove');
+    const keepKickupHold = rungData.exerciseId === 'hs_kickup_drill';
     return {
       ...item,
       exerciseId: rungData.exerciseId,
       label: rungData.label,
       isIsometric: rungData.isIsometric,
-      targetHoldSec: rungData.isIsometric ? dosed.perSetTarget : undefined,
+      targetHoldSec: rungData.isIsometric
+        ? dosed.perSetTarget
+        : keepKickupHold
+          ? item.targetHoldSec ?? 5
+          : undefined,
       targetReps: rungData.isIsometric ? undefined : dosed.perSetTarget,
       cue: rungData.isIsometric
         ? `${dosed.perSetTarget}s sub-max holds (RPE ≤ 6), crisp form.`
-        : `${dosed.perSetTarget} crisp rep(s) (RPE ≤ 6), stop fresh.`,
+        : keepKickupHold
+          ? `${dosed.perSetTarget} fresh kick-up${dosed.perSetTarget > 1 ? 's' : ''} aiming ~${item.targetHoldSec ?? 5}s quiet catch.`
+          : `${dosed.perSetTarget} crisp rep(s) (RPE ≤ 6), stop fresh.`,
     };
   });
 
@@ -385,7 +408,7 @@ export function getEffectiveGtgTarget(
 
 /**
  * Returns separate Strength and Mobility prerequisite chips for rendering a
- * vertical Skill Tree in EvaluateView.
+ * vertical Skill Tree in SkillMapView.
  */
 export function getSkillPrerequisites(
   skillId: SkillId,
@@ -1064,6 +1087,135 @@ export function applyCuratedTrack(
       ? { ...track.scheduleOverride }
       : state.dayScheduleOverride,
     updatedAt: nowIso,
+  };
+}
+
+export interface PriorityRecommendation {
+  recommendedPrimary: PrimaryGoalId;
+  recommendedSecondary: PrimaryGoalId;
+  headline: string;
+  rationale: string;
+  gtgTip: string;
+  shouldSuggestChange: boolean;
+}
+
+/**
+ * Pure benchmark-aware coach advisor that recommends the highest-ROI primary
+ * and secondary skill priority for the athlete's current strength, balance,
+ * mobility, and tendon profile (zero tracking clutter or mutation).
+ */
+export function recommendSkillPriority(
+  profile: AthleteProfile
+): PriorityRecommendation {
+  const b = profile.benchmarks;
+  const rungOf = (skillId: SkillId) => profile.evaluations[skillId]?.currentRung ?? 0;
+
+  const hspuRung = rungOf('hspu');
+  const pressRung = rungOf('press_hs');
+  const flRung = rungOf('front_lever');
+  const plRung = rungOf('planche');
+
+  const wallHsSec = b.wallHandstandSec ?? 0;
+  const freeHsSec = b.freestandingHandstandSec ?? 0;
+  const catchPct = b.hsCatchRatePct ?? 0;
+  const pullBaseOk =
+    (b.weightedPullUpKg ?? 0) >= 12 || (b.maxPullUps ?? 0) >= 10;
+  const dipBaseOk =
+    (b.weightedDipKg ?? 0) >= 12 || (b.maxDips ?? 0) >= 12;
+  const pancakeReady = b.hamstringsFlexible === true;
+  const pressNotYetLifted = b.canStraddlePressLift !== true || pressRung < 3;
+
+  // 1) Overhead base + pancake ready + unlifted press + short freestanding HS
+  if (
+    pressNotYetLifted &&
+    wallHsSec >= 30 &&
+    pancakeReady &&
+    pullBaseOk &&
+    dipBaseOk
+  ) {
+    const hsNote =
+      freeHsSec < 15
+        ? `${freeHsSec}s freestanding HS${catchPct ? ` (${catchPct}% catch)` : ''} is the shared bottleneck`
+        : `${wallHsSec}s wall HS and pancake flexibility are already ready`;
+    const hipNote = b.hipFlexorTight
+      ? ', and active compression closes tight hip flexors'
+      : '';
+    return {
+      recommendedPrimary: 'press_hs',
+      recommendedSecondary: 'hspu',
+      headline: 'Focus Press to Handstand First',
+      rationale: `Your +pull/+dip base and pancake mobility are ahead of your press: ${hsNote}${hipNote}. Slow stacked negatives build overhead control for HSPU and Planche with less C5–C7 impact.`,
+      gtgTip:
+        'Daily GtG: HS kick-ups (5×3 @ ~5s). Drop daily Tuck Planche & 1RM MU overload.',
+      shouldSuggestChange: profile.primaryGoal !== 'press_hs',
+    };
+  }
+
+  // 2) Pulling base lagging behind pushing skills
+  if (!pullBaseOk || flRung + 2 <= Math.min(hspuRung, plRung)) {
+    return {
+      recommendedPrimary: 'front_lever',
+      recommendedSecondary: 'muscle_up',
+      headline: 'Rebalance with Front Lever First',
+      rationale:
+        'Pulling leverage trails your pressing base. Prioritizing straight-arm FL holds plus explosive pulls restores push:pull tendon balance and unlocks strict muscle-ups faster.',
+      gtgTip:
+        'Daily GtG: HS kick-ups + light scapular depression hangs; keep pulling sub-max.',
+      shouldSuggestChange: profile.primaryGoal !== 'front_lever',
+    };
+  }
+
+  // 3) Freestanding HS solid (10s+) and bent-arm HSPU still early
+  if (hspuRung < 4 && freeHsSec >= 10) {
+    return {
+      recommendedPrimary: 'hspu',
+      recommendedSecondary: 'press_hs',
+      headline: 'Drive Overhead HSPU Strength',
+      rationale:
+        'With stable freestanding balance already unlocked, prioritizing strict HSPU force converts directly into full-ROM vertical pressing while keeping Press HS progressing in parallel.',
+      gtgTip:
+        'Daily GtG: freestanding HS shape holds (RPE ≤ 6) — avoid daily pressing fatigue.',
+      shouldSuggestChange: profile.primaryGoal !== 'hspu',
+    };
+  }
+
+  // 4) Press HS unlocked (>= R4) and Planche ready for primary cycle
+  if (pressRung >= 4 && plRung < 4) {
+    return {
+      recommendedPrimary: 'planche',
+      recommendedSecondary: 'hspu',
+      headline: 'Shift Primary Focus to Planche',
+      rationale:
+        'Press HS already built your stacked wrist and straight-arm shoulder prep. Moving Planche to primary lets you ramp lean cm systematically without triple-stacking daily GtG.',
+      gtgTip:
+        'Daily GtG: HS kick-ups only — keep Planche strictly on spaced SA days (72h gap).',
+      shouldSuggestChange: profile.primaryGoal !== 'planche',
+    };
+  }
+
+  // 5) High-level cycle rotation
+  if (hspuRung >= 5 && pressRung >= 5 && flRung < 5) {
+    return {
+      recommendedPrimary: 'front_lever',
+      recommendedSecondary: 'muscle_up',
+      headline: 'Rotate to Front Lever + Muscle-Up',
+      rationale:
+        'Vertical pressing and compression are well developed. Rotating a primary cycle onto Front Lever protects shoulder balance and unlocks advanced lever pulling.',
+      gtgTip:
+        'Daily GtG: freestanding HS maintenance (4×10–15s) to hold balance effortlessly.',
+      shouldSuggestChange: profile.primaryGoal !== 'front_lever',
+    };
+  }
+
+  return {
+    recommendedPrimary: 'hspu',
+    recommendedSecondary: 'press_hs',
+    headline: 'Keep HSPU + Press HS Paired',
+    rationale:
+      'Pairing bent-arm HSPU strength with straight-arm Press HS compression maximizes carryover across all inversion skills with low weekly joint clash.',
+    gtgTip:
+      'Daily GtG: freestanding HS kick-ups (5×3 @ ~5s) + optional seated compression.',
+    shouldSuggestChange: profile.primaryGoal !== 'hspu',
   };
 }
 

@@ -24,28 +24,106 @@ describe('calculatePrilepin', () => {
       expect(res.label).toBe(`${res.sets} × ${res.perSetTarget}s`);
     });
 
-    it('hits 40–60s quality volume across 10s–45s holds (including 45s -> 2 × 29s = 58s)', () => {
+    it('hits tiered OG2 isometric quality volume across 8s–45s holds (including 45s -> 2 × 27s = 54s)', () => {
       for (const maxHold of [10, 12, 15, 20, 30, 45]) {
         const res = calculatePrilepin(maxHold, true, 'strength');
+        const minVol = maxHold >= 21 ? 52 : 40;
+        const maxVol = maxHold >= 21 ? 65 : 60;
         expect(
           res.totalVolume,
           `totalVolume for ${maxHold}s max hold (${res.sets} × ${res.perSetTarget}s = ${res.totalVolume}s)`
-        ).toBeGreaterThanOrEqual(40);
+        ).toBeGreaterThanOrEqual(minVol);
         expect(
           res.totalVolume,
           `totalVolume for ${maxHold}s max hold (${res.sets} × ${res.perSetTarget}s = ${res.totalVolume}s)`
-        ).toBeLessThanOrEqual(60);
+        ).toBeLessThanOrEqual(maxVol);
       }
 
       const longHold = calculatePrilepin(45, true, 'strength');
       expect(longHold.sets).toBe(2);
-      expect(longHold.perSetTarget).toBe(29);
-      expect(longHold.totalVolume).toBe(58);
+      expect(longHold.perSetTarget).toBe(27);
+      expect(longHold.totalVolume).toBe(54);
 
       const shortHold = calculatePrilepin(8, true, 'strength');
       expect(shortHold.sets).toBe(6);
       expect(shortHold.perSetTarget).toBe(5);
       expect(shortHold.totalVolume).toBe(30);
+    });
+
+    it('applies tiered isometric strength ranges for <=8s, 9–20s, and >=21s max holds', () => {
+      // Short high-torque holds (<= 8s): floor(0.70 * max) strictly < max (except 1s -> 1s), [30,44]s target, Rest 3m
+      for (const maxHold of [1, 4, 5, 8]) {
+        const res = calculatePrilepin(maxHold, true, 'strength');
+        expect(res.restCue).toBe('Rest 3m');
+        if (maxHold > 1) {
+          expect(res.perSetTarget).toBeLessThan(maxHold);
+          expect(res.perSetTarget).toBe(Math.max(1, Math.min(maxHold - 1, Math.floor(maxHold * 0.7))));
+        } else {
+          expect(res.perSetTarget).toBe(1);
+        }
+        expect(res.sets).toBeGreaterThanOrEqual(3);
+        expect(res.sets).toBeLessThanOrEqual(6);
+      }
+
+      // Mid holds (9–20s): ~65% (10–20s hit [40, 60]s; 9s caps at 6 × 6s = 36s)
+      for (const maxHold of [9, 10, 12, 15, 20]) {
+        const res = calculatePrilepin(maxHold, true, 'strength');
+        expect(res.perSetTarget).toBe(Math.max(4, Math.round(maxHold * 0.65)));
+        if (maxHold === 9) {
+          expect(res.sets).toBe(6);
+          expect(res.perSetTarget).toBe(6);
+          expect(res.totalVolume).toBe(36);
+        } else {
+          expect(res.totalVolume).toBeGreaterThanOrEqual(40);
+          expect(res.totalVolume).toBeLessThanOrEqual(60);
+        }
+        expect(['Rest 2m', 'Rest 2–3m']).toContain(res.restCue);
+      }
+
+      // Long holds (>= 21s): ~60% targeting [52, 65]s
+      for (const maxHold of [21, 30, 45]) {
+        const res = calculatePrilepin(maxHold, true, 'strength');
+        expect(res.perSetTarget).toBe(Math.max(10, Math.round(maxHold * 0.6)));
+        expect(res.totalVolume).toBeGreaterThanOrEqual(52);
+        expect(res.totalVolume).toBeLessThanOrEqual(65);
+        expect(res.restCue).toBe('Rest 2m');
+      }
+    });
+  });
+
+  describe('OG2 eccentric cluster negative mode', () => {
+    it('prescribes dynamic cluster negatives (2–3 sets × 2–3 reps, Rest 3m+)', () => {
+      for (const maxReps of [1, 2, 3, 4, 6, 10]) {
+        const res = calculatePrilepin(maxReps, false, 'eccentric');
+        expect(res.intensityZone).toBe('eccentric');
+        expect(res.isIsometric).toBe(false);
+        expect(res.sets).toBeGreaterThanOrEqual(2);
+        expect(res.sets).toBeLessThanOrEqual(3);
+        expect(res.perSetTarget).toBeGreaterThanOrEqual(2);
+        expect(res.perSetTarget).toBeLessThanOrEqual(3);
+        expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
+        expect(res.restCue).toBe('Rest 3m+');
+        expect(res.label).toContain('cluster neg');
+        expect('restSec' in res).toBe(false);
+      }
+      expect(calculatePrilepin(2, false, 'eccentric').sets).toBe(2);
+      expect(calculatePrilepin(4, false, 'eccentric').sets).toBe(3);
+    });
+
+    it('prescribes isometric eccentric lowers (2–3 sets × 3–10s, Rest 3m+)', () => {
+      for (const maxHold of [3, 6, 10, 15, 25]) {
+        const res = calculatePrilepin(maxHold, true, 'eccentric');
+        expect(res.intensityZone).toBe('eccentric');
+        expect(res.isIsometric).toBe(true);
+        expect(res.sets).toBeGreaterThanOrEqual(2);
+        expect(res.sets).toBeLessThanOrEqual(3);
+        expect(res.perSetTarget).toBeGreaterThanOrEqual(3);
+        expect(res.perSetTarget).toBeLessThanOrEqual(10);
+        expect(res.totalVolume).toBe(res.sets * res.perSetTarget);
+        expect(res.restCue).toBe('Rest 3m+');
+        expect(res.label).toContain('neg');
+        expect('restSec' in res).toBe(false);
+      }
     });
   });
 
@@ -154,7 +232,7 @@ describe('calculatePrilepin', () => {
   });
 
   describe('maxValue <= 0 and non-finite edge cases', () => {
-    const zones = ['strength', 'power', 'endurance', 'grease_the_groove'] as const;
+    const zones = ['strength', 'power', 'endurance', 'grease_the_groove', 'eccentric'] as const;
     const badValues = [0, -1, -20, Number.NaN, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
 
     it('returns safe positive fallback prescriptions and restCue for all isometric zones', () => {

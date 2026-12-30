@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Minus,
   Plus,
+  RefreshCw,
   RotateCcw,
   Settings2,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ import type {
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
 import { tickHaptic } from '../utils/haptics';
 import {
+  formatPlainEffort,
   formatPlainRest,
   formatPlainTempo,
   getPlainGtgDayLabel,
@@ -158,7 +160,7 @@ function compactTempo(tempoOrHold: string): string {
 }
 
 type TodayMode = 'gym' | 'gtg';
-type CheckInChoice = 'easy' | 'dialed' | 'form_broke' | 'tight';
+type CheckInChoice = 'easy' | 'dialed' | 'form_broke' | 'stuck_limiter' | 'tight';
 
 export function TodayView({
   weekPlan,
@@ -211,9 +213,10 @@ export function TodayView({
   const [spotlightRxId, setSpotlightRxId] = useState<string | null>(null);
   const [easyPicked, setEasyPicked] = useState(false);
 
-  // Reset manual spotlight when changing days so focus lands on the first incomplete exercise
+  // Reset manual spotlight and transient check-in sub-choice when changing days
   useEffect(() => {
     setSpotlightRxId(null);
+    setEasyPicked(false);
   }, [selectedDayIndex, dayPlan.slotType, weekPlan.weekNumber]);
 
   const isFootballOrRest =
@@ -321,7 +324,7 @@ export function TodayView({
         ? 'form_broke'
         : coachCheckIn === 'tight'
           ? 'tight'
-          : 'form_broke'
+          : 'stuck_limiter'
     : null;
 
   const checkInSuggestion = coachCheckIn
@@ -339,6 +342,9 @@ export function TodayView({
     } else if (choice === 'form_broke') {
       setEasyPicked(false);
       onSetCoachCheckIn('form_broke');
+    } else if (choice === 'stuck_limiter') {
+      setEasyPicked(false);
+      onSetCoachCheckIn('stuck_limiter');
     } else {
       setEasyPicked(false);
       onSetCoachCheckIn('tight');
@@ -376,23 +382,19 @@ export function TodayView({
             >
               <span
                 className={`text-xs leading-none tracking-tight ${
-                  isSelected || isToday ? 'font-bold text-ink' : 'font-medium'
+                  isToday
+                    ? 'font-bold text-sa underline decoration-sa/75 underline-offset-4'
+                    : isSelected
+                      ? 'font-bold text-ink'
+                      : 'font-medium'
                 }`}
               >
                 {DAY_NAMES_SHORT[idx].slice(0, 2)}
               </span>
-              <span className="flex items-center gap-0.5">
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 rounded-full ${SLOT_DOT_CLASS[slot]}`}
-                />
-                {isToday && (
-                  <span
-                    aria-label="Today"
-                    className="h-1 w-1 rounded-full bg-sa"
-                  />
-                )}
-              </span>
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${SLOT_DOT_CLASS[slot]}`}
+              />
             </button>
           );
         })}
@@ -412,7 +414,7 @@ export function TodayView({
             tickHaptic(12);
             setMode('gym');
           }}
-          className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition active:scale-[0.98] ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition active:scale-[0.98] ${
             mode === 'gym'
               ? 'bg-surface-raised text-ink ring-1 ring-white/10'
               : 'text-ink-dim hover:text-ink-muted'
@@ -433,7 +435,7 @@ export function TodayView({
             tickHaptic(12);
             setMode('gtg');
           }}
-          className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition active:scale-[0.98] ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition active:scale-[0.98] ${
             mode === 'gtg'
               ? 'bg-surface-raised text-ink ring-1 ring-white/10'
               : 'text-ink-dim hover:text-ink-muted'
@@ -452,11 +454,11 @@ export function TodayView({
           {/* Plain Title Line (zero glowing banner, zero subtitle prose) */}
           <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
             <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-tight text-ink">
+              <h1 className="static-meta truncate text-base font-bold tracking-tight text-ink">
                 {sessionTitle}
               </h1>
               {activeReadiness !== 'fresh' && (
-                <p className="text-xs font-medium text-deload">
+                <p className="static-meta text-xs font-medium text-deload">
                   {activeReadiness === 'tired'
                     ? 'Adjusted: −1 set today'
                     : activeReadiness === 'tendons_tender'
@@ -466,7 +468,7 @@ export function TodayView({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1.5">
               {!isSpecialBannerDay && !skippedRecord && onOpenSkipSheet && (
                 <button
                   type="button"
@@ -474,7 +476,7 @@ export function TodayView({
                     tickHaptic(12);
                     onOpenSkipSheet();
                   }}
-                  className="min-h-[40px] rounded-lg px-2.5 text-xs font-semibold text-ink-dim transition hover:bg-surface hover:text-ink active:scale-[0.96]"
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-white/[0.08] bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:border-white/[0.16] hover:text-ink active:scale-[0.96]"
                 >
                   Skip
                 </button>
@@ -486,25 +488,25 @@ export function TodayView({
                   onOpenSwapper();
                 }}
                 aria-label="Swap day"
-                className="flex min-h-[40px] items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-ink-muted transition hover:bg-surface hover:text-ink active:scale-[0.96]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-white/[0.18] active:scale-[0.96]"
               >
-                <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
+                <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 <span>Swap</span>
               </button>
             </div>
           </div>
 
-          {/* Minimal Actionable Alerts (only shown when triggered) */}
+          {/* Minimal Actionable Alerts (distinct left-accent static callouts, zero card-button confusion) */}
           {tempDayOverrideActive && onClearTempDayOverride && (
-            <div className="flex items-center justify-between gap-2 border-y border-white/[0.06] py-2 text-xs text-ink-muted">
-              <span>Today-only override active</span>
+            <div className="flex items-center justify-between gap-2 border-l-2 border-sa/60 py-1 pl-3 text-xs text-ink-muted">
+              <span className="static-meta">Today-only override active</span>
               <button
                 type="button"
                 onClick={() => {
                   tickHaptic(12);
                   onClearTempDayOverride();
                 }}
-                className="font-semibold text-sa"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-sa transition hover:border-sa/40 active:scale-[0.96]"
               >
                 Reset
               </button>
@@ -512,8 +514,8 @@ export function TodayView({
           )}
 
           {skippedRecord && (
-            <div className="matte-panel flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
-              <div className="min-w-0">
+            <div className="flex items-center justify-between gap-2 rounded-r-xl border-l-2 border-white/25 bg-surface/40 py-2 pl-3 pr-2">
+              <div className="static-meta min-w-0">
                 <p className="text-xs font-bold text-ink">Skipped · Recovery</p>
                 <p className="text-xs text-ink-muted">
                   {skippedRecord.mode === 'shift_forward' && skippedRecord.movedToDayIndex !== undefined
@@ -530,9 +532,9 @@ export function TodayView({
                     tickHaptic(12);
                     onUndoSkip();
                   }}
-                  className="flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg bg-surface-raised px-2.5 text-xs font-bold text-sa active:scale-[0.96]"
+                  className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-bold text-sa transition hover:border-sa/40 active:scale-[0.96]"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Undo</span>
                 </button>
               )}
@@ -540,8 +542,8 @@ export function TodayView({
           )}
 
           {weekSkippedCount >= 2 && !repeatWeekPromptDismissed && onRepeatWeek && (
-            <div className="matte-panel flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
-              <p className="min-w-0 text-xs text-ink-muted">
+            <div className="flex items-center justify-between gap-2 rounded-r-xl border-l-2 border-deload/70 bg-deload/[0.04] py-2 pl-3 pr-2">
+              <p className="static-meta min-w-0 text-xs text-ink-muted">
                 <span className="font-semibold text-deload">{weekSkippedCount} skipped</span> · Repeat W{weekPlan.weekNumber}?
               </p>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -551,7 +553,7 @@ export function TodayView({
                     tickHaptic(12);
                     onRepeatWeek();
                   }}
-                  className="min-h-[36px] rounded-lg border border-deload/40 px-2.5 text-xs font-bold text-deload"
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-deload/45 bg-deload/10 px-3 text-xs font-bold text-deload transition active:scale-[0.96]"
                 >
                   Repeat
                 </button>
@@ -562,7 +564,7 @@ export function TodayView({
                       tickHaptic(12);
                       onDismissRepeatWeekPrompt();
                     }}
-                    className="min-h-[36px] rounded-lg px-2 text-xs text-ink-dim"
+                    className="inline-flex min-h-[44px] items-center rounded-xl border border-white/[0.08] bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
                   >
                     Skip
                   </button>
@@ -572,7 +574,9 @@ export function TodayView({
           )}
 
           {bicepsClash && (
-            <p className="px-0.5 text-xs text-deload">{bicepsClash}</p>
+            <p className="static-meta border-l-2 border-deload/65 pl-3 text-xs text-deload">
+              {bicepsClash}
+            </p>
           )}
 
           {/* Slim 1-Line Prime Row (collapsed default) */}
@@ -594,9 +598,9 @@ export function TodayView({
                   </span>
                 </span>
                 {warmupOpen ? (
-                  <ChevronUp className="h-4 w-4 text-ink-dim" />
+                  <ChevronUp className="h-4 w-4 text-ink-dim" aria-hidden="true" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 text-ink-dim" />
+                  <ChevronDown className="h-4 w-4 text-ink-dim" aria-hidden="true" />
                 )}
               </button>
 
@@ -613,18 +617,21 @@ export function TodayView({
                         <button
                           type="button"
                           onClick={() => onOpenExercise(rx.exerciseId, rx, 'deload')}
-                          className="min-w-0 flex-1 text-left"
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pr-1 text-left transition active:bg-white/[0.04]"
                         >
-                          <p
-                            className={`truncate text-sm font-medium ${
-                              done ? 'text-ink-dim line-through' : 'text-ink'
-                            }`}
-                          >
-                            {rx.name || ex?.name || rx.exerciseId}
-                          </p>
-                          <p className="text-xs text-ink-dim">
-                            {rx.setsReps} · {compactTempo(rx.tempoOrHold)}
-                          </p>
+                          <div className="min-w-0">
+                            <p
+                              className={`truncate text-sm font-medium ${
+                                done ? 'text-ink-dim line-through' : 'text-ink'
+                              }`}
+                            >
+                              {rx.name || ex?.name || rx.exerciseId}
+                            </p>
+                            <p className="text-xs text-ink-dim">
+                              {rx.setsReps} · {compactTempo(rx.tempoOrHold)}
+                            </p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -637,7 +644,7 @@ export function TodayView({
                           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition active:scale-[0.94] ${
                             done
                               ? 'border-done/50 bg-done/15 text-done'
-                              : 'border-white/[0.08] bg-surface text-ink-dim'
+                              : 'border-white/[0.10] bg-surface-raised text-ink-muted'
                           }`}
                         >
                           {done ? (
@@ -680,7 +687,7 @@ export function TodayView({
                         tickHaptic(12);
                         onTrainAnyway(opt.slot);
                       }}
-                      className="matte-panel flex min-h-[44px] items-center justify-center rounded-xl px-3 text-xs font-semibold text-ink transition hover:border-sa/40 active:scale-[0.97]"
+                      className="tap-control flex items-center justify-center rounded-xl px-3 text-xs font-semibold text-ink hover:border-sa/40"
                     >
                       {opt.label}
                     </button>
@@ -697,7 +704,8 @@ export function TodayView({
                 const isComplete = doneCount >= rx.sets;
                 const isActive = rx.id === activeRxId;
                 const hasSwap = Boolean(
-                  exerciseOverrides?.[rx.id] || slotOverrides?.[rx.id]
+                  exerciseOverrides?.[rx.id] ||
+                    slotOverrides?.[`${dayPlan.slotType}_${rx.blockLabel}`]
                 );
 
                 const ladder = rx.skillId ? SKILL_LADDERS[rx.skillId] : undefined;
@@ -705,7 +713,14 @@ export function TodayView({
                   ladder && rx.rung !== undefined
                     ? ladder.rungs.find((r) => r.rung === rx.rung)
                     : undefined;
-                const totalMicroSteps = rungObj?.microSteps?.length ?? 0;
+                const microSteps = rungObj?.microSteps ?? [];
+                const totalMicroSteps = microSteps.length;
+                const matchedStepIdx = rx.microStepLabel
+                  ? microSteps.findIndex((step) => step === rx.microStepLabel)
+                  : -1;
+                const atFirstStep = matchedStepIdx === 0;
+                const atLastStep =
+                  matchedStepIdx >= 0 && matchedStepIdx >= totalMicroSteps - 1;
                 const activeBand = rx.skillId ? activeBandLevels[rx.skillId] : undefined;
                 const showBandBtn = Boolean(
                   rx.skillId &&
@@ -715,6 +730,7 @@ export function TodayView({
                 );
 
                 const punchySpecs = `${rx.setsReps} · ${compactTempo(rx.tempoOrHold)} · ${compactRest(rx.restCue)}`;
+                const plainEffort = rx.intensity ? formatPlainEffort(rx.intensity) : '';
 
                 if (isActive) {
                   // ONLY THIS EXERCISE GLOWS
@@ -723,12 +739,13 @@ export function TodayView({
                       key={rx.id}
                       className="active-focus-glow rounded-2xl p-3.5 transition"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
-                          className="min-w-0 flex-1 text-left"
-                        >
+                      <button
+                        type="button"
+                        onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
+                        aria-label={`Open diagram and details for ${rx.name || ex?.name || rx.exerciseId}`}
+                        className="flex min-h-[44px] w-full items-start justify-between gap-2 rounded-xl text-left transition active:opacity-80"
+                      >
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="shrink-0 font-mono text-xs font-bold text-sa">
                               {rx.blockLabel}
@@ -737,25 +754,29 @@ export function TodayView({
                               {rx.name || ex?.name || rx.exerciseId}
                             </h2>
                             {hasSwap && (
-                              <span className="shrink-0 text-xs font-medium text-sa">•</span>
+                              <span className="shrink-0 text-xs font-medium text-ink-dim">
+                                Swapped
+                              </span>
                             )}
                           </div>
                           <p className="mt-1 font-mono text-xs text-ink-muted tabular-nums">
                             {punchySpecs}
                           </p>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
-                          aria-label={`Open diagram and details for ${rx.name}`}
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-muted transition hover:bg-white/[0.06] hover:text-ink active:scale-[0.94]"
-                        >
-                          <ChevronRight className="h-4.5 w-4.5" strokeWidth={2.2} />
-                        </button>
-                      </div>
+                          {plainEffort && (
+                            <p className="mt-0.5 text-xs text-ink-dim">
+                              {plainEffort}
+                            </p>
+                          )}
+                        </div>
+                        <ChevronRight
+                          className="mt-0.5 h-4.5 w-4.5 shrink-0 text-ink-muted"
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                      </button>
 
                       {/* Punchy 1-line stop cutoff */}
-                      <p className="mt-2 truncate text-xs text-ink-dim">
+                      <p className="static-meta mt-2 truncate text-xs text-ink-dim">
                         Stop: <span className="text-ink-muted">{cleanStopRule(rx.stopRule)}</span>
                       </p>
 
@@ -763,33 +784,37 @@ export function TodayView({
                       {(totalMicroSteps > 0 || showBandBtn) && (
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           {totalMicroSteps > 0 && rx.skillId && rx.rung !== undefined && (
-                            <div className="inline-flex items-center gap-1 rounded-xl bg-canvas px-1 py-0.5 ring-1 ring-white/[0.06]">
+                            <div className="flex min-w-0 items-center gap-1.5">
                               {onStepDownMicroStepForSkill && (
                                 <button
                                   type="button"
+                                  disabled={atFirstStep}
                                   onClick={() => {
                                     tickHaptic(12);
                                     onStepDownMicroStepForSkill(rx.skillId!, rx.rung!);
                                   }}
                                   aria-label="Step down difficulty"
-                                  className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:text-ink active:scale-[0.94]"
+                                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink transition hover:border-white/[0.18] active:scale-[0.94] disabled:opacity-30 disabled:active:scale-100"
                                 >
-                                  <Minus className="h-3.5 w-3.5" />
+                                  <Minus className="h-4 w-4" aria-hidden="true" />
                                 </button>
                               )}
-                              <span className="max-w-[165px] truncate px-1.5 font-mono text-xs font-semibold text-ink tabular-nums">
-                                {rx.microStepLabel ? shortTag(rx.microStepLabel, 30) : `Step 1/${totalMicroSteps}`}
+                              <span className="static-meta max-w-[156px] truncate px-1 font-mono text-xs font-medium text-ink-muted tabular-nums">
+                                {rx.microStepLabel
+                                  ? shortTag(rx.microStepLabel, 28)
+                                  : `Step 1/${totalMicroSteps}`}
                               </span>
                               <button
                                 type="button"
+                                disabled={atLastStep}
                                 onClick={() => {
                                   tickHaptic(12);
                                   onAdvanceMicroStep(rx.skillId!, rx.rung!);
                                 }}
                                 aria-label="Step up difficulty"
-                                className="flex h-9 w-9 items-center justify-center rounded-lg text-sa hover:bg-sa/10 active:scale-[0.94]"
+                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sa/35 bg-surface-raised text-sa transition hover:border-sa/55 hover:bg-sa/10 active:scale-[0.94] disabled:opacity-30 disabled:active:scale-100"
                               >
-                                <Plus className="h-3.5 w-3.5" />
+                                <Plus className="h-4 w-4" aria-hidden="true" />
                               </button>
                             </div>
                           )}
@@ -801,9 +826,15 @@ export function TodayView({
                                 tickHaptic(12);
                                 onCycleBandLevel(rx.skillId!);
                               }}
-                              className="min-h-[38px] rounded-xl bg-canvas px-3 text-xs font-semibold text-ink ring-1 ring-white/[0.06] active:scale-[0.96]"
+                              aria-label={`Change band level, currently ${BAND_LABEL[activeBand ?? 'medium']}`}
+                              className="tap-control inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-ink"
                             >
-                              Band: {BAND_LABEL[activeBand ?? 'medium']}
+                              <RefreshCw
+                                className="h-3.5 w-3.5 shrink-0 text-ink-muted"
+                                strokeWidth={2}
+                                aria-hidden="true"
+                              />
+                              <span>Band: {BAND_LABEL[activeBand ?? 'medium']}</span>
                             </button>
                           )}
                         </div>
@@ -829,7 +860,7 @@ export function TodayView({
                                   ? 'border-done/55 bg-done/16 text-done'
                                   : isNext
                                     ? 'border-sa/65 bg-sa/16 text-ink'
-                                    : 'border-white/[0.1] bg-canvas text-ink-muted hover:text-ink'
+                                    : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                               }`}
                             >
                               {done ? (
@@ -845,12 +876,12 @@ export function TodayView({
                   );
                 }
 
-                // INACTIVE / COMPLETED: Flat matte hairline row (zero glow!)
+                // INACTIVE / COMPLETED: Flat matte row (zero glow, clear dual actions)
                 return (
                   <div
                     key={rx.id}
-                    className={`flex min-h-[54px] items-center justify-between gap-2 rounded-xl border border-transparent px-2.5 py-2 transition ${
-                      isComplete ? 'opacity-55' : 'border-b-white/[0.06] bg-surface/60'
+                    className={`flex min-h-[56px] items-stretch overflow-hidden rounded-xl border border-white/[0.06] bg-surface/70 transition ${
+                      isComplete ? 'opacity-60' : ''
                     }`}
                   >
                     <button
@@ -859,35 +890,46 @@ export function TodayView({
                         tickHaptic(12);
                         setSpotlightRxId(rx.id);
                       }}
-                      className="min-w-0 flex-1 text-left"
+                      aria-label={`Focus ${rx.blockLabel} ${rx.name || ex?.name || rx.exerciseId}`}
+                      className="flex min-h-[56px] min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left transition active:bg-surface-raised"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim">
-                          {isComplete ? (
-                            <Check className="inline h-3.5 w-3.5 text-done" strokeWidth={2.6} />
-                          ) : (
-                            rx.blockLabel
+                      <span className="w-6 shrink-0 font-mono text-xs font-semibold text-ink-dim">
+                        {isComplete ? (
+                          <Check className="inline h-3.5 w-3.5 text-done" strokeWidth={2.6} />
+                        ) : (
+                          rx.blockLabel
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`truncate text-sm font-medium ${
+                              isComplete ? 'text-ink-dim line-through' : 'text-ink'
+                            }`}
+                          >
+                            {rx.name || ex?.name || rx.exerciseId}
+                          </span>
+                          {hasSwap && (
+                            <span className="shrink-0 text-xs font-medium text-ink-dim">
+                              Swapped
+                            </span>
                           )}
-                        </span>
-                        <span
-                          className={`truncate text-sm font-medium ${
-                            isComplete ? 'text-ink-dim line-through' : 'text-ink'
-                          }`}
-                        >
-                          {rx.name || ex?.name || rx.exerciseId}
-                        </span>
+                        </div>
+                        <p className="mt-0.5 truncate font-mono text-xs text-ink-dim tabular-nums">
+                          {rx.setsReps}
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate pl-6 font-mono text-xs text-ink-dim tabular-nums">
-                        {rx.setsReps} · {doneCount}/{rx.sets}
-                      </p>
+                      <span className="shrink-0 font-mono text-xs font-semibold text-ink-muted tabular-nums">
+                        {doneCount}/{rx.sets}
+                      </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onOpenExercise(rx.exerciseId, rx, effectiveAccent)}
-                      aria-label={`Open diagram for ${rx.name}`}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-dim transition hover:text-ink active:scale-[0.94]"
+                      aria-label={`Open diagram for ${rx.name || ex?.name || rx.exerciseId}`}
+                      className="flex w-11 shrink-0 items-center justify-center border-l border-white/[0.06] text-ink-muted transition hover:bg-white/[0.05] hover:text-ink active:bg-surface-raised"
                     >
-                      <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                      <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                     </button>
                   </div>
                 );
@@ -914,9 +956,9 @@ export function TodayView({
                   </span>
                 </span>
                 {physioOpen ? (
-                  <ChevronUp className="h-4 w-4 text-ink-dim" />
+                  <ChevronUp className="h-4 w-4 text-ink-dim" aria-hidden="true" />
                 ) : (
-                  <ChevronDown className="h-4 w-4 text-ink-dim" />
+                  <ChevronDown className="h-4 w-4 text-ink-dim" aria-hidden="true" />
                 )}
               </button>
 
@@ -933,16 +975,19 @@ export function TodayView({
                         <button
                           type="button"
                           onClick={() => onOpenExercise(rx.exerciseId, rx, 'gtg')}
-                          className="min-w-0 flex-1 text-left"
+                          className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 rounded-lg pr-1 text-left transition active:bg-white/[0.04]"
                         >
-                          <p
-                            className={`truncate text-sm font-medium ${
-                              done ? 'text-ink-dim line-through' : 'text-ink'
-                            }`}
-                          >
-                            {rx.name || ex?.name || rx.exerciseId}
-                          </p>
-                          <p className="text-xs text-ink-dim">{rx.setsReps}</p>
+                          <div className="min-w-0">
+                            <p
+                              className={`truncate text-sm font-medium ${
+                                done ? 'text-ink-dim line-through' : 'text-ink'
+                              }`}
+                            >
+                              {rx.name || ex?.name || rx.exerciseId}
+                            </p>
+                            <p className="text-xs text-ink-dim">{rx.setsReps}</p>
+                          </div>
+                          <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
                         </button>
                         <button
                           type="button"
@@ -955,7 +1000,7 @@ export function TodayView({
                           className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition active:scale-[0.94] ${
                             done
                               ? 'border-done/50 bg-done/15 text-done'
-                              : 'border-white/[0.08] bg-surface text-ink-dim'
+                              : 'border-white/[0.10] bg-surface-raised text-ink-muted'
                           }`}
                         >
                           {done ? (
@@ -974,6 +1019,9 @@ export function TodayView({
 
           {/* Quiet 1-Line Check-In Footer (no card box) */}
           <div className="border-t border-white/[0.06] pt-3">
+            <p className="static-meta mb-2 px-0.5 text-xs font-medium text-ink-dim">
+              How did it feel?
+            </p>
             <div className="grid grid-cols-4 gap-1.5">
               {(
                 [
@@ -993,7 +1041,7 @@ export function TodayView({
                     className={`flex min-h-[44px] items-center justify-center rounded-xl border text-xs font-semibold transition active:scale-[0.96] ${
                       selected
                         ? 'border-sa/50 bg-sa/12 text-ink'
-                        : 'border-white/[0.06] bg-surface/50 text-ink-dim hover:text-ink-muted'
+                        : 'border-white/[0.10] bg-surface-raised/60 text-ink-muted hover:text-ink'
                     }`}
                   >
                     {btn.label}
@@ -1004,47 +1052,53 @@ export function TodayView({
 
             {activeChoice && checkInSuggestion && (
               <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5 text-xs text-ink-muted">
-                <span className="min-w-0 truncate">
+                <span className="static-meta min-w-0 truncate">
                   {activeChoice === 'easy'
                     ? 'Clean reps — bump next step?'
                     : activeChoice === 'dialed'
                       ? 'Wave stays on track.'
-                      : checkInSuggestion.title}
+                      : activeChoice === 'stuck_limiter'
+                        ? `Limiter flagged · ${checkInSuggestion.title}`
+                        : checkInSuggestion.title}
                 </span>
                 {activeChoice === 'easy' && (
                   <button
                     type="button"
                     onClick={() => onAdvanceMicroStep(primaryGoal, activeRungForPrimary)}
-                    className="shrink-0 font-bold text-done"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-done/40 bg-done/12 px-3 text-xs font-bold text-done transition active:scale-[0.96]"
                   >
-                    Level Up
+                    <span>Level Up</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
                 {activeChoice === 'form_broke' && (
                   <button
                     type="button"
                     onClick={onStepDownMicroStep}
-                    className="shrink-0 font-bold text-sa"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-sa/40 bg-sa/12 px-3 text-xs font-bold text-sa transition active:scale-[0.96]"
                   >
-                    Step Down
+                    <span>Step Down</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
                 {activeChoice === 'tight' && (
                   <button
                     type="button"
                     onClick={() => onApplyIntensityMode('cervical_safe')}
-                    className="shrink-0 font-bold text-gtg"
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-gtg/40 bg-gtg/12 px-3 text-xs font-bold text-gtg transition active:scale-[0.96]"
                   >
-                    C-Safe
+                    <span>C-Safe</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
-                {activeChoice === 'dialed' && (
+                {(activeChoice === 'dialed' || activeChoice === 'stuck_limiter') && (
                   <button
                     type="button"
                     onClick={() => onOpenSkillMap(primaryGoal)}
-                    className="shrink-0 font-semibold text-sa"
+                    className="tap-control inline-flex shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-semibold text-sa"
                   >
-                    Skills
+                    <span>Skills</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -1057,12 +1111,12 @@ export function TodayView({
       {mode === 'gtg' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
-            <div>
+            <div className="static-meta min-w-0">
               <h1 className="text-base font-bold tracking-tight text-ink">
                 Daily Practice
               </h1>
               <p className="text-xs text-ink-dim">
-                {gtgDayMeta.short} · 50–60% · stop fresh · 45–60m apart
+                {gtgDayMeta.short} · ≤60% · stop fresh · 45–60m apart
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1073,7 +1127,7 @@ export function TodayView({
                     tickHaptic(12);
                     onToggleGtgOverrideFull();
                   }}
-                  className="min-h-[40px] rounded-lg border border-white/[0.08] px-2.5 text-xs font-semibold text-ink-muted"
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-white/[0.08] bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:border-white/[0.16] hover:text-ink active:scale-[0.96]"
                 >
                   {gtgOverrideFull ? 'Taper' : 'Full'}
                 </button>
@@ -1085,9 +1139,9 @@ export function TodayView({
                   onOpenEditGtg();
                 }}
                 aria-label="Edit daily practice skills"
-                className="flex min-h-[40px] items-center gap-1 rounded-lg border border-white/[0.08] bg-surface px-2.5 text-xs font-semibold text-ink active:scale-[0.96]"
+                className="tap-control inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-ink"
               >
-                <Settings2 className="h-3.5 w-3.5" />
+                <Settings2 className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
                 <span>Edit</span>
               </button>
             </div>
@@ -1108,26 +1162,24 @@ export function TodayView({
 
               return (
                 <div key={item.id} className="py-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenExercise(item.exerciseId, null, 'sa')}
-                      className="min-w-0 flex-1 text-left"
-                    >
+                  <button
+                    type="button"
+                    onClick={() => onOpenExercise(item.exerciseId, null, 'sa')}
+                    aria-label={`Open diagram and cues for ${item.label}`}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl text-left transition active:opacity-80"
+                  >
+                    <div className="min-w-0 flex-1">
                       <h2 className="truncate text-sm font-bold text-ink">{item.label}</h2>
                       <p className="mt-0.5 font-mono text-xs text-ink-dim tabular-nums">
                         {eff.effectiveSets} × {dose} · Fresh
                       </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onOpenExercise(item.exerciseId, null, 'sa')}
-                      aria-label={`Open diagram for ${item.label}`}
-                      className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-dim hover:text-ink"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
+                    </div>
+                    <ChevronRight
+                      className="h-4 w-4 shrink-0 text-ink-muted"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                  </button>
 
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {Array.from({ length: eff.effectiveSets }, (_, setIdx) => {
@@ -1148,7 +1200,7 @@ export function TodayView({
                               ? 'border-done/55 bg-done/16 text-done'
                               : isNext
                                 ? 'border-sa/55 bg-sa/12 text-ink'
-                                : 'border-white/[0.08] bg-surface text-ink-muted'
+                                : 'border-white/[0.10] bg-surface-raised text-ink-muted'
                           }`}
                         >
                           {done ? (

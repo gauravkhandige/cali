@@ -487,12 +487,12 @@ export function ConstellationSkillMap({
       className="matte-panel overflow-hidden rounded-3xl p-3.5"
       aria-label="Skill progression hierarchy"
     >
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+      <div className="static-meta mb-2.5 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
           Skill Tree
         </span>
-        <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim tabular-nums">
-          {masteredCount}/7 Mastered
+        <span className="shrink-0 font-mono text-xs font-medium text-ink-dim tabular-nums">
+          Tap a skill · {masteredCount}/7
         </span>
       </div>
 
@@ -646,8 +646,8 @@ export function ConstellationSkillMap({
             })}
           </g>
 
-          {/* Edge Label Pills rendered on top of all edges so no line ever paints across a pill */}
-          <g aria-hidden="true">
+          {/* Borderless Edge Annotation Masks (non-clickable diagram labels) */}
+          <g aria-hidden="true" style={{ cursor: 'default' }}>
             {visibleEdges.map((edge) => {
               const labelPt = layout.edgeLabelPos?.[edge.id];
               if (!labelPt || !edge.label || (laneFilter === 'all' && !edge.focusOnly)) {
@@ -657,23 +657,21 @@ export function ConstellationSkillMap({
               return (
                 <g key={`${edge.id}-lbl`}>
                   <rect
-                    x={labelPt.x - edge.label.length * 2.6 - 5}
-                    y={labelPt.y - 6.5}
-                    width={edge.label.length * 5.2 + 10}
-                    height="13"
-                    rx="6.5"
+                    x={labelPt.x - edge.label.length * 2.5 - 3}
+                    y={labelPt.y - 5.5}
+                    width={edge.label.length * 5 + 6}
+                    height="11"
+                    rx="2"
                     fill="#06080C"
-                    stroke={edge.focusOnly ? '#38BDF8' : '#1E2530'}
-                    strokeOpacity={edge.focusOnly ? 0.45 : 1}
-                    strokeWidth="0.8"
+                    stroke="none"
                   />
                   <text
                     x={labelPt.x}
-                    y={labelPt.y + 2.6}
+                    y={labelPt.y + 2.5}
                     textAnchor="middle"
-                    fill={isHighlighted || edge.focusOnly ? '#CBD5E1' : '#7C8B9E'}
+                    fill={isHighlighted || edge.focusOnly ? '#94A3B8' : '#64748B'}
                     fontSize="7"
-                    fontWeight="700"
+                    fontWeight="600"
                     fontFamily="system-ui, sans-serif"
                   >
                     {edge.label}
@@ -683,44 +681,55 @@ export function ConstellationSkillMap({
             })}
           </g>
 
-          {/* Non-Clickable Foundation Root Anchors (Push Base · Core / Hollow · Pull Base) */}
-          <g aria-hidden="true">
+          {/* Non-Clickable Foundation Root Anchors (plain typography + baseline rule, zero button box) */}
+          <g aria-hidden="true" style={{ cursor: 'default' }}>
             {(Object.keys(layout.baseCoords) as BaseNodeId[]).map((baseId) => {
               const pt = layout.baseCoords[baseId]!;
               const def = BASE_NODES[baseId];
               const isActive = activeNodes.has(baseId);
               const w = layout.baseWidth;
               const h = layout.baseHeight;
+              const baseY = pt.y + h / 2 - 0.5;
               return (
-                <g key={baseId} opacity={isActive ? 1 : 0.65}>
-                  <rect
-                    x={pt.x - w / 2}
-                    y={pt.y - h / 2}
-                    width={w}
-                    height={h}
-                    rx="8"
-                    fill="#0D1117"
+                <g key={baseId} opacity={isActive ? 1 : 0.72}>
+                  <line
+                    x1={pt.x - w / 2 + 8}
+                    y1={baseY}
+                    x2={pt.x + w / 2 - 8}
+                    y2={baseY}
                     stroke={isActive ? '#38BDF8' : '#263041'}
+                    strokeOpacity={isActive ? 0.55 : 0.9}
                     strokeWidth={isActive ? 1.2 : 1}
+                    strokeDasharray={isActive ? undefined : '2.5 3'}
+                    strokeLinecap="round"
                   />
+                  {isActive && (
+                    <circle
+                      cx={pt.x}
+                      cy={baseY}
+                      r="1.9"
+                      fill="#38BDF8"
+                    />
+                  )}
                   <text
                     x={pt.x}
-                    y={pt.y - 2}
+                    y={pt.y - 3}
                     textAnchor="middle"
-                    fill={isActive ? '#F1F5F9' : '#94A3B8'}
+                    fill={isActive ? '#CBD5E1' : '#7C8B9E'}
                     fontSize={laneFilter === 'all' ? '8.5' : '9.5'}
                     fontWeight="700"
+                    letterSpacing="0.2"
                     fontFamily="system-ui, sans-serif"
                   >
                     {def.label}
                   </text>
                   <text
                     x={pt.x}
-                    y={pt.y + 8.5}
+                    y={pt.y + 7.5}
                     textAnchor="middle"
                     fill="#64748B"
                     fontSize={laneFilter === 'all' ? '6.6' : '7.4'}
-                    fontWeight="600"
+                    fontWeight="500"
                     fontFamily="system-ui, sans-serif"
                   >
                     {def.subLabel}
@@ -778,9 +787,22 @@ export function ConstellationSkillMap({
                     onSelectSkill(skillId);
                   }
                 }}
-                className="cursor-pointer outline-none"
-                opacity={isSelected ? 1 : isUpstream ? 0.92 : 0.56}
+                className="csm-node group cursor-pointer"
+                opacity={isSelected ? 1 : isUpstream ? 0.94 : 0.8}
               >
+                {/* Keyboard focus-visible circular ring */}
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={layout.orbitRadius + 5}
+                  fill="none"
+                  stroke="#38BDF8"
+                  strokeWidth="1.6"
+                  strokeDasharray="3 3"
+                  className="pointer-events-none opacity-0 transition-opacity group-focus-visible:opacity-95"
+                  aria-hidden="true"
+                />
+
                 {/* Orbital progression dots */}
                 {orbitDots.map((dot, idx) => (
                   <circle
@@ -807,8 +829,8 @@ export function ConstellationSkillMap({
                   cx={pt.x}
                   cy={pt.y}
                   r={r}
-                  fill="#0D121B"
-                  stroke="#1A222E"
+                  fill={isSelected ? '#0F1622' : '#111824'}
+                  stroke={isSelected ? '#1E2A3A' : '#263143'}
                   strokeWidth="2"
                 />
                 {/* Progress arc (glow strictly on selected node) */}
@@ -858,32 +880,21 @@ export function ConstellationSkillMap({
                   {currentRung + 1}/{totalRungs}
                 </text>
 
-                {/* Primary goal tag */}
+                {/* Primary goal label (unboxed plain micro-text) */}
                 {isPrimary && (
-                  <g aria-hidden="true">
-                    <rect
-                      x={pt.x - 19}
-                      y={pt.y + layout.orbitRadius + 3}
-                      width="38"
-                      height="11.5"
-                      rx="5.75"
-                      fill="#06080C"
-                      stroke={isSelected ? '#38BDF8' : '#475569'}
-                      strokeOpacity="0.7"
-                      strokeWidth="0.9"
-                    />
-                    <text
-                      x={pt.x}
-                      y={pt.y + layout.orbitRadius + 11}
-                      textAnchor="middle"
-                      fill={isSelected ? '#38BDF8' : '#94A3B8'}
-                      fontSize="6.4"
-                      fontWeight="800"
-                      letterSpacing="0.8"
-                    >
-                      FOCUS
-                    </text>
-                  </g>
+                  <text
+                    x={pt.x}
+                    y={pt.y + layout.orbitRadius + 11}
+                    textAnchor="middle"
+                    fill={isSelected ? '#38BDF8' : '#94A3B8'}
+                    fontSize="6.6"
+                    fontWeight="800"
+                    letterSpacing="1"
+                    fontFamily="system-ui, sans-serif"
+                    aria-hidden="true"
+                  >
+                    FOCUS
+                  </text>
                 )}
               </g>
             );
@@ -891,18 +902,18 @@ export function ConstellationSkillMap({
         </svg>
       </div>
 
-      {/* Minimal Legend */}
-      <div className="mt-2.5 flex items-center justify-between gap-2 px-1 text-xs text-ink-dim">
+      {/* Minimal Static Legend */}
+      <div className="static-meta mt-2.5 flex items-center justify-between gap-2 border-t border-white/[0.06] px-1 pt-2.5 text-xs text-ink-dim">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-done" />
+          <span className="h-2 w-2 rounded-full bg-done" aria-hidden="true" />
           Mastered
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-sa" />
+          <span className="h-2 w-2 rounded-full bg-sa" aria-hidden="true" />
           Active Path
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-border-dim ring-1 ring-ink-dim/40" />
+          <span className="h-2 w-2 rounded-full bg-[#334155]" aria-hidden="true" />
           Locked
         </span>
       </div>

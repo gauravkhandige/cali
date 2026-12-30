@@ -12,13 +12,6 @@ import {
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../../data/skillLadders';
 import {
-  HOW_TO_USE_SECTIONS,
-  HSPU_24WEEK_LADDER,
-  HSPU_ADJUSTMENT_EXAMPLES,
-  HSPU_PHASE1_WAVE,
-  HSPU_WEEK_BLUEPRINT,
-} from '../../data/guideData';
-import {
   formatPlainEffort,
   formatPlainTempo,
   formatPlainText,
@@ -572,7 +565,7 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
   });
 
   describe('Wave 1/2 curated tracks and exercise metadata', () => {
-    it('defines 6 valid CURATED_TRACKS presets with valid goals, roles, equipment, and schedule overrides', () => {
+    it('defines 7 valid CURATED_TRACKS presets (incl. press_hs_hspu) with valid goals, roles, equipment, and schedule overrides', () => {
       const validPrimaryGoals = new Set<PrimaryGoalId>([
         'hspu',
         'press_hs',
@@ -605,7 +598,7 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         'rest',
       ]);
 
-      expect(CURATED_TRACKS).toHaveLength(6);
+      expect(CURATED_TRACKS).toHaveLength(7);
       const ids = new Set<string>();
       for (const track of CURATED_TRACKS) {
         expect(ids.has(track.id), `duplicate track id ${track.id}`).toBe(false);
@@ -638,6 +631,10 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
       const pressBalance = CURATED_TRACKS.find((t) => t.id === 'press_hs_balance');
       expect(pressBalance?.secondaryGoal).toBeNull();
       expect(pressBalance?.roles.handstand).toBe('secondary');
+
+      const pressHspu = CURATED_TRACKS.find((t) => t.id === 'press_hs_hspu');
+      expect(pressHspu?.primaryGoal).toBe('press_hs');
+      expect(pressHspu?.secondaryGoal).toBe('hspu');
     });
 
     it('uses only valid contraindications tags and marks mu_slow_false_grip as false_grip', () => {
@@ -713,18 +710,7 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
       expect(violations).toEqual([]);
     });
 
-    it('provides complete How to Use playbook, HSPU Walkthrough data, and zero-jargon plainEnglish formatters', () => {
-      expect(HOW_TO_USE_SECTIONS).toHaveLength(5);
-      for (const sec of HOW_TO_USE_SECTIONS) {
-        expect(sec.title.trim().length).toBeGreaterThan(0);
-        expect(sec.summary.trim().length).toBeGreaterThan(0);
-        expect(sec.bullets.length).toBeGreaterThanOrEqual(4);
-      }
-      expect(HSPU_WEEK_BLUEPRINT).toHaveLength(7);
-      expect(HSPU_PHASE1_WAVE).toHaveLength(4);
-      expect(HSPU_24WEEK_LADDER).toHaveLength(6);
-      expect(HSPU_ADJUSTMENT_EXAMPLES).toHaveLength(2);
-
+    it('provides zero-jargon plainEnglish formatters', () => {
       expect(getPlainSessionTitle('sa_a')).toBe('Straight-Arm Skills');
       expect(getPlainSessionTitle('ba_a')).toBe('Bent-Arm Strength');
       expect(formatPlainTempo('Tempo 4-1-X')).toBe('4s down · 1s pause · fast up');

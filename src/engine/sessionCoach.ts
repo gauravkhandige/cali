@@ -2,6 +2,7 @@ import { EXERCISE_DB } from '../data/exerciseDb';
 import type {
   DayIndex,
   DaySlotType,
+  GtGSkillItem,
   PersistedState,
   ReadinessPreset,
   SkipDayMode,
@@ -52,6 +53,11 @@ function isGymSlot(slot: DaySlotType): boolean {
   return isSa(slot) || isBa(slot);
 }
 
+function isSaExerciseId(exerciseId: string): boolean {
+  const cat = EXERCISE_DB[exerciseId]?.category;
+  return cat === 'sa_push' || cat === 'sa_pull' || cat === 'sa_skill';
+}
+
 function shiftDateKey(dateKey: string, deltaDays: number): string {
   const parts = dateKey.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
@@ -80,17 +86,36 @@ export function detectBicepsTendonClash(dayPlan: WorkoutDayPlan): string | null 
 
 /**
  * Minimal tendon freshness indicators (dots only, zero silhouettes) derived from
- * surrounding SA/BA days, current session exercises, and active readiness preset.
+ * the 48h surrounding SA/BA window, current session exercises, optional active
+ * GtG items (incl. cross-session Planche/BL biceps clashes), and readiness preset.
  */
 export function computeTendonFreshness(
   schedule: Record<DayIndex, DaySlotType>,
   dayIndex: DayIndex,
   dayPlan: WorkoutDayPlan,
-  readiness: ReadinessPreset = 'fresh'
+  readiness: ReadinessPreset = 'fresh',
+  gtgItems?: GtGSkillItem[]
 ): TendonFreshnessItem[] {
   const prevIdx = ((dayIndex + 6) % 7) as DayIndex;
+  const prev2Idx = ((dayIndex + 5) % 7) as DayIndex;
   const prevSlot = schedule[prevIdx];
+  const prev2Slot = schedule[prev2Idx];
   const curSlot = dayPlan.slotType;
+
+  const enabledGtg = (gtgItems ?? []).filter((g) => g.enabled);
+  const hasSaGtg = enabledGtg.some((g) => isSaExerciseId(g.exerciseId));
+  const hasPlancheGtg = enabledGtg.some((g) => BICEPS_TENDON_PLANCHE_IDS.has(g.exerciseId));
+  const hasBlGtg = enabledGtg.some((g) => BICEPS_TENDON_BL_IDS.has(g.exerciseId));
+  const hasHighRpeMuGtg = enabledGtg.some((g) => g.exerciseId === 'mu_strict_single');
+
+  const hasPlancheSa = dayPlan.prescriptions.some((rx) =>
+    BICEPS_TENDON_PLANCHE_IDS.has(rx.exerciseId)
+  );
+  const hasBlSa = dayPlan.prescriptions.some((rx) =>
+    BICEPS_TENDON_BL_IDS.has(rx.exerciseId)
+  );
+  const crossSessionBicepsClash =
+    (hasPlancheGtg && hasBlSa) || (hasBlGtg && hasPlancheSa) || (hasPlancheSa && hasBlSa);
 
   const hasWristLoad = dayPlan.prescriptions.some((rx) =>
     ['hspu', 'press_hs', 'planche', 'handstand'].includes(rx.skillId ?? '')
@@ -106,28 +131,29 @@ export function computeTendonFreshness(
     Boolean(EXERCISE_DB[rx.exerciseId]?.contraindications?.includes('neck_c5c7'))
   );
 
+  const saIn48h = isSa(prevSlot) || isSa(prev2Slot);
+
   const elbowStatus: TendonFreshnessItem['status'] =
-    readiness === 'tendons_tender'
+    readiness === 'tendons_tender' ||
+    (isSa(prevSlot) && isSa(curSlot)) ||
+    crossSessionBicepsClash ||
+    hasHighRpeMuGtg
       ? 'loaded'
-      : isSa(prevSlot) && isSa(curSlot)
-        ? 'loaded'
-        : isSa(prevSlot) || hasElbowLoad
-          ? 'moderate'
-          : 'fresh';
+      : saIn48h || hasElbowLoad || hasSaGtg
+        ? 'moderate'
+        : 'fresh';
 
   const wristStatus: TendonFreshnessItem['status'] =
-    readiness === 'tendons_tender'
+    readiness === 'tendons_tender' || (hasPlancheGtg && hasWristLoad && isSa(curSlot))
       ? 'loaded'
-      : isSa(prevSlot) && hasWristLoad
+      : hasWristLoad || hasPlancheGtg
         ? 'moderate'
-        : hasWristLoad
-          ? 'moderate'
-          : 'fresh';
+        : 'fresh';
 
   const shoulderStatus: TendonFreshnessItem['status'] =
     readiness === 'neck_tight'
       ? 'loaded'
-      : (isSa(prevSlot) || isBa(prevSlot)) && hasShoulderLoad
+      : (saIn48h || isBa(prevSlot)) && hasShoulderLoad
         ? 'moderate'
         : 'fresh';
 
@@ -138,17 +164,29 @@ export function computeTendonFreshness(
         ? 'moderate'
         : 'fresh';
 
+  const elbowNote =
+    readiness === 'tendons_tender'
+      ? 'Trim straight-arm volume today'
+      : crossSessionBicepsClash
+        ? 'Planche GtG + Back Lever clash — trim GtG'
+        : hasHighRpeMuGtg
+          ? 'Daily 1RM MU GtG spikes elbow load — use high pulls'
+          : isSa(prevSlot) && isSa(curSlot)
+            ? 'Back-to-back SA days — trim volume'
+            : hasSaGtg
+              ? 'SA GtG active — keep holds crisp & spaced'
+              : prev2Slot && isSa(prev2Slot) && !isSa(prevSlot)
+                ? '48h SA tendon window — warm elbows well'
+                : elbowStatus === 'moderate'
+                  ? 'Warm up straight arms well'
+                  : 'Fresh for full tension';
+
   return [
     {
       area: 'elbows',
       label: 'Elbows',
       status: elbowStatus,
-      note:
-        elbowStatus === 'loaded'
-          ? 'Trim straight-arm volume today'
-          : elbowStatus === 'moderate'
-            ? 'Warm up straight arms well'
-            : 'Fresh for full tension',
+      note: elbowNote,
     },
     {
       area: 'wrists',
@@ -156,7 +194,9 @@ export function computeTendonFreshness(
       status: wristStatus,
       note:
         wristStatus === 'loaded'
-          ? 'Use parallettes / lighter lean'
+          ? hasPlancheGtg
+            ? 'Planche GtG + SA day — use parallettes / trim GtG'
+            : 'Use parallettes / lighter lean'
           : wristStatus === 'moderate'
             ? 'Complete 5-min wrist prep'
             : 'Fresh',
@@ -225,21 +265,24 @@ export function applyReadinessToDayPlan(
   }
 
   const prescriptions = dayPlan.prescriptions.map((rx) => {
-    const isStraightArmIso = rx.isIsometric && (isSa(dayPlan.slotType) || rx.pairGroup === 'A');
+    const isStraightArmWork =
+      isSaExerciseId(rx.exerciseId) ||
+      (rx.isIsometric && (isSa(dayPlan.slotType) || rx.pairGroup === 'A'));
     const nextSets =
       preset === 'tired'
         ? Math.max(2, rx.sets - 1)
-        : isStraightArmIso
+        : isStraightArmWork
           ? Math.max(2, rx.sets - 1)
           : rx.sets;
 
     const updatedSetsReps =
       nextSets !== rx.sets ? rx.setsReps.replace(/^\d+/, String(nextSets)) : rx.setsReps;
 
-    if (preset === 'tendons_tender' && isStraightArmIso) {
-      const reducedHold = rx.targetHoldSec
-        ? Math.max(4, Math.round(rx.targetHoldSec * 0.8))
-        : undefined;
+    if (preset === 'tendons_tender' && isStraightArmWork) {
+      const reducedHold =
+        rx.isIsometric && rx.targetHoldSec
+          ? Math.max(2, Math.round(rx.targetHoldSec * 0.8))
+          : undefined;
       const finalSetsReps =
         reducedHold && rx.targetHoldSec
           ? updatedSetsReps.replace(`${rx.targetHoldSec}s`, `${reducedHold}s`)
@@ -273,7 +316,7 @@ export function applyReadinessToDayPlan(
     notes:
       preset === 'tired'
         ? 'Tired preset active for today: -1 working set per block while keeping skill tension crisp.'
-        : 'Tendons-tender preset active today: straight-arm hold volume trimmed (~20%).',
+        : 'Tendons-tender preset active today: straight-arm volume trimmed (~20%).',
   };
 }
 

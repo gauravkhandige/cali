@@ -11,7 +11,8 @@ export type IntensityZone =
   | 'strength'
   | 'power'
   | 'endurance'
-  | 'grease_the_groove';
+  | 'grease_the_groove'
+  | 'eccentric';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -45,8 +46,9 @@ function chooseSetCount(
 }
 
 /**
- * Calculates Prilepin-adapted set/hold or set/rep prescriptions for
- * straight-arm isometrics, dynamic calisthenics strength, or Grease the Groove.
+ * Calculates Prilepin-adapted set/hold, set/rep, or OG2 cluster-eccentric
+ * prescriptions for straight-arm isometrics, dynamic calisthenics strength,
+ * eccentric negatives, or Grease the Groove.
  */
 export function calculatePrilepin(
   maxValue: number,
@@ -54,6 +56,66 @@ export function calculatePrilepin(
   intensityZone: IntensityZone = 'strength'
 ): PrilepinResult {
   const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : 0;
+
+  if (intensityZone === 'eccentric') {
+    if (isIsometric) {
+      if (safeMax === 0) {
+        return {
+          maxValue: 0,
+          isIsometric: true,
+          intensityZone: 'eccentric',
+          sets: 3,
+          perSetTarget: 5,
+          totalVolume: 15,
+          targetPct: 0.7,
+          restCue: 'Rest 3m+',
+          label: '3 × 5s neg',
+        };
+      }
+      const perSetTarget = clamp(Math.round(safeMax * 0.75), 3, 10);
+      const sets = chooseSetCount(perSetTarget, 18, 2, 3, [12, 30]);
+      return {
+        maxValue: safeMax,
+        isIsometric: true,
+        intensityZone: 'eccentric',
+        sets,
+        perSetTarget,
+        totalVolume: sets * perSetTarget,
+        targetPct: Number((perSetTarget / safeMax).toFixed(2)),
+        restCue: 'Rest 3m+',
+        label: `${sets} × ${perSetTarget}s neg`,
+      };
+    }
+
+    // Dynamic OG2 cluster negative dosing (1 conc ≈ 2s iso ≈ 3s ecc):
+    // 2–3 sets × 2–3 cluster reps @ 3–10s lowers, Rest 3m+
+    if (safeMax === 0) {
+      return {
+        maxValue: 0,
+        isIsometric: false,
+        intensityZone: 'eccentric',
+        sets: 3,
+        perSetTarget: 2,
+        totalVolume: 6,
+        targetPct: 0.7,
+        restCue: 'Rest 3m+',
+        label: '3 × 2 cluster neg',
+      };
+    }
+    const perSetTarget = safeMax <= 2 ? 2 : clamp(Math.round(safeMax * 0.6), 2, 3);
+    const sets = safeMax >= 4 ? 3 : 2;
+    return {
+      maxValue: safeMax,
+      isIsometric: false,
+      intensityZone: 'eccentric',
+      sets,
+      perSetTarget,
+      totalVolume: sets * perSetTarget,
+      targetPct: Number(Math.min(1, perSetTarget / safeMax).toFixed(2)),
+      restCue: 'Rest 3m+',
+      label: `${sets} × ${perSetTarget} cluster neg`,
+    };
+  }
 
   if (isIsometric) {
     if (safeMax === 0) {
@@ -158,14 +220,50 @@ export function calculatePrilepin(
       };
     }
 
-    // Default isometric 'strength' zone: 60–70% hold targeting 40–60s quality volume (aim ~51s)
-    // Allow 2 sets for long holds (>= 25s max) so 45s max lands at 2 × 29s = 58s
-    const perSetTarget =
-      safeMax <= 5
-        ? Math.min(4, Math.max(1, Math.round(safeMax * 0.65)))
-        : Math.max(4, Math.round(safeMax * 0.65));
+    // Tiered OG2 isometric 'strength' dosing:
+    // - Short high-torque holds (<= 8s max): ~70% cap (strictly <= 70% floor so 8s -> 6 × 5s = 30s)
+    // - Mid holds (9–20s max): ~65% targeting [40, 60]s quality volume
+    // - Long holds (>= 21s max): ~60% targeting [52, 65]s quality volume
+    if (safeMax <= 8) {
+      const perSetTarget =
+        safeMax <= 1
+          ? 1
+          : Math.max(1, Math.min(safeMax - 1, Math.floor(safeMax * 0.7)));
+      const sets = chooseSetCount(perSetTarget, 36, 3, 6, [30, 44]);
+      const totalVolume = sets * perSetTarget;
+      return {
+        maxValue: safeMax,
+        isIsometric: true,
+        intensityZone: 'strength',
+        sets,
+        perSetTarget,
+        totalVolume,
+        targetPct: Number((perSetTarget / safeMax).toFixed(2)),
+        restCue: 'Rest 3m',
+        label: `${sets} × ${perSetTarget}s`,
+      };
+    }
+
+    if (safeMax <= 20) {
+      const perSetTarget = Math.max(4, Math.round(safeMax * 0.65));
+      const sets = chooseSetCount(perSetTarget, 51, 3, 6, [40, 60]);
+      const totalVolume = sets * perSetTarget;
+      return {
+        maxValue: safeMax,
+        isIsometric: true,
+        intensityZone: 'strength',
+        sets,
+        perSetTarget,
+        totalVolume,
+        targetPct: Number((perSetTarget / safeMax).toFixed(2)),
+        restCue: perSetTarget >= 12 || safeMax <= 15 ? 'Rest 2–3m' : 'Rest 2m',
+        label: `${sets} × ${perSetTarget}s`,
+      };
+    }
+
+    const perSetTarget = Math.max(10, Math.round(safeMax * 0.6));
     const minSets = safeMax >= 25 ? 2 : 3;
-    const sets = chooseSetCount(perSetTarget, 51, minSets, 6, [40, 60]);
+    const sets = chooseSetCount(perSetTarget, 56, minSets, 5, [52, 65]);
     const totalVolume = sets * perSetTarget;
     return {
       maxValue: safeMax,
@@ -175,7 +273,7 @@ export function calculatePrilepin(
       perSetTarget,
       totalVolume,
       targetPct: Number((perSetTarget / safeMax).toFixed(2)),
-      restCue: perSetTarget >= 12 || safeMax <= 15 ? 'Rest 2–3m' : 'Rest 2m',
+      restCue: 'Rest 2m',
       label: `${sets} × ${perSetTarget}s`,
     };
   }

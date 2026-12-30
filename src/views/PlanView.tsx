@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -24,7 +24,7 @@ import type { DiagramAccent } from '../components/ExerciseDiagram';
 import { CURATED_TRACKS, FOOTBALL_TEMPLATES } from '../data/defaults';
 import { getExerciseById } from '../data/exerciseDb';
 import { SKILL_LADDERS, SKILL_LADDER_ORDER } from '../data/skillLadders';
-import { analyzeWeeklySchedule } from '../engine/analytics';
+import { analyzeWeeklySchedule, type PriorityRecommendation } from '../engine/analytics';
 import { getActiveBottleneck, getBottleneckOption } from '../engine/bottleneckEngine';
 import { isGateMet } from '../engine/prilepin';
 import type {
@@ -41,6 +41,7 @@ import type {
   GoalRole,
   PrimaryGoalId,
   ScheduleWarning,
+  SkillEvaluation,
   SkillId,
 } from '../types/training';
 import { DAY_NAMES_FULL, DAY_NAMES_SHORT } from '../utils/dateUtils';
@@ -74,6 +75,11 @@ export interface PlanViewProps {
   ignoredInterferenceIds: string[];
   libraryCount: number;
   nextCycleRecommendation?: NextCycleRecommendation;
+  priorityRecommendation?: PriorityRecommendation | null;
+  onApplyPriority?: (rec: PriorityRecommendation) => void;
+  onDismissPriority?: () => void;
+  onUpdateEvaluation?: (skillId: SkillId, patch: Partial<SkillEvaluation>) => void;
+  requestedSubTab?: { tab: 'schedule' | 'roadmap' | 'goals'; seq: number } | null;
   onSetEquipmentProfileMode: (mode: EquipmentProfileMode) => void;
   onApplyCuratedTrack: (track: CuratedTrack) => void;
   onSelectWeek: (weekNumber: number) => void;
@@ -158,16 +164,6 @@ const WAVE_COMPARE_TABS: Array<{ id: WaveCompareTab; label: string }> = [
   { id: 'c_block', label: 'Block C' },
 ];
 
-const WAVE_STYLE: Record<
-  'accumulation' | 'volume' | 'peak' | 'deload',
-  { badgeClass: string }
-> = {
-  accumulation: { badgeClass: 'border-sa/40 bg-sa/12 text-sa' },
-  volume: { badgeClass: 'border-ba/45 bg-ba/12 text-ba' },
-  peak: { badgeClass: 'border-gtg/45 bg-gtg/15 text-gtg' },
-  deload: { badgeClass: 'border-deload/50 bg-deload/15 text-deload' },
-};
-
 function isCuratedTrackActive(
   track: CuratedTrack,
   profile: AthleteProfile,
@@ -212,6 +208,11 @@ export function PlanView({
   ignoredInterferenceIds,
   libraryCount,
   nextCycleRecommendation,
+  priorityRecommendation,
+  onApplyPriority,
+  onDismissPriority,
+  onUpdateEvaluation,
+  requestedSubTab,
   onSetEquipmentProfileMode,
   onApplyCuratedTrack,
   onSelectWeek,
@@ -240,6 +241,13 @@ export function PlanView({
   const [waveTab, setWaveTab] = useState<WaveCompareTab>('sa_a');
   const [cycleRecOpen, setCycleRecOpen] = useState(false);
   const [openFootballId, setOpenFootballId] = useState<string | null>(null);
+  const [gateDrafts, setGateDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab?.seq, requestedSubTab?.tab]);
 
   const remainingSkills = SKILL_LADDER_ORDER.filter(
     (skillId) => skillId !== profile.primaryGoal && skillId !== profile.secondaryGoal
@@ -276,11 +284,18 @@ export function PlanView({
         isCuratedTrackActive(t, profile, schedule)
     ) ?? CURATED_TRACKS.find((t) => isCuratedTrackActive(t, profile, schedule));
 
+  const saCount = DAY_INDICES.filter(
+    (d) => schedule[d] === 'sa_a' || schedule[d] === 'sa_b'
+  ).length;
+  const baCount = DAY_INDICES.filter(
+    (d) => schedule[d] === 'ba_a' || schedule[d] === 'ba_b'
+  ).length;
+
   return (
     <div className="space-y-3.5">
       {/* Minimal Header + Library Trigger */}
       <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
-        <div className="min-w-0">
+        <div className="min-w-0 cursor-default select-none">
           <h1 className="text-base font-bold tracking-tight text-ink">
             Plan &amp; Roadmap
           </h1>
@@ -297,7 +312,7 @@ export function PlanView({
             tickHaptic(12);
             onOpenLibrary();
           }}
-          className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
+          className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
         >
           <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
           <span>Library ({libraryCount})</span>
@@ -323,7 +338,7 @@ export function PlanView({
                 tickHaptic(12);
                 setSubTab(tab.id);
               }}
-              className={`relative flex min-h-[40px] items-center justify-center gap-1 rounded-lg px-1.5 text-center text-xs font-bold leading-tight transition active:scale-[0.97] ${
+              className={`relative flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-1.5 text-center text-xs font-bold leading-tight transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                 active
                   ? 'bg-surface-raised text-ink ring-1 ring-white/10'
                   : 'text-ink-dim hover:text-ink-muted'
@@ -345,61 +360,64 @@ export function PlanView({
 
       {/* ─── WEEKLY SCHEDULE TAB ─── */}
       {subTab === 'schedule' && (
-        <div className="space-y-3.5">
-          {/* Skill Focus Allocation (Pure Programming Summary — Zero Logs) */}
-          <section className="rounded-xl border border-sa/30 bg-surface p-3.5">
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-sa">
-                Skill Speed Summary · W{currentWeek}
+        <div className="space-y-4">
+          {/* Flattened Skill Speed Summary (Static Read-Only, Zero Boxes/Pills) */}
+          <section className="cursor-default select-none space-y-1.5 border-b border-white/[0.06] px-0.5 pb-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+              <h2 className="font-mono font-semibold uppercase tracking-wider text-ink-muted">
+                Week {currentWeek} Summary
               </h2>
               <span
-                className={`rounded border px-1.5 py-0.5 text-xs font-bold ${
-                  activeWarnings.length === 0
-                    ? 'border-done/45 bg-done/12 text-done'
-                    : 'border-deload/45 bg-deload/12 text-deload'
+                className={`inline-flex items-center gap-1.5 font-medium ${
+                  activeWarnings.length === 0 ? 'text-done' : 'text-deload'
                 }`}
               >
-                {activeWarnings.length === 0
-                  ? 'Tendon gap OK'
-                  : `${activeWarnings.length} split notice`}
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    activeWarnings.length === 0 ? 'bg-done' : 'bg-deload'
+                  }`}
+                />
+                <span>
+                  {activeWarnings.length === 0
+                    ? 'Tendon gap OK'
+                    : `${activeWarnings.length} split notice${activeWarnings.length === 1 ? '' : 's'}`}
+                </span>
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 text-xs">
-              <div className="rounded-lg border border-border-dim bg-canvas/75 px-2.5 py-2">
-                <div className="font-semibold text-ink">
-                  {SKILL_LADDERS[profile.primaryGoal].shortName} (Main)
-                </div>
-                <div className="mt-0.5 text-ink-muted">
-                  Fix: {primaryBottleneckOpt?.shortLabel ?? 'Balanced'}
-                </div>
-              </div>
-              <div className="rounded-lg border border-border-dim bg-canvas/75 px-2.5 py-2">
-                <div className="font-semibold text-ink">
-                  {profile.secondaryGoal
-                    ? `${SKILL_LADDERS[profile.secondaryGoal].shortName} (2nd)`
-                    : 'No 2nd Goal'}
-                </div>
-                <div className="mt-0.5 text-ink-muted">
-                  {(() => {
-                    const saCount = DAY_INDICES.filter(
-                      (d) => schedule[d] === 'sa_a' || schedule[d] === 'sa_b'
-                    ).length;
-                    const baCount = DAY_INDICES.filter(
-                      (d) => schedule[d] === 'ba_a' || schedule[d] === 'ba_b'
-                    ).length;
-                    return `${saCount} Holds · ${baCount} Strength`;
-                  })()}
-                </div>
-              </div>
-            </div>
+            <p className="text-xs leading-snug text-ink-muted">
+              <span className="font-semibold text-ink">
+                {SKILL_LADDERS[profile.primaryGoal].shortName}
+              </span>
+              {profile.secondaryGoal ? (
+                <>
+                  <span className="mx-1.5 text-ink-dim" aria-hidden="true">·</span>
+                  <span className="font-medium text-ink">
+                    {SKILL_LADDERS[profile.secondaryGoal].shortName}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="mx-1.5 text-ink-dim" aria-hidden="true">·</span>
+                  <span>No 2nd goal</span>
+                </>
+              )}
+              <span className="mx-1.5 text-ink-dim" aria-hidden="true">·</span>
+              <span>
+                {saCount} Holds, {baCount} Strength
+              </span>
+            </p>
+            <p className="text-xs leading-snug text-ink-dim">
+              Active fix: {primaryBottleneckOpt?.shortLabel ?? 'Balanced'}
+            </p>
           </section>
 
-          <section className="rounded-xl border border-border-dim bg-surface p-3.5">
+          <section className="matte-panel rounded-2xl p-3.5">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
+              <div className="cursor-default select-none">
                 <h2 className="text-sm font-bold text-ink">7-Day Schedule</h2>
                 <p className="text-xs text-ink-muted">
-                  Morning Gym, GtG, Football &amp; PM Physio at a glance.
+                  Gym, GtG, Football &amp; PM care at a glance.
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
@@ -411,7 +429,7 @@ export function PlanView({
                       onResetSchedule();
                     }}
                     aria-label="Reset weekly schedule"
-                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border-dim bg-canvas/80 text-ink-muted transition hover:text-ink active:scale-[0.96]"
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                   >
                     <RotateCcw className="h-4 w-4" strokeWidth={2} />
                   </button>
@@ -422,7 +440,7 @@ export function PlanView({
                     tickHaptic(12);
                     onOpenSwapper();
                   }}
-                  className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-border-dim bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.96]"
+                  className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink transition hover:border-sa/40 hover:text-sa active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                 >
                   <ArrowLeftRight className="h-3.5 w-3.5" strokeWidth={2} />
                   <span>Swap</span>
@@ -430,20 +448,18 @@ export function PlanView({
               </div>
             </div>
 
-            {/* Recovery Guard Notices */}
+            {/* Recovery Guard Notices (flat border-l-2 callouts) */}
             {activeWarnings.length > 0 && (
-              <div className="mb-3 space-y-2">
+              <div className="mb-3 space-y-3">
                 {activeWarnings.map((w, idx) => (
                   <div
                     key={w.id ?? `${w.title}-${idx}`}
-                    className={`rounded-xl border p-3 ${
-                      w.severity === 'warn'
-                        ? 'border-deload/45 bg-deload/10'
-                        : 'border-sa/40 bg-sa/8'
+                    className={`border-l-2 py-0.5 pl-3 ${
+                      w.severity === 'warn' ? 'border-l-deload' : 'border-l-sa'
                     }`}
                   >
                     <div
-                      className={`flex items-start gap-2 text-xs leading-snug ${
+                      className={`flex cursor-default select-none items-start gap-2 text-xs leading-snug ${
                         w.severity === 'warn' ? 'text-deload' : 'text-sa'
                       }`}
                     >
@@ -451,9 +467,10 @@ export function PlanView({
                         <AlertTriangle
                           className="mt-0.5 h-4 w-4 shrink-0"
                           strokeWidth={2.2}
+                          aria-hidden="true"
                         />
                       ) : (
-                        <Info className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.2} />
+                        <Info className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                       )}
                       <div className="min-w-0 flex-1">
                         <span className="font-bold">Recovery Guard:</span>{' '}
@@ -461,36 +478,38 @@ export function PlanView({
                       </div>
                     </div>
 
-                    <div className="mt-2.5 flex items-center gap-2">
-                      {w.suggestedAction && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            tickHaptic(12);
-                            onApplyInterferenceSuggestion(w);
-                          }}
-                          className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
-                            w.severity === 'warn'
-                              ? 'border-deload/60 bg-deload/20 text-deload hover:bg-deload/28'
-                              : 'border-sa/60 bg-sa/20 text-sa hover:bg-sa/28'
-                          }`}
-                        >
-                          Apply
-                        </button>
-                      )}
-                      {w.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            tickHaptic(12);
-                            onIgnoreInterference(w.id!);
-                          }}
-                          className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-border-dim bg-canvas/85 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97]"
-                        >
-                          Ignore
-                        </button>
-                      )}
-                    </div>
+                    {(w.suggestedAction || w.id) && (
+                      <div className="mt-2 flex items-center gap-2">
+                        {w.suggestedAction && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onApplyInterferenceSuggestion(w);
+                            }}
+                            className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                              w.severity === 'warn'
+                                ? 'border-deload/50 bg-deload/15 text-deload hover:bg-deload/22'
+                                : 'border-sa/50 bg-sa/12 text-sa hover:bg-sa/20'
+                            }`}
+                          >
+                            Apply
+                          </button>
+                        )}
+                        {w.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onIgnoreInterference(w.id!);
+                            }}
+                            className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                          >
+                            Ignore
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -503,15 +522,15 @@ export function PlanView({
                   tickHaptic(12);
                   onRestoreIgnoredInterferences();
                 }}
-                className="mb-3 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-dashed border-border-dim bg-canvas/50 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.98]"
+                className="mb-3 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-dashed border-white/[0.12] bg-surface-raised/60 px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
               >
                 Show {dismissedCount} dismissed Recovery Guard notice
                 {dismissedCount === 1 ? '' : 's'}
               </button>
             )}
 
-            {/* 7-Row Visual Calendar */}
-            <div className="space-y-2">
+            {/* 7-Row Flat Calendar (zero mini-boxes, subtle Today hairline) */}
+            <div className="divide-y divide-white/[0.06]">
               {DAY_INDICES.map((dayIdx) => {
                 const slot = schedule[dayIdx];
                 const isToday = dayIdx === todayIndex;
@@ -525,19 +544,17 @@ export function PlanView({
                         ? 'Rehab (25m)'
                         : '—';
                 const physioLabel =
-                  slot === 'football_match' ? 'Light flush + stretch' : 'Full PM care';
+                  slot === 'football_match' ? 'Light flush' : 'Full PM care';
 
                 return (
                   <div
                     key={dayIdx}
-                    className={`rounded-xl border p-2.5 ${
-                      isToday
-                        ? 'border-sa/50 bg-sa/[0.06]'
-                        : 'border-border-dim bg-canvas/70'
+                    className={`border-l-2 py-2.5 pl-2.5 ${
+                      isToday ? 'border-l-sa' : 'border-l-transparent'
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <div className="flex w-14 shrink-0 items-center gap-1.5">
+                      <div className="flex w-14 shrink-0 cursor-default select-none items-center gap-1.5">
                         <span
                           aria-hidden="true"
                           className={`h-2 w-2 rounded-full ${getSlotDotClass(slot)}`}
@@ -557,7 +574,7 @@ export function PlanView({
                           tickHaptic(12);
                           onAssignSlot(dayIdx, e.target.value as DaySlotType);
                         }}
-                        className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-border-dim bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-sa"
+                        className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-white/[0.10] bg-surface-raised px-2.5 text-xs font-semibold text-ink focus-visible:border-sa/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                       >
                         {SLOT_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -566,23 +583,23 @@ export function PlanView({
                         ))}
                       </select>
                     </div>
-                    <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
-                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
-                        <span className="font-semibold text-ink">Gym: </span>
-                        {getPlainSessionTitle(slot)}
-                      </div>
-                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
-                        <span className="font-semibold text-gtg">GtG: </span>
-                        {gtgMeta.short}
-                      </div>
-                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
-                        <span className="font-semibold text-football">Football: </span>
-                        {footballLabel}
-                      </div>
-                      <div className="rounded-lg bg-surface/80 px-2 py-1 text-ink-muted">
-                        <span className="font-semibold text-ink">PM: </span>
-                        {physioLabel}
-                      </div>
+                    <div className="mt-1.5 cursor-default select-none space-y-0.5 pl-[64px] text-xs leading-snug text-ink-dim">
+                      <p>
+                        <span className="text-ink-muted">Gym:</span>{' '}
+                        <span className="text-ink">{getPlainSessionTitle(slot)}</span>
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        <span className="text-ink-muted">GtG:</span>{' '}
+                        <span>{gtgMeta.short}</span>
+                      </p>
+                      <p>
+                        <span className="text-ink-muted">Football:</span>{' '}
+                        <span className={footballLabel === '—' ? '' : 'text-football'}>
+                          {footballLabel}
+                        </span>
+                        <span className="mx-1.5" aria-hidden="true">·</span>
+                        <span className="text-ink-muted">PM:</span>{' '}
+                        <span>{physioLabel}</span>
+                      </p>
                     </div>
                   </div>
                 );
@@ -590,21 +607,18 @@ export function PlanView({
             </div>
           </section>
 
-          {/* Football Lower-Body Modules (Option A 45m / Option B 25m / Match) */}
-          <section className="rounded-xl border border-football/35 bg-surface p-3.5">
-            <div className="mb-2.5 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-football" strokeWidth={2.2} />
+          {/* Football Lower-Body Modules (calm matte container) */}
+          <section className="matte-panel rounded-2xl p-3.5">
+            <div className="mb-2.5 flex cursor-default select-none items-center gap-2">
+              <Activity className="h-4 w-4 text-football" strokeWidth={2.2} aria-hidden="true" />
               <h2 className="text-sm font-bold text-ink">Football Lower-Body Modules</h2>
             </div>
 
-            <div className="space-y-2">
+            <div className="divide-y divide-white/[0.06]">
               {footballModules.map((tpl) => {
                 const isOpen = openFootballId === tpl.id;
                 return (
-                  <div
-                    key={tpl.id}
-                    className="overflow-hidden rounded-xl border border-border-dim bg-canvas/70"
-                  >
+                  <div key={tpl.id} className="py-1 first:pt-0 last:pb-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -612,7 +626,7 @@ export function PlanView({
                         setOpenFootballId((prev) => (prev === tpl.id ? null : tpl.id));
                       }}
                       aria-expanded={isOpen}
-                      className="flex min-h-[54px] w-full items-start justify-between gap-2 px-3 py-2.5 text-left transition active:bg-surface-raised"
+                      className="flex min-h-[54px] w-full items-start justify-between gap-2 rounded-xl px-1 py-2 text-left transition hover:bg-white/[0.03] active:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                     >
                       <div className="min-w-0">
                         <div className="text-sm font-bold leading-snug text-ink">
@@ -625,15 +639,15 @@ export function PlanView({
                         </div>
                       </div>
                       {isOpen ? (
-                        <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
+                        <ChevronUp className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
                       ) : (
-                        <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
+                        <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
                       )}
                     </button>
 
                     {isOpen && (
-                      <div className="space-y-2 border-t border-border-dim p-3">
-                        <p className="text-xs leading-snug text-ink-muted">
+                      <div className="space-y-3 pb-3 pt-1">
+                        <p className="cursor-default select-none px-1 text-xs leading-snug text-ink-muted">
                           {tpl.description}
                         </p>
 
@@ -647,7 +661,7 @@ export function PlanView({
                                 onClick={() =>
                                   onOpenExercise(rx.exerciseId, rx, 'football', tpl.id)
                                 }
-                                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-lg border border-border-dim bg-surface px-2.5 py-2 text-left transition hover:border-football/45 active:scale-[0.98]"
+                                className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3 py-2 text-left transition hover:border-football/45 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                               >
                                 <div className="min-w-0 flex-1">
                                   <div className="text-xs font-bold leading-snug text-ink">
@@ -658,42 +672,49 @@ export function PlanView({
                                     {formatPlainRest(rx.restCue)}
                                   </div>
                                 </div>
-                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+                                <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
                               </button>
                             );
                           })}
                         </div>
 
-                        <div className="pt-1">
+                        <div className="space-y-2 pt-1">
                           <button
                             type="button"
                             onClick={() => {
                               tickHaptic(12);
                               onInjectFootball(todayIndex, tpl);
                             }}
-                            className="mb-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-football px-3 text-xs font-bold text-canvas transition active:scale-[0.98]"
+                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-football px-3 text-xs font-bold text-canvas transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                           >
                             <CalendarPlus className="h-4 w-4" strokeWidth={2.2} />
                             <span>Plug into Today ({DAY_NAMES_SHORT[todayIndex]})</span>
                           </button>
-                          <div className="grid grid-cols-7 gap-1">
-                            {DAY_INDICES.map((d) => (
-                              <button
-                                key={d}
-                                type="button"
-                                onClick={() => {
-                                  tickHaptic(12);
-                                  onInjectFootball(d, tpl);
-                                }}
-                                className={`flex min-h-[44px] items-center justify-center rounded-lg border font-mono text-xs font-bold transition active:scale-[0.95] ${
-                                  schedule[d] === tpl.slotType
-                                    ? 'border-football bg-football/18 text-football'
-                                    : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
-                                }`}
-                              >
-                                {DAY_NAMES_SHORT[d]}
-                              </button>
-                            ))}
+                          <div>
+                            <p className="mb-1.5 cursor-default select-none text-xs font-medium text-ink-muted">
+                              Add to day:
+                            </p>
+                            <div className="grid grid-cols-7 gap-1">
+                              {DAY_INDICES.map((d) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  onClick={() => {
+                                    tickHaptic(12);
+                                    onInjectFootball(d, tpl);
+                                  }}
+                                  aria-pressed={schedule[d] === tpl.slotType}
+                                  aria-label={`Add ${tpl.name} to ${DAY_NAMES_FULL[d]}`}
+                                  className={`flex min-h-[44px] items-center justify-center rounded-xl border font-mono text-xs font-bold transition active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                                    schedule[d] === tpl.slotType
+                                      ? 'border-football/60 bg-football/18 text-football'
+                                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
+                                  }`}
+                                >
+                                  {DAY_NAMES_SHORT[d]}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -710,24 +731,25 @@ export function PlanView({
       {subTab === 'roadmap' && (
         <div className="space-y-3.5">
           {/* Quick Active Week Jump + Active Limiter */}
-          <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-dim bg-surface p-3">
+          <section className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
                 tickHaptic(12);
                 onJumpToSkillMap(profile.primaryGoal);
               }}
-              className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-ba/40 bg-ba/10 px-3 py-1.5 text-left transition hover:bg-ba/16 active:scale-[0.98]"
+              className="flex min-h-[48px] min-w-0 flex-1 items-center gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3 py-1.5 text-left transition hover:border-sa/40 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             >
-              <Crosshair className="h-4 w-4 shrink-0 text-ba" strokeWidth={2.2} />
+              <Crosshair className="h-4 w-4 shrink-0 text-ba" strokeWidth={2.2} aria-hidden="true" />
               <div className="min-w-0 flex-1">
-                <div className="font-mono text-xs font-bold uppercase leading-none text-ba">
+                <div className="font-mono text-xs font-semibold uppercase leading-none text-ink-dim">
                   Current Focus
                 </div>
-                <div className="mt-0.5 truncate text-xs font-bold text-ink">
+                <div className="mt-1 truncate text-xs font-bold text-ink">
                   {primaryBottleneckOpt?.shortLabel ?? primaryBottleneckId}
                 </div>
               </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
             </button>
 
             <button
@@ -736,10 +758,10 @@ export function PlanView({
                 tickHaptic(12);
                 onOpenWeekInToday(currentWeek);
               }}
-              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl border border-sa/45 bg-sa/14 px-3.5 text-xs font-bold text-sa transition hover:bg-sa/22 active:scale-[0.96]"
+              className="flex min-h-[48px] shrink-0 items-center gap-1 rounded-xl border border-sa/45 bg-sa/12 px-3.5 text-xs font-bold text-sa transition hover:bg-sa/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             >
               <span>Open W{currentWeek}</span>
-              <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.2} aria-hidden="true" />
             </button>
           </section>
 
@@ -768,21 +790,21 @@ export function PlanView({
 
               return (
                 <section
-                  className={`overflow-hidden rounded-xl border ${
+                  className={`overflow-hidden rounded-2xl border ${
                     isEndOfCycle
-                      ? 'border-done/50 bg-done/10'
-                      : 'border-deload/45 bg-deload/[0.08]'
+                      ? 'border-done/45 bg-done/10'
+                      : 'border-deload/40 bg-deload/[0.06]'
                   }`}
                 >
                   {isEndOfCycle ? (
                     <div className="space-y-2.5 p-3.5">
-                      <div className="flex items-center gap-2">
-                        <Milestone className="h-4 w-4 shrink-0 text-done" strokeWidth={2.2} />
+                      <div className="flex cursor-default select-none items-center gap-2">
+                        <Milestone className="h-4 w-4 shrink-0 text-done" strokeWidth={2.2} aria-hidden="true" />
                         <span className="font-mono text-xs font-bold uppercase tracking-wider text-done">
                           W24 Cycle Complete · Next Route
                         </span>
                       </div>
-                      <div>
+                      <div className="cursor-default select-none">
                         <h2 className="text-sm font-bold text-ink">
                           {nextCycleRecommendation.title}
                         </h2>
@@ -793,10 +815,10 @@ export function PlanView({
                       <button
                         type="button"
                         onClick={handleSwitch}
-                        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/55 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.98]"
+                        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/50 bg-surface-raised px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                       >
                         <span>Switch to {suggestedLabel}</span>
-                        <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                        <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                       </button>
                     </div>
                   ) : (
@@ -808,27 +830,28 @@ export function PlanView({
                           setCycleRecOpen((prev) => !prev);
                         }}
                         aria-expanded={expanded}
-                        className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-deload/10"
+                        className="flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 text-left transition active:bg-deload/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sa/60"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <Milestone
                             className="h-4 w-4 shrink-0 text-deload"
                             strokeWidth={2.2}
+                            aria-hidden="true"
                           />
                           <span className="text-xs font-bold text-deload">
                             W{currentWeek} Deload &amp; Test · Next Route
                           </span>
                         </div>
                         {expanded ? (
-                          <ChevronUp className="h-4 w-4 shrink-0 text-deload" />
+                          <ChevronUp className="h-4 w-4 shrink-0 text-deload" aria-hidden="true" />
                         ) : (
-                          <ChevronDown className="h-4 w-4 shrink-0 text-deload" />
+                          <ChevronDown className="h-4 w-4 shrink-0 text-deload" aria-hidden="true" />
                         )}
                       </button>
 
                       {expanded && (
-                        <div className="space-y-2.5 border-t border-deload/30 bg-canvas/55 p-3.5">
-                          <div>
+                        <div className="space-y-2.5 border-t border-deload/25 p-3.5">
+                          <div className="cursor-default select-none">
                             <h2 className="text-sm font-bold text-ink">
                               {nextCycleRecommendation.title}
                             </h2>
@@ -839,10 +862,10 @@ export function PlanView({
                           <button
                             type="button"
                             onClick={handleSwitch}
-                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-deload/55 bg-deload/14 px-3 text-xs font-bold text-deload transition hover:bg-deload/22 active:scale-[0.98]"
+                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-deload/45 bg-surface-raised px-3 text-xs font-bold text-deload transition hover:bg-deload/15 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                           >
                             <span>Switch to {suggestedLabel}</span>
-                            <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
+                            <ArrowRight className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} aria-hidden="true" />
                           </button>
                         </div>
                       )}
@@ -854,7 +877,7 @@ export function PlanView({
 
           {/* Phase 1 → Phase 6 Roadmap */}
           <section className="space-y-2">
-            <h2 className="px-0.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
+            <h2 className="cursor-default select-none px-0.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
               Phase 1 → Phase 6
             </h2>
 
@@ -920,8 +943,8 @@ export function PlanView({
                           phase.phaseNumber < activePhaseNum
                             ? 'bg-done/55'
                             : containsCurrent
-                              ? 'bg-deload/65'
-                              : 'bg-border-dim'
+                              ? 'bg-sa/60'
+                              : 'bg-white/[0.08]'
                         }`}
                       />
                     )}
@@ -932,8 +955,8 @@ export function PlanView({
                         phase.phaseNumber < activePhaseNum
                           ? 'border-done bg-done/20 text-done'
                           : containsCurrent
-                            ? 'border-deload bg-deload/20 text-deload ring-2 ring-deload/30'
-                            : 'border-border-dim bg-surface text-ink-dim'
+                            ? 'border-sa bg-sa/18 text-sa ring-2 ring-sa/30'
+                            : 'border-white/[0.10] bg-surface text-ink-dim'
                       }`}
                     >
                       {phase.phaseNumber < activePhaseNum ? (
@@ -948,12 +971,12 @@ export function PlanView({
                     {isFuturePhase ? (
                       <article
                         aria-label={`${phase.title} locked`}
-                        className="rounded-2xl border border-dashed border-border-dim bg-surface/55 px-3.5 py-3 opacity-80"
+                        className="cursor-default select-none rounded-2xl border border-dashed border-white/[0.08] bg-transparent px-3.5 py-3 opacity-60"
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <Lock className="h-3.5 w-3.5 shrink-0 text-ink-dim" />
+                              <Lock className="h-3.5 w-3.5 shrink-0 text-ink-dim" aria-hidden="true" />
                               <span className="truncate text-sm font-bold text-ink-muted">
                                 Phase {phase.phaseNumber} · Locked
                               </span>
@@ -962,319 +985,392 @@ export function PlanView({
                               Pass Phase {phase.phaseNumber - 1} Graduation Gates to unlock Weeks {phase.weekStart}–{phase.weekEnd}
                             </p>
                           </div>
-                          <span className="shrink-0 rounded-md border border-border-dim bg-canvas/70 px-2 py-0.5 font-mono text-xs text-ink-dim">
+                          <span className="shrink-0 font-mono text-xs text-ink-dim tabular-nums">
                             W{phase.weekStart}–W{phase.weekEnd}
                           </span>
                         </div>
                       </article>
                     ) : (
-                    <article
-                      className={`overflow-hidden rounded-2xl transition ${
-                        containsCurrent
-                          ? 'active-focus-glow'
-                          : 'matte-panel'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          tickHaptic(12);
-                          setExpandedPhase((prev) =>
-                            prev === phase.phaseNumber ? -1 : phase.phaseNumber
-                          );
-                        }}
-                        aria-expanded={isExpanded}
-                        className="flex min-h-[60px] w-full items-start justify-between gap-2 px-3.5 py-2.5 text-left transition active:bg-surface-raised"
+                      <article
+                        className={`overflow-hidden rounded-2xl transition ${
+                          containsCurrent ? 'active-focus-glow' : 'matte-panel'
+                        }`}
                       >
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-sm font-bold leading-snug text-ink">
-                              {phase.title}
-                            </span>
-                            {containsCurrent && (
-                              <span className="rounded border border-sa/45 bg-sa/14 px-1.5 py-0.5 font-mono text-xs font-bold uppercase leading-none text-sa">
-                                Active
+                        <button
+                          type="button"
+                          onClick={() => {
+                            tickHaptic(12);
+                            setExpandedPhase((prev) =>
+                              prev === phase.phaseNumber ? -1 : phase.phaseNumber
+                            );
+                          }}
+                          aria-expanded={isExpanded}
+                          className="flex min-h-[60px] w-full items-start justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-white/[0.02] active:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sa/60"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-x-1.5">
+                              <span className="text-sm font-bold leading-snug text-ink">
+                                {phase.title}
                               </span>
-                            )}
+                              {containsCurrent && (
+                                <>
+                                  <span className="text-xs text-ink-dim" aria-hidden="true">·</span>
+                                  <span className="font-mono text-xs font-semibold uppercase text-sa">
+                                    Active
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-1.5 font-mono text-xs text-ink-dim tabular-nums">
+                              <span>
+                                W{phase.weekStart}–W{phase.weekEnd}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-ink-muted">
+                                {SKILL_LADDERS[phaseSkillId]?.shortName} R{targetSkillRung}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                Gates {gatesDone}/{phase.graduationGates.length}
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-ink-dim tabular-nums">
-                            <span>
-                              W{phase.weekStart}–W{phase.weekEnd}
-                            </span>
-                            <span>·</span>
-                            <span className="text-sa">
-                              {SKILL_LADDERS[phaseSkillId]?.shortName} R{targetSkillRung}
-                            </span>
-                            <span>·</span>
-                            <span>
-                              Gates {gatesDone}/{phase.graduationGates.length}
-                            </span>
+                          {isExpanded ? (
+                            <ChevronUp className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                          )}
+                        </button>
+
+                        {phaseBottleneck && (
+                          <div className="border-t border-white/[0.06] px-3.5 py-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                tickHaptic(12);
+                                onJumpToSkillMap(phaseSkillId);
+                              }}
+                              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-left text-xs font-semibold text-ink transition hover:border-sa/40 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <Crosshair className="h-3.5 w-3.5 shrink-0 text-ba" strokeWidth={2.2} aria-hidden="true" />
+                                <span className="truncate">
+                                  Fix focus: {phaseBottleneck.shortLabel}
+                                </span>
+                              </span>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                            </button>
                           </div>
-                        </div>
-                        {isExpanded ? (
-                          <ChevronUp className="mt-1 h-4 w-4 shrink-0 text-ink-muted" />
-                        ) : (
-                          <ChevronDown className="mt-1 h-4 w-4 shrink-0 text-ink-muted" />
                         )}
-                      </button>
 
-                      {phaseBottleneck && (
-                        <div className="border-t border-border-dim/70 bg-canvas/35 px-3.5 py-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              tickHaptic(12);
-                              onJumpToSkillMap(phaseSkillId);
-                            }}
-                            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg border border-ba/35 bg-ba/10 px-2.5 text-left text-xs font-semibold text-ba transition hover:bg-ba/16 active:scale-[0.98]"
-                          >
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-                              <span className="truncate">
-                                Fix focus: {phaseBottleneck.shortLabel}
-                              </span>
-                            </span>
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                          </button>
-                        </div>
-                      )}
+                        {isExpanded && (
+                          <div className="space-y-3.5 border-t border-white/[0.06] p-3.5">
+                            <p className="cursor-default select-none text-xs leading-snug text-ink-muted">
+                              {formatPlainText(phase.focusSummary)}
+                            </p>
 
-                      {isExpanded && (
-                        <div className="space-y-3 border-t border-border-dim bg-canvas/55 p-3.5">
-                          <p className="text-xs leading-snug text-ink-muted">
-                            {formatPlainText(phase.focusSummary)}
-                          </p>
-
-                          {/* Week Selector Pills */}
-                          <div className="grid grid-cols-4 gap-1.5">
-                            {phaseWeeks.map((week) => {
-                              const isCurrent = week.weekNumber === currentWeek;
-                              const style = WAVE_STYLE[week.waveStage];
-                              const shortLabel =
-                                week.waveStage === 'deload'
-                                  ? 'Deload'
-                                  : getPlainWaveLabel(week.waveStage);
-                              return (
-                                <button
-                                  key={week.weekNumber}
-                                  type="button"
-                                  onClick={() => {
-                                    tickHaptic(12);
-                                    onSelectWeek(week.weekNumber);
-                                  }}
-                                  aria-pressed={isCurrent}
-                                  className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 font-mono transition active:scale-[0.96] ${
-                                    isCurrent
-                                      ? week.isDeload
-                                        ? 'border-deload bg-deload/22 text-deload ring-1 ring-deload/50'
-                                        : 'border-sa bg-sa/18 text-sa ring-1 ring-sa/40'
-                                      : style.badgeClass
-                                  }`}
-                                >
-                                  <span className="text-xs font-bold tabular-nums">
-                                    W{week.weekNumber}
-                                  </span>
-                                  <span className="text-xs font-semibold leading-none opacity-90">
-                                    {shortLabel}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          {/* W1 → W2 → W3 → W4 Wave Table */}
-                          <div className="rounded-xl border border-border-dim bg-surface/85 p-2.5">
-                            <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                              {WAVE_COMPARE_TABS.map((tab) => {
-                                const active = waveTab === tab.id;
+                            {/* Calm Week Selector Buttons */}
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {phaseWeeks.map((week) => {
+                                const isCurrent = week.weekNumber === currentWeek;
+                                const shortLabel =
+                                  week.waveStage === 'deload'
+                                    ? 'Deload'
+                                    : getPlainWaveLabel(week.waveStage);
                                 return (
                                   <button
-                                    key={tab.id}
+                                    key={week.weekNumber}
                                     type="button"
                                     onClick={() => {
                                       tickHaptic(12);
-                                      setWaveTab(tab.id);
+                                      onSelectWeek(week.weekNumber);
                                     }}
-                                    aria-pressed={active}
-                                    className={`min-h-[44px] rounded-lg border px-2.5 text-xs font-bold transition active:scale-[0.96] ${
-                                      active
-                                        ? 'border-sa bg-sa/18 text-sa'
-                                        : 'border-border-dim bg-canvas/75 text-ink-dim hover:text-ink'
+                                    aria-pressed={isCurrent}
+                                    className={`flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1 font-mono transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                                      isCurrent
+                                        ? week.isDeload
+                                          ? 'border-deload/55 bg-deload/15 text-deload ring-1 ring-deload/40'
+                                          : 'border-sa/50 bg-sa/12 text-ink ring-1 ring-sa/35'
+                                        : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                                     }`}
                                   >
-                                    {tab.label}
+                                    <span className="text-xs font-bold tabular-nums">
+                                      W{week.weekNumber}
+                                    </span>
+                                    <span
+                                      className={`text-xs font-medium leading-none ${
+                                        isCurrent
+                                          ? week.isDeload
+                                            ? 'text-deload'
+                                            : 'text-sa'
+                                          : 'text-ink-dim'
+                                      }`}
+                                    >
+                                      {shortLabel}
+                                    </span>
                                   </button>
                                 );
                               })}
                             </div>
 
-                            <div className="mb-2 text-xs font-bold text-ink-muted">
-                              {anchorLabel}
-                            </div>
-                            <div className="space-y-1.5">
-                              {phaseWeeks.map((week, wIdx) => {
-                                const rx = getComparedRx(wIdx);
-                                const style = WAVE_STYLE[week.waveStage];
-                                return (
-                                  <div
-                                    key={week.weekNumber}
-                                    className="rounded-lg border border-border-dim bg-canvas/75 px-2.5 py-2"
-                                  >
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span
-                                        className={`rounded border px-1.5 py-0.5 font-mono text-xs font-bold leading-none ${style.badgeClass}`}
-                                      >
-                                        W{week.weekNumber} · {getPlainWaveLabel(week.waveStage)}
-                                      </span>
-                                      <span className="truncate font-mono text-xs font-bold text-ink tabular-nums">
-                                        {rx?.setsReps ??
-                                          `${Math.round(week.volumeMultiplier * 100)}% sets`}
-                                      </span>
-                                    </div>
-                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-dim">
-                                      <span>
-                                        {rx?.tempoOrHold
-                                          ? formatPlainTempo(rx.tempoOrHold)
-                                          : week.waveTitle}
-                                      </span>
-                                      {rx?.intensity && (
-                                        <span>· {formatPlainEffort(rx.intensity)}</span>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          {/* Week 4 Deload & Gate Test Mode + Pass/Fail Criteria */}
-                          {phase.graduationGates.length > 0 && (
-                            <div
-                              className={`space-y-2 rounded-xl border p-2.5 ${
-                                currentWeek === phase.weekEnd
-                                  ? 'border-deload/55 bg-deload/8'
-                                  : 'border-border-dim bg-surface/85'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span
-                                  className={`font-mono text-xs font-bold uppercase tracking-wider ${
-                                    currentWeek === phase.weekEnd ? 'text-deload' : 'text-ink-dim'
-                                  }`}
-                                >
-                                  {currentWeek === phase.weekEnd
-                                    ? 'Week 4 Gate Test Mode'
-                                    : 'Pass Gates'}
-                                </span>
-                                <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
-                                  {gatesDone}/{phase.graduationGates.length} Passed
-                                </span>
+                            {/* Unboxed W1 → W2 → W3 → W4 Wave Table */}
+                            <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {WAVE_COMPARE_TABS.map((tab) => {
+                                  const active = waveTab === tab.id;
+                                  return (
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      onClick={() => {
+                                        tickHaptic(12);
+                                        setWaveTab(tab.id);
+                                      }}
+                                      aria-pressed={active}
+                                      className={`min-h-[44px] rounded-xl border px-2.5 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                                        active
+                                          ? 'border-sa/50 bg-sa/12 text-ink'
+                                          : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
+                                      }`}
+                                    >
+                                      {tab.label}
+                                    </button>
+                                  );
+                                })}
                               </div>
-                              {phase.graduationGates.map((gate) => {
-                                const autoMet = isGateMet(
-                                  gate,
-                                  profile.evaluations[gate.skillId],
-                                  profile.benchmarks
-                                );
-                                const manualChecked = Boolean(gateChecks[gate.id]);
-                                const resolved = autoMet || manualChecked;
-                                const currentRung =
-                                  profile.evaluations[gate.skillId]?.currentRung ?? 0;
-                                const canGraduate = resolved && currentRung < gate.toRung;
 
-                                return (
-                                  <div
-                                    key={gate.id}
-                                    className={`space-y-1.5 rounded-lg border px-2.5 py-2 ${
-                                      resolved
-                                        ? 'border-done/45 bg-done/10'
-                                        : 'border-border-dim bg-canvas/70'
+                              <div className="cursor-default select-none text-xs font-semibold text-ink-muted">
+                                {anchorLabel}
+                              </div>
+                              <div className="divide-y divide-white/[0.06]">
+                                {phaseWeeks.map((week, wIdx) => {
+                                  const rx = getComparedRx(wIdx);
+                                  return (
+                                    <div
+                                      key={week.weekNumber}
+                                      className="cursor-default select-none py-2 first:pt-0 last:pb-0"
+                                    >
+                                      <div className="flex items-baseline justify-between gap-2 text-xs">
+                                        <span
+                                          className={`font-mono font-semibold ${
+                                            week.isDeload ? 'text-deload' : 'text-ink-muted'
+                                          }`}
+                                        >
+                                          W{week.weekNumber} · {getPlainWaveLabel(week.waveStage)}
+                                        </span>
+                                        <span className="truncate font-mono font-bold text-ink tabular-nums">
+                                          {rx?.setsReps ??
+                                            `${Math.round(week.volumeMultiplier * 100)}% sets`}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-ink-dim">
+                                        <span>
+                                          {rx?.tempoOrHold
+                                            ? formatPlainTempo(rx.tempoOrHold)
+                                            : week.waveTitle}
+                                        </span>
+                                        {rx?.intensity && (
+                                          <span>· {formatPlainEffort(rx.intensity)}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* Week 4 Deload & Gate Test Mode + Pass/Fail Criteria */}
+                            {phase.graduationGates.length > 0 && (
+                              <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+                                <div className="flex cursor-default select-none items-center justify-between gap-2">
+                                  <span
+                                    className={`font-mono text-xs font-bold uppercase tracking-wider ${
+                                      currentWeek === phase.weekEnd
+                                        ? 'text-deload'
+                                        : 'text-ink-muted'
                                     }`}
                                   >
+                                    {currentWeek === phase.weekEnd
+                                      ? 'Week 4 Gate Test Mode'
+                                      : 'Pass Gates'}
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-ink-muted tabular-nums">
+                                    {gatesDone}/{phase.graduationGates.length} Passed
+                                  </span>
+                                </div>
+                                <div className="divide-y divide-white/[0.06]">
+                                  {phase.graduationGates.map((gate) => {
+                                    const gateEval = profile.evaluations[gate.skillId];
+                                    const autoMet = isGateMet(
+                                      gate,
+                                      gateEval,
+                                      profile.benchmarks
+                                    );
+                                    const manualChecked = Boolean(gateChecks[gate.id]);
+                                    const resolved = autoMet || manualChecked;
+                                    const currentRung = gateEval?.currentRung ?? 0;
+                                    const canGraduate = resolved && currentRung < gate.toRung;
+                                    const showRetest =
+                                      currentWeek === phase.weekEnd &&
+                                      Boolean(onUpdateEvaluation);
+                                    const fromRungDef = SKILL_LADDERS[gate.skillId]?.rungs.find(
+                                      (r) => r.rung === gate.fromRung
+                                    );
+                                    const isHoldGate =
+                                      gate.targetHoldSec !== undefined ||
+                                      (!gate.targetReps && Boolean(fromRungDef?.isIsometric));
+                                    const savedMetric = isHoldGate
+                                      ? gateEval?.maxHoldSec
+                                      : gateEval?.maxReps;
+                                    const draftVal =
+                                      gateDrafts[gate.id] ??
+                                      (savedMetric !== undefined ? String(savedMetric) : '');
+
+                                    return (
+                                      <div
+                                        key={gate.id}
+                                        className="space-y-2 py-2.5 first:pt-0 last:pb-0"
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            tickHaptic(12);
+                                            onToggleGateCheck(gate.id);
+                                          }}
+                                          aria-pressed={manualChecked}
+                                          className="flex min-h-[44px] w-full items-start justify-between gap-2.5 rounded-lg py-1 text-left transition hover:bg-white/[0.02] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                                        >
+                                          <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                                            <span
+                                              className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                                                resolved
+                                                  ? 'border-done bg-done/20 text-done'
+                                                  : 'border-white/[0.18] bg-surface-raised text-transparent'
+                                              }`}
+                                              aria-hidden="true"
+                                            >
+                                              <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
+                                            </span>
+                                            <span
+                                              className={`min-w-0 flex-1 text-xs leading-snug ${
+                                                resolved ? 'text-done' : 'text-ink-muted'
+                                              }`}
+                                            >
+                                              {formatPlainText(gate.criterion)}
+                                              {autoMet ? ' (Auto-met)' : ''}
+                                            </span>
+                                          </span>
+                                          <span
+                                            className={`shrink-0 pt-0.5 font-mono text-xs font-bold ${
+                                              resolved ? 'text-done' : 'text-ink-dim'
+                                            }`}
+                                          >
+                                            {resolved ? 'PASS' : 'TEST'}
+                                          </span>
+                                        </button>
+
+                                        {showRetest && onUpdateEvaluation && (
+                                          <div className="flex items-end gap-2 pl-7">
+                                            <label
+                                              htmlFor={`w4-retest-${gate.id}`}
+                                              className="min-w-0 flex-1 space-y-1"
+                                            >
+                                              <span className="block text-xs text-ink-dim">
+                                                Retest max {isHoldGate ? 'hold (sec)' : 'reps'} ·{' '}
+                                                {SKILL_LADDERS[gate.skillId]?.shortName}
+                                              </span>
+                                              <input
+                                                id={`w4-retest-${gate.id}`}
+                                                type="number"
+                                                inputMode="numeric"
+                                                min={0}
+                                                step={1}
+                                                value={draftVal}
+                                                placeholder={isHoldGate ? 'sec' : 'reps'}
+                                                onChange={(e) =>
+                                                  setGateDrafts((prev) => ({
+                                                    ...prev,
+                                                    [gate.id]: e.target.value,
+                                                  }))
+                                                }
+                                                className="min-h-[44px] w-full rounded-xl border border-white/[0.10] bg-canvas px-3 font-mono text-sm font-semibold text-ink tabular-nums focus-visible:border-sa/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                                              />
+                                            </label>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                const raw = draftVal.trim();
+                                                if (raw === '') return;
+                                                const parsed = Number(raw);
+                                                if (!Number.isFinite(parsed) || parsed < 0) return;
+                                                tickHaptic(12);
+                                                const rounded = Math.round(parsed);
+                                                onUpdateEvaluation(
+                                                  gate.skillId,
+                                                  isHoldGate
+                                                    ? { maxHoldSec: rounded }
+                                                    : { maxReps: rounded }
+                                                );
+                                                setGateDrafts((prev) => {
+                                                  const next = { ...prev };
+                                                  delete next[gate.id];
+                                                  return next;
+                                                });
+                                              }}
+                                              className="flex min-h-[44px] shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-xs font-bold text-sa transition hover:border-sa/40 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                                            >
+                                              Save
+                                            </button>
+                                          </div>
+                                        )}
+
+                                        {canGraduate && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              tickHaptic(12);
+                                              onGraduateSkill(gate.skillId, gate.toRung);
+                                            }}
+                                            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/12 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                                          >
+                                            <span>
+                                              Mark Gate Passed → Upgrade{' '}
+                                              {SKILL_LADDERS[gate.skillId]?.shortName}
+                                            </span>
+                                            <ArrowRight
+                                              className="h-3.5 w-3.5"
+                                              strokeWidth={2.3}
+                                              aria-hidden="true"
+                                            />
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Glowing Unlock Button when ALL active-phase gates pass */}
+                                {phase.phaseNumber === activePhaseNum &&
+                                  phase.phaseNumber < 6 &&
+                                  gatesDone === phase.graduationGates.length && (
                                     <button
                                       type="button"
                                       onClick={() => {
                                         tickHaptic(12);
-                                        onToggleGateCheck(gate.id);
+                                        onOpenWeekInToday(phase.weekEnd + 1);
                                       }}
-                                      aria-pressed={manualChecked}
-                                      className="flex min-h-[44px] w-full items-start justify-between gap-2.5 py-1 text-left active:opacity-80"
+                                      className="gate-unlock-glow flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-done/20 px-4 text-sm font-bold text-done transition hover:bg-done/28 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                                     >
-                                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
-                                        <span
-                                          className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                                            resolved
-                                              ? 'border-done bg-done/25 text-done'
-                                              : 'border-border-dim bg-surface text-transparent'
-                                          }`}
-                                        >
-                                          <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
-                                        </span>
-                                        <span
-                                          className={`min-w-0 flex-1 text-xs leading-snug ${
-                                            resolved ? 'text-done' : 'text-ink-muted'
-                                          }`}
-                                        >
-                                          {formatPlainText(gate.criterion)}
-                                          {autoMet ? ' (Auto-met)' : ''}
-                                        </span>
-                                      </span>
-                                      <span
-                                        className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-xs font-bold ${
-                                          resolved
-                                            ? 'bg-done/20 text-done'
-                                            : 'bg-surface-raised text-ink-dim'
-                                        }`}
-                                      >
-                                        {resolved ? 'PASS' : 'TEST'}
-                                      </span>
+                                      <Sparkles className="h-4 w-4" strokeWidth={2.3} aria-hidden="true" />
+                                      <span>Start Phase {phase.phaseNumber + 1}</span>
+                                      <ArrowRight className="h-4 w-4" strokeWidth={2.3} aria-hidden="true" />
                                     </button>
-
-                                    {canGraduate && (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          tickHaptic(12);
-                                          onGraduateSkill(gate.skillId, gate.toRung);
-                                        }}
-                                        className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-done/50 bg-canvas/85 px-3 text-xs font-bold text-done transition hover:bg-done/15 active:scale-[0.98]"
-                                      >
-                                        <span>
-                                          Mark Gate Passed → Upgrade{' '}
-                                          {SKILL_LADDERS[gate.skillId]?.shortName}
-                                        </span>
-                                        <ArrowRight
-                                          className="h-3.5 w-3.5"
-                                          strokeWidth={2.3}
-                                        />
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-
-                              {/* Glowing Unlock Button when ALL active-phase gates pass */}
-                              {phase.phaseNumber === activePhaseNum &&
-                                phase.phaseNumber < 6 &&
-                                gatesDone === phase.graduationGates.length && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      tickHaptic(12);
-                                      onOpenWeekInToday(phase.weekEnd + 1);
-                                    }}
-                                    className="gate-unlock-glow flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-done/20 px-4 text-sm font-bold text-done transition hover:bg-done/28 active:scale-[0.98]"
-                                  >
-                                    <Sparkles className="h-4 w-4" strokeWidth={2.3} />
-                                    <span>Start Phase {phase.phaseNumber + 1}</span>
-                                    <ArrowRight className="h-4 w-4" strokeWidth={2.3} />
-                                  </button>
-                                )}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </article>
+                                  )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </article>
                     )}
                   </li>
                 );
@@ -1287,6 +1383,56 @@ export function PlanView({
       {/* ─── GOALS & SETUP TAB ─── */}
       {subTab === 'goals' && (
         <div className="space-y-3.5">
+          {/* Calm 1-row Coach Priority Suggestion (zero glow) */}
+          {priorityRecommendation?.shouldSuggestChange && (
+            <section
+              aria-label="Coach priority suggestion"
+              className="matte-panel rounded-2xl px-3.5 py-3"
+            >
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 cursor-default select-none">
+                  <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim">
+                    Coach Priority
+                  </p>
+                  <p className="mt-0.5 text-sm font-bold leading-snug text-ink">
+                    {priorityRecommendation.headline}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-snug text-ink-muted">
+                    {priorityRecommendation.rationale}
+                  </p>
+                </div>
+                {(onApplyPriority || onDismissPriority) && (
+                  <div className="flex shrink-0 items-center gap-2">
+                    {onApplyPriority && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tickHaptic(12);
+                          onApplyPriority(priorityRecommendation);
+                        }}
+                        className="tap-control flex min-h-[44px] items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-xs font-bold text-sa transition hover:border-sa/40 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                      >
+                        Apply
+                      </button>
+                    )}
+                    {onDismissPriority && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tickHaptic(12);
+                          onDismissPriority();
+                        }}
+                        className="tap-control flex min-h-[44px] items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                      >
+                        Dismiss
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {onApplyHspuBlueprint && (
             <button
               type="button"
@@ -1294,18 +1440,22 @@ export function PlanView({
                 tickHaptic(12);
                 onApplyHspuBlueprint();
               }}
-              className="matte-panel flex min-h-[48px] w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left transition hover:border-sa/40 active:scale-[0.98]"
+              className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-2xl border border-white/[0.10] bg-surface-raised px-3.5 py-2.5 text-left transition hover:border-sa/40 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
             >
               <div className="min-w-0">
                 <p className="text-sm font-bold text-ink">HSPU + Press Blueprint</p>
                 <p className="text-xs text-ink-dim">1-tap reset to recommended 24-week setup</p>
               </div>
-              <span className="shrink-0 font-mono text-xs font-bold text-sa">Apply</span>
+              <span className="flex shrink-0 items-center gap-1 font-mono text-xs font-bold text-sa">
+                <span>Apply</span>
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
             </button>
           )}
+
           {/* Quick Equipment Profile Switch */}
-          <section className="space-y-2.5 rounded-xl border border-border-dim bg-surface p-3.5">
-            <div>
+          <section className="matte-panel space-y-2.5 rounded-2xl p-3.5">
+            <div className="cursor-default select-none">
               <h2 className="text-sm font-bold text-ink">Training Location</h2>
               <p className="text-xs text-ink-muted">
                 Switch anytime (also in the top header bar).
@@ -1319,13 +1469,13 @@ export function PlanView({
                   onSetEquipmentProfileMode('gym');
                 }}
                 aria-pressed={equipmentProfileMode === 'gym'}
-                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] ${
+                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                   equipmentProfileMode === 'gym'
-                    ? 'border-sa bg-sa/18 text-sa'
-                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                    ? 'border-sa/50 bg-sa/12 text-ink'
+                    : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                 }`}
               >
-                <Dumbbell className="h-4 w-4" strokeWidth={2.2} />
+                <Dumbbell className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
                 <span>Gym + Low Parallettes</span>
               </button>
               <button
@@ -1335,23 +1485,23 @@ export function PlanView({
                   onSetEquipmentProfileMode('home');
                 }}
                 aria-pressed={equipmentProfileMode === 'home'}
-                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] ${
+                className={`flex min-h-[52px] flex-col items-center justify-center gap-1 rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                   equipmentProfileMode === 'home'
-                    ? 'border-football bg-football/18 text-football'
-                    : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                    ? 'border-sa/50 bg-sa/12 text-ink'
+                    : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                 }`}
               >
-                <Home className="h-4 w-4" strokeWidth={2.2} />
+                <Home className="h-4 w-4" strokeWidth={2.2} aria-hidden="true" />
                 <span>Home Parallettes Only</span>
               </button>
             </div>
           </section>
 
           {/* Curated Tracks */}
-          <section className="rounded-xl border border-border-dim bg-surface p-3.5">
-            <div className="mb-2 flex items-center justify-between gap-2">
+          <section className="matte-panel rounded-2xl p-3.5">
+            <div className="mb-2 flex cursor-default select-none items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-sa" strokeWidth={2.2} />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-ink-muted" strokeWidth={2.2} aria-hidden="true" />
                 <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-muted">
                   Starter Presets
                 </h2>
@@ -1359,31 +1509,37 @@ export function PlanView({
               <span className="text-xs text-ink-dim">1-tap setup</span>
             </div>
 
-            <div className="flex gap-2 overflow-x-auto pb-1 overscroll-x-contain">
-              {CURATED_TRACKS.map((track) => {
-                const isActive = activeTrack?.id === track.id;
-                return (
-                  <button
-                    key={track.id}
-                    type="button"
-                    onClick={() => {
-                      tickHaptic(12);
-                      onApplyCuratedTrack(track);
-                    }}
-                    aria-pressed={isActive}
-                    className={`flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition active:scale-[0.96] ${
-                      isActive
-                        ? 'border-sa bg-sa/18 text-sa'
-                        : 'border-border-dim bg-canvas/80 text-ink-muted hover:border-sa/40 hover:text-ink'
-                    }`}
-                  >
-                    {track.shortLabel}
-                  </button>
-                );
-              })}
+            <div className="relative -mx-3.5">
+              <div className="flex gap-2 overflow-x-auto overscroll-x-contain px-3.5 pb-1 pr-10">
+                {CURATED_TRACKS.map((track) => {
+                  const isActive = activeTrack?.id === track.id;
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        onApplyCuratedTrack(track);
+                      }}
+                      aria-pressed={isActive}
+                      className={`flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                        isActive
+                          ? 'border-sa/50 bg-sa/12 text-ink'
+                          : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:border-sa/40 hover:text-ink'
+                      }`}
+                    >
+                      {track.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <div
+                className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-surface via-surface/80 to-transparent"
+                aria-hidden="true"
+              />
             </div>
             {activeTrack && (
-              <p className="mt-2 text-xs leading-snug text-ink-muted">
+              <p className="mt-2 cursor-default select-none text-xs leading-snug text-ink-muted">
                 <span className="font-semibold text-ink">{activeTrack.name}:</span>{' '}
                 {activeTrack.description}
               </p>
@@ -1391,9 +1547,9 @@ export function PlanView({
           </section>
 
           {/* Primary / Secondary / Supporting Roles */}
-          <section className="space-y-3.5 rounded-xl border border-border-dim bg-surface p-3.5">
+          <section className="matte-panel space-y-3.5 rounded-2xl p-3.5">
             <div>
-              <div className="mb-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+              <div className="mb-1.5 cursor-default select-none font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
                 Primary Goal
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
@@ -1408,10 +1564,10 @@ export function PlanView({
                         onChangePrimaryGoal(g.id);
                       }}
                       aria-pressed={active}
-                      className={`min-h-[44px] rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] ${
+                      className={`min-h-[44px] rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                         active
-                          ? 'border-sa bg-sa/18 text-sa'
-                          : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                          ? 'border-sa/50 bg-sa/12 text-ink'
+                          : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                       }`}
                     >
                       {g.label}
@@ -1422,7 +1578,7 @@ export function PlanView({
             </div>
 
             <div>
-              <div className="mb-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+              <div className="mb-1.5 cursor-default select-none font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
                 Secondary Goal
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -1433,10 +1589,10 @@ export function PlanView({
                     onChangeSecondaryGoal(undefined);
                   }}
                   aria-pressed={!profile.secondaryGoal}
-                  className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition active:scale-[0.97] ${
+                  className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                     !profile.secondaryGoal
-                      ? 'border-ba bg-ba/18 text-ba'
-                      : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                      ? 'border-sa/50 bg-sa/12 text-ink'
+                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                   }`}
                 >
                   None
@@ -1454,10 +1610,10 @@ export function PlanView({
                         onChangeSecondaryGoal(g.id);
                       }}
                       aria-pressed={active}
-                      className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition active:scale-[0.97] disabled:opacity-30 ${
+                      className={`min-h-[44px] rounded-xl border px-2 text-xs font-semibold transition active:scale-[0.97] disabled:opacity-30 disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                         active
-                          ? 'border-ba bg-ba/18 text-ba'
-                          : 'border-border-dim bg-canvas/80 text-ink-muted hover:text-ink'
+                          ? 'border-sa/50 bg-sa/12 text-ink'
+                          : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                       }`}
                     >
                       {g.label}
@@ -1467,20 +1623,20 @@ export function PlanView({
               </div>
             </div>
 
-            <div className="border-t border-border-dim pt-3">
-              <div className="mb-2 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+            <div className="border-t border-white/[0.06] pt-3">
+              <div className="mb-1.5 cursor-default select-none font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
                 Other Skills (Maintenance / GtG)
               </div>
-              <div className="space-y-1.5">
+              <div className="divide-y divide-white/[0.06]">
                 {remainingSkills.map((skillId) => {
                   const ladder = SKILL_LADDERS[skillId];
                   const currentRole = profile.goals[skillId]?.role ?? 'off';
                   return (
                     <div
                       key={skillId}
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border-dim bg-canvas/75 px-3 py-1.5"
+                      className="flex items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
                     >
-                      <span className="min-w-0 truncate text-xs font-semibold text-ink">
+                      <span className="min-w-0 cursor-default select-none truncate text-xs font-semibold text-ink">
                         {ladder.shortName}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
@@ -1495,14 +1651,10 @@ export function PlanView({
                                 onChangeSkillRole(skillId, opt.role);
                               }}
                               aria-pressed={active}
-                              className={`min-h-[44px] min-w-[48px] rounded-lg border px-2 text-xs font-bold transition active:scale-[0.96] ${
+                              className={`min-h-[44px] min-w-[48px] rounded-xl border px-2 text-xs font-bold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                                 active
-                                  ? opt.role === 'gtg'
-                                    ? 'border-gtg/60 bg-gtg/18 text-gtg'
-                                    : opt.role === 'maintenance'
-                                      ? 'border-sa/55 bg-sa/15 text-sa'
-                                      : 'border-ink-dim/70 bg-surface-raised text-ink'
-                                  : 'border-border-dim bg-surface text-ink-dim hover:text-ink-muted'
+                                  ? 'border-sa/50 bg-sa/12 text-ink'
+                                  : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                               }`}
                             >
                               {opt.label}
@@ -1518,9 +1670,9 @@ export function PlanView({
           </section>
 
           {/* Equipment Toggles (Rings excluded by default) */}
-          <section className="rounded-xl border border-border-dim bg-surface p-3.5">
-            <div className="mb-3 flex items-center gap-2">
-              <Wrench className="h-4 w-4 text-sa" strokeWidth={2} />
+          <section className="matte-panel rounded-2xl p-3.5">
+            <div className="mb-3 flex cursor-default select-none items-center gap-2">
+              <Wrench className="h-4 w-4 text-ink-muted" strokeWidth={2} aria-hidden="true" />
               <div>
                 <h2 className="text-sm font-bold text-ink">Gym Equipment Checklist</h2>
                 <p className="text-xs text-ink-dim">
@@ -1541,17 +1693,20 @@ export function PlanView({
                       onToggleEquipment(eq.tag);
                     }}
                     aria-pressed={active}
-                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] ${
+                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                       active
-                        ? 'border-done/50 bg-done/12 text-done'
-                        : 'border-border-dim bg-canvas/80 text-ink-dim hover:text-ink-muted'
+                        ? 'border-done/45 bg-done/12 text-done'
+                        : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
                     }`}
                   >
                     <span>{eq.label}</span>
                     {active ? (
-                      <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} />
+                      <Check className="h-4 w-4 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                     ) : (
-                      <span className="h-3.5 w-3.5 rounded-sm border border-ink-dim/60" />
+                      <span
+                        className="h-3.5 w-3.5 rounded-sm border border-white/[0.22]"
+                        aria-hidden="true"
+                      />
                     )}
                   </button>
                 );
@@ -1565,10 +1720,10 @@ export function PlanView({
                 onToggleEquipment('rings');
               }}
               aria-pressed={hasRings}
-              className={`mt-3 flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
+              className={`mt-3 flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
                 hasRings
-                  ? 'border-done/50 bg-done/12 text-done'
-                  : 'border-deload/40 bg-canvas/85 text-ink hover:border-sa/50'
+                  ? 'border-done/45 bg-done/12 text-done'
+                  : 'border-white/[0.10] bg-surface-raised text-ink hover:border-sa/40'
               }`}
             >
               <div className="min-w-0">
@@ -1586,9 +1741,10 @@ export function PlanView({
               <span
                 className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
                   hasRings
-                    ? 'border-done bg-done/25 text-done'
-                    : 'border-ink-dim/70 bg-surface text-transparent'
+                    ? 'border-done bg-done/20 text-done'
+                    : 'border-white/[0.22] bg-surface text-transparent'
                 }`}
+                aria-hidden="true"
               >
                 <Check className="h-4 w-4" strokeWidth={2.6} />
               </span>

@@ -25,7 +25,9 @@ import {
   getLateralSwaps,
   getNextCycleRecommendation,
   graduateSkill,
+  recommendSkillPriority,
   resolveTodaySlotType,
+  type PriorityRecommendation,
 } from './engine/analytics';
 import {
   formatMicroStepKey,
@@ -178,6 +180,11 @@ export function App() {
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryMounted, setLibraryMounted] = useState(false);
   const [returnToLibrary, setReturnToLibrary] = useState(false);
+  const [priorityDismissed, setPriorityDismissed] = useState(false);
+  const [requestedSubTab, setRequestedSubTab] = useState<{
+    tab: 'schedule' | 'roadmap' | 'goals';
+    seq: number;
+  } | null>(null);
   const [swUpdateReady, setSwUpdateReady] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
@@ -335,11 +342,23 @@ export function App() {
     };
   }, [state.dayScheduleOverride, tempOverrideSlot, selectedDayIndex]);
 
+  const activeReadiness: ReadinessPreset =
+    state.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
+  const needsNeckSafe =
+    activeReadiness === 'neck_tight' && effectiveProfile.intensityMode !== 'cervical_safe';
+  const dayProfile = useMemo(
+    () =>
+      needsNeckSafe
+        ? { ...effectiveProfile, intensityMode: 'cervical_safe' as const }
+        : effectiveProfile,
+    [needsNeckSafe, effectiveProfile]
+  );
+
   // Base un-overridden single day computed lazily only when an exercise modal with a prescription is open
   const baseDayForModal = useMemo(() => {
     if (!modalTarget?.prescriptionId || modalTarget.footballTemplateId) return null;
     return compileSingleDay(
-      effectiveProfile,
+      dayProfile,
       state.currentWeek,
       selectedDayIndex,
       effectiveDayScheduleOverride,
@@ -352,7 +371,7 @@ export function App() {
   }, [
     modalTarget?.prescriptionId,
     modalTarget?.footballTemplateId,
-    effectiveProfile,
+    dayProfile,
     state.currentWeek,
     selectedDayIndex,
     effectiveDayScheduleOverride,
@@ -389,8 +408,6 @@ export function App() {
     return program.weeks.find((w) => w.weekNumber === state.currentWeek - 1) ?? null;
   }, [program, state.currentWeek]);
 
-  const activeReadiness: ReadinessPreset =
-    state.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
   const skippedRecord = state.skippedDays?.[realDateKeyForSelected];
   const weekSkippedCount = useMemo(
     () => countSkippedInWeek(state.skippedDays, state.currentWeek),
@@ -409,12 +426,6 @@ export function App() {
 
   // One-day override & today-only readiness preset compile strictly for the selected weekday
   const effectiveDayPlan = useMemo(() => {
-    const needsNeckSafe =
-      activeReadiness === 'neck_tight' && effectiveProfile.intensityMode !== 'cervical_safe';
-    const dayProfile = needsNeckSafe
-      ? { ...effectiveProfile, intensityMode: 'cervical_safe' as const }
-      : effectiveProfile;
-
     const baseDay =
       !tempOverrideSlot && !needsNeckSafe
         ? dayPlan
@@ -435,8 +446,9 @@ export function App() {
   }, [
     tempOverrideSlot,
     dayPlan,
+    needsNeckSafe,
     activeReadiness,
-    effectiveProfile,
+    dayProfile,
     effectiveDayScheduleOverride,
     state.exerciseOverrides,
     state.slotOverrides,
@@ -456,6 +468,18 @@ export function App() {
     () => getBottleneckRewire(state.profile.primaryGoal, activePrimaryBottleneckId),
     [state.profile.primaryGoal, activePrimaryBottleneckId]
   );
+
+  const rawPriorityRecommendation = useMemo(
+    () => recommendSkillPriority(effectiveProfile),
+    [effectiveProfile]
+  );
+
+  useEffect(() => {
+    setPriorityDismissed(false);
+  }, [state.profile.primaryGoal]);
+
+  const priorityRecommendation: PriorityRecommendation | null =
+    priorityDismissed ? null : rawPriorityRecommendation;
 
   const nextCycleRecommendation = useMemo(
     () => getNextCycleRecommendation(state),
@@ -574,10 +598,63 @@ export function App() {
       gtgItems: DEFAULT_GTG_ITEMS.map((item) => ({ ...item })),
     }));
     window.scrollTo(0, 0);
-    showToast('HSPU Blueprint applied (Week 1)', () => {
+    showToast('HSPU Plan applied (Week 1)', () => {
       setState(snapshot);
     });
   }, [showToast]);
+
+  const handleApplyPriority = useCallback(
+    (rec: PriorityRecommendation) => {
+      const snapshot = stateRef.current;
+      setState((prev) => {
+        const nextGoals = { ...prev.profile.goals };
+        for (const skillId of SKILL_LADDER_ORDER) {
+          if (skillId === rec.recommendedPrimary) {
+            nextGoals[skillId] = { skillId, role: 'primary', priority: 1 };
+          } else if (skillId === rec.recommendedSecondary) {
+            nextGoals[skillId] = { skillId, role: 'secondary', priority: 2 };
+          } else if (skillId === 'handstand') {
+            nextGoals[skillId] = { skillId, role: 'gtg', priority: 5 };
+          } else if (
+            nextGoals[skillId]?.role === 'primary' ||
+            nextGoals[skillId]?.role === 'secondary'
+          ) {
+            nextGoals[skillId] = { skillId, role: 'maintenance', priority: 3 };
+          }
+        }
+        return {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            primaryGoal: rec.recommendedPrimary,
+            secondaryGoal: rec.recommendedSecondary,
+            goals: nextGoals,
+            updatedAt: new Date().toISOString(),
+          },
+          gtgItems: DEFAULT_GTG_ITEMS.map((item) => ({ ...item })),
+        };
+      });
+      setPriorityDismissed(true);
+      showToast(
+        `Priority applied: ${SKILL_LADDERS[rec.recommendedPrimary].shortName} + ${SKILL_LADDERS[rec.recommendedSecondary].shortName}`,
+        () => {
+          setState(snapshot);
+          setPriorityDismissed(false);
+        }
+      );
+    },
+    [showToast]
+  );
+
+  const handleDismissPriority = useCallback(() => {
+    setPriorityDismissed(true);
+  }, []);
+
+  const handleOpenGoals = useCallback(() => {
+    setRequestedSubTab((prev) => ({ tab: 'goals', seq: (prev?.seq ?? 0) + 1 }));
+    setState((prev) => ({ ...prev, activeTab: 'plan' }));
+    window.scrollTo(0, 0);
+  }, []);
 
   const handleInstallApp = useCallback(async () => {
     if (!installPrompt) return;
@@ -1050,13 +1127,29 @@ export function App() {
 
   const handleChangeBandLevel = useCallback(
     (skillId: SkillId, level: BandLevel) => {
-      setState((prev) => ({
-        ...prev,
-        bandLevels: {
-          ...(prev.bandLevels ?? {}),
-          [skillId]: level,
-        },
-      }));
+      setState((prev) => {
+        const existingEval = prev.profile.evaluations[skillId];
+        return {
+          ...prev,
+          bandLevels: {
+            ...(prev.bandLevels ?? {}),
+            [skillId]: level,
+          },
+          profile: existingEval
+            ? {
+                ...prev.profile,
+                evaluations: {
+                  ...prev.profile.evaluations,
+                  [skillId]: {
+                    ...existingEval,
+                    bandLevel: level,
+                  },
+                },
+                updatedAt: new Date().toISOString(),
+              }
+            : prev.profile,
+        };
+      });
       showToast(`${SKILL_LADDERS[skillId].shortName} band → ${level}`);
     },
     [showToast]
@@ -1176,7 +1269,7 @@ export function App() {
           },
         };
       });
-      showToast('Blueprint recompiled');
+      showToast('Plan updated');
     },
     [showToast]
   );
@@ -1206,7 +1299,7 @@ export function App() {
           },
         };
       });
-      showToast('Blueprint recompiled');
+      showToast('Plan updated');
     },
     [showToast]
   );
@@ -1228,7 +1321,7 @@ export function App() {
           updatedAt: new Date().toISOString(),
         },
       }));
-      showToast('Blueprint recompiled');
+      showToast('Plan updated');
     },
     [showToast]
   );
@@ -1521,12 +1614,26 @@ export function App() {
       const order: BandLevel[] = ['heavy', 'medium', 'light', 'none'];
       let nextLabel = 'medium';
       setState((prev) => {
-        const cur = prev.bandLevels?.[skillId] ?? 'medium';
+        const existingEval = prev.profile.evaluations[skillId];
+        const cur = prev.bandLevels?.[skillId] ?? existingEval?.bandLevel ?? 'medium';
         const next = order[(order.indexOf(cur) + 1) % order.length];
         nextLabel = next;
         return {
           ...prev,
           bandLevels: { ...(prev.bandLevels ?? {}), [skillId]: next },
+          profile: existingEval
+            ? {
+                ...prev.profile,
+                evaluations: {
+                  ...prev.profile.evaluations,
+                  [skillId]: {
+                    ...existingEval,
+                    bandLevel: next,
+                  },
+                },
+                updatedAt: new Date().toISOString(),
+              }
+            : prev.profile,
         };
       });
       showToast(`Band set to ${nextLabel}`);
@@ -1766,9 +1873,10 @@ export function App() {
         schedule,
         selectedDayIndex,
         effectiveDayPlan,
-        activeReadiness
+        activeReadiness,
+        state.gtgItems
       ),
-    [schedule, selectedDayIndex, effectiveDayPlan, activeReadiness]
+    [schedule, selectedDayIndex, effectiveDayPlan, activeReadiness, state.gtgItems]
   );
 
   const tendonReadinessSummary = useMemo(
@@ -1874,6 +1982,11 @@ export function App() {
                 ignoredInterferenceIds={state.ignoredInterferenceIds ?? []}
                 libraryCount={visibleLibraryCount}
                 nextCycleRecommendation={nextCycleRecommendation}
+                priorityRecommendation={priorityRecommendation}
+                onApplyPriority={handleApplyPriority}
+                onDismissPriority={handleDismissPriority}
+                onUpdateEvaluation={handleUpdateEvaluation}
+                requestedSubTab={requestedSubTab}
                 onSetEquipmentProfileMode={handleSetEquipmentProfileMode}
                 onApplyCuratedTrack={handleApplyCuratedTrack}
                 onApplyHspuBlueprint={handleApplyHspuBlueprint}
@@ -1933,6 +2046,8 @@ export function App() {
                 initialFocusSkillId={diagnoseFocusSkillId}
                 libraryCount={visibleLibraryCount}
                 canInstall={Boolean(installPrompt)}
+                priorityRecommendation={priorityRecommendation}
+                onOpenGoals={handleOpenGoals}
                 onInstallApp={() => void handleInstallApp()}
                 onOpenLibrary={() => {
                   setReturnToLibrary(false);
@@ -2005,6 +2120,7 @@ export function App() {
               ? () => handleAdvanceMicroStep(modalSkillId, modalRung)
               : undefined
           }
+          onGraduateSkill={handleGraduateSkill}
           isPinned={Boolean(
             modalExercise && (state.pinnedExerciseIds ?? []).includes(modalExercise.id)
           )}
