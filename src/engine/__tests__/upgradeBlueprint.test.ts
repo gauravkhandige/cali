@@ -154,5 +154,37 @@ describe('upgrade blueprint engines (sessionCoach, skip-day, readiness, constell
     expect(planView).toContain('Week 4 Gate Test Mode');
     expect(planView).toContain('Start Phase {phase.phaseNumber + 1}');
     expect(planView).toContain('Pass Phase {phase.phaseNumber - 1} Graduation Gates');
+    expect(planView).toContain('active-focus-glow');
+  });
+
+  it('enforces 5-exercise MED core gym sessions, 3 calm tabs, and SessionSetupSheet body scroll lock', () => {
+    const goals = ['hspu', 'press_hs', 'front_lever', 'planche', 'muscle_up'] as const;
+    for (const primaryGoal of goals) {
+      const state = createDefaultState('2026-12-29');
+      state.profile.primaryGoal = primaryGoal;
+      const week = compileSingleWeek(state.profile, 1);
+      for (const day of Object.values(week.days)) {
+        if (['sa_a', 'sa_b', 'ba_a', 'ba_b'].includes(day.slotType)) {
+          expect(day.prescriptions.length).toBe(5);
+          expect(day.prescriptions.some((p) => p.blockLabel === 'C2')).toBe(false);
+        }
+      }
+    }
+
+    const setupSheet = readFileSync(
+      resolve(ROOT_DIR, 'src/components/SessionSetupSheet.tsx'),
+      'utf8'
+    );
+    expect(setupSheet).toContain('useBodyScrollLock(isOpen)');
+
+    const bottomNav = readFileSync(resolve(ROOT_DIR, 'src/components/BottomNav.tsx'), 'utf8');
+    expect(bottomNav).toContain("grid-cols-3");
+    expect(bottomNav).not.toContain("'guide'");
+
+    const todayView = readFileSync(resolve(ROOT_DIR, 'src/views/TodayView.tsx'), 'utf8');
+    expect(todayView).toContain('active-focus-glow');
+    expect(todayView).toContain("mode === 'gym'");
+    expect(todayView).toContain("mode === 'gtg'");
   });
 });
+

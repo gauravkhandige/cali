@@ -1,20 +1,21 @@
-# Calisthenics OS — Guided Programming Engine PWA
+# Calisthenics OS — Minimal Focus & MED Programming PWA
 
-Local-first, Android mobile-first Progressive Web App (PWA) for plain-English Straight-Arm / Bent-Arm calisthenics programming, daily Grease the Groove (GtG) practice, bottleneck rewiring, micro-step bridges, football integration, and an in-app Guide & HSPU Walkthrough.
+Local-first, Android mobile-first Progressive Web App (PWA) for **high-efficiency calisthenics skill acquisition**: matte OLED silence where **only active elements glow**, **3 crisp tabs (`Today | Plan | Skills`)**, **5-exercise minimal-effective-dose (MED) gym sessions (`A1/A2 + B1/B2 + C1`)**, dedicated `Gym | GtG` toggle, bottleneck rewiring, explicit micro-step bridges, 24-week roadmap gating, and football conditioning.
 
 ## Highlights
-- **Zero timers / zero audio / zero Wake Lock** — static rest cues (`Alternate with A2 · ~90s rest`, `Rest 3 min`, `Space sets ≥ 45–60 min apart`) + light touch haptic (`tickHaptic(12)`).
-- **Zero tracking clutter** — lightweight `44×44px` set bubbles on `Today` and current step / limiter calibration inside `Week & Plan` / `Skill Map`.
-- **4-Tab Architecture:** `Today` (5-step daily runbook: Prime → Gym → GtG → Physio → Check-In + Quick-Jump pills, dismissible Readiness bar, Tendon Freshness dots & `"Why This Week Changed"` brief) | `Week & Plan` (`Weekly Schedule | 24-Week Roadmap | Goals & Setup`) | `Skill Map` (Unified Constellation SVG, Skill Trees, `"I'm Stuck Here"` Plateau Solver, Hold Calibrator, JSON Backup) | `Guide` (`How to Use | HSPU Walkthrough` with 1-tap apply).
-- **OLED Dark-Glass Cards & Adaptive Coaching:** Collapsed 2-line `Today` cards with inline expansion (`Why:`, `Stop if:`, `To level up:`, `- / +` micro-step & band step selectors), smart **Skip-Day Rebalancing** (`Shift Forward`, `Park on Rest`, `Clean Skip`, `Undo Skip`, plus `Repeat W{n}` wave-safety prompt at ≥ 2 skips), **Roadmap phase locking** behind Graduation Gates, **Week 4 Gate Test Mode** (`PASS / TEST` + glowing `Start Phase N+1`), biceps-tendon clash guard, eccentric cluster cues, and microdosed football plyometrics (40–80 crisp contacts).
-- **Zero-Jargon & Gym/Home Toggle:** Plain-English formatters (`src/utils/plainEnglish.ts`) and compact `Gym` / `Home` header toggle switching between full gym setup and low parallettes only (`Rings` off by default).
-- **3-Tier Hybrid Visual System (112 Exercises):** **8 verified local animated WebP clips** (`public/media/exercises/*.webp`: 7 preserved CC BY-SA 4.0 loops + 1 CC0 `workout-motion-gifs` clip, `Clip | Diagram` toggle, silent SVG fallback, Workbox `CacheFirst`), **104 exercises** rendered via rigid-bone forward-kinematics animated anatomical capsule SVGs (`Animate | Start | Peak`, reduced-motion & off-screen pause, `0.0000px` drift), and an offline-aware **Tap-to-Play `Watch Real Form Demo`** action inside the modal.
-- **Native Document Scrolling & Offline PWA:** `min-h-[100dvh]`, `overflow-x: clip`, `pb-28`, reference-counted `useBodyScrollLock`, `ErrorBoundary`, `localStorage` (`calisthenics_os_v1`) + JSON backup/restore.
+- **Single-Focus Luminance System:** Matte OLED canvas (`#080A0D`), hairline dividers, zero rainbow borders or box-soup. Only the **active exercise** on `Today`, the **active phase** in `Plan → Roadmap`, and the **active skill path & rung** in `Skills` glow (`#38BDF8` sky; `#22C55E` green strictly for completed/unlocked).
+- **3-Tab Minimal Layout:**
+  - `Today`: `48px` matte header (`P# · W#` + `● 100%` opening `SessionSetupSheet`), borderless `Mo–Su` strip, **`Gym | GtG` toggle** (zero GtG clutter in Gym mode). Gym mode opens immediately with `A1` above the fold: slim 1-line `Prime`, **5 surgical exercises max** (`A1/A2` skill pair + `B1/B2` transfer pair + `C1` weak-link finisher) with **auto-advancing active spotlight**, slim 1-line `Physio`, and quiet 1-line check-in (`Easy · Dialed · Broke · Tight`).
+  - `Plan`: `Schedule` (flat matte 7-day calendar + Recovery Guard + Football A/B), `Roadmap` (future phases locked behind Graduation Gates; Week 4 Gate Test Mode + glowing `Start Phase N+1`), `Goals` (Primary/Secondary/Maintenance, 1-tap `HSPU + Press Blueprint`, Equipment; `Rings` off by default).
+  - `Skills`: Unified **Constellation SVG** (only active branch glows), matte vertical skill ladder, `"I'm Stuck"` plateau solver, Hold Calibrator, and JSON Backup/Restore.
+- **Zero timers / zero audio / zero Wake Lock / zero tracking clutter** — static rest cues + light touch haptic (`tickHaptic(12)`), `≥ 44×44px` set bubbles only.
+- **3-Tier Hybrid Visual System (112 Exercises):** **8 verified local animated WebP clips** (`public/media/exercises/*.webp`, Workbox `CacheFirst`), **104 rigid-bone FK animated anatomical SVGs** (`Animate | Start | Peak`, `0.0000px` drift), and offline-aware **Tap-to-Play `Watch Real Form Demo`**.
+- **Smart Skip-Day Rebalancing:** `Skip` → `Shift This Week Forward`, `Park on Rest Day`, or `Clean Skip & Recover` (undoable via `Undo`, plus `Repeat W{n}` wave-safety prompt at ≥ 2 skipped workouts).
 
 ## Tech Stack
 - **React 19 + TypeScript (strict) + Vite 6 + Tailwind CSS v4**
-- **vite-plugin-pwa** (`autoUpdate`, standalone OLED dark manifest, Workbox offline caching + `exercise-media-v1` `CacheFirst` route)
-- **Vitest** (8/8 suites, 112/112 tests)
+- **vite-plugin-pwa** (`autoUpdate`, standalone OLED dark manifest `#080A0D`, Workbox offline caching + `exercise-media-v1` `CacheFirst` route)
+- **Vitest** (8/8 suites, 113/113 tests)
 
 ## Scripts
 ```bash

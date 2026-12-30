@@ -23,7 +23,7 @@ export type IntensityMode = 'full' | 'moderate' | 'cervical_safe';
 
 export type DayIndex = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
-export type TabId = 'today' | 'plan' | 'skills' | 'guide';
+export type TabId = 'today' | 'plan' | 'skills';
 
 export type EquipmentProfileMode = 'gym' | 'home';
 

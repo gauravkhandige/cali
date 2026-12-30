@@ -1379,13 +1379,6 @@ function buildGymDaySpecs(
       restMobilityExerciseId: 'mob_pike_compression',
     });
 
-  const cDbOverhead = (label: string) =>
-    buildDynamicWaveSpec(label, 'C', 'db_overhead_press', 3, 7, waveStage, {
-      tempoBase: 'Tempo 3-0-X',
-      tempoVol: 'Tempo 3-1-X',
-      tempoPeak: 'Tempo 3-1-X · Top Lock',
-    });
-
   const cWeightedPullup = (label: string, explosive = false) =>
     buildDynamicWaveSpec(label, 'C', 'w_pullup', 3, 6, waveStage, {
       suffix: pullSuffix,
@@ -1425,14 +1418,6 @@ function buildGymDaySpecs(
       ...hamMob,
     });
 
-  const cFacePull = (label: string) =>
-    buildDynamicWaveSpec(label, 'C', 'face_pull_band', 3, 8, waveStage, {
-      tempoBase: '2s External-Rot Hold',
-      tempoVol: '2s Hold · Step Back',
-      tempoPeak: '3s Hold · Peak Tension',
-      ...hipMob,
-    });
-
   if (goal === 'front_lever') {
     if (slotType === 'sa_a') {
       return {
@@ -1450,7 +1435,6 @@ function buildGymDaySpecs(
           }),
           maintBlSpec('B2', 'B', 3),
           cSaPulldown('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1470,7 +1454,6 @@ function buildGymDaySpecs(
           }),
           skillSpec(profile, 'handstand', hsRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
           cPppu('C1'),
-          cSaPulldown('C2'),
         ],
       };
     }
@@ -1490,7 +1473,6 @@ function buildGymDaySpecs(
           skillSpec(profile, 'muscle_up', muRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           buildDynamicWaveSpec('B2', 'B', 'dragon_flag_neg', 3, 4, waveStage),
           cWeightedPullup('C1'),
-          cSaPulldown('C2'),
         ],
       };
     }
@@ -1504,7 +1486,6 @@ function buildGymDaySpecs(
         buildDynamicWaveSpec('B1', 'B', 'mu_explosive_pullup', 3, 4, waveStage),
         buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
         cWeightedPullup('C1'),
-        cWeightedDip('C2'),
       ],
     };
   }
@@ -1526,7 +1507,6 @@ function buildGymDaySpecs(
           plancheLeanSpec('B1', 'B', 3),
           maintFlSpec('B2', 'B', 3),
           cZanettiRaise('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1541,7 +1521,6 @@ function buildGymDaySpecs(
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           maintBlSpec('B2', 'B', 3),
           cPppu('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1561,7 +1540,6 @@ function buildGymDaySpecs(
           hspuPikeTransferSpec('B1', 'B', 3),
           buildIsoWaveSpec('B2', 'B', 'ring_support_rto', 3, 20, waveStage),
           cZanettiRaise('C1'),
-          cWeightedDeclinePushup('C2'),
         ],
       };
     }
@@ -1575,7 +1553,6 @@ function buildGymDaySpecs(
         buildDynamicWaveSpec('B1', 'B', 'ring_pushup_rto', 3, 7, waveStage),
         buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
         cWeightedDip('C1'),
-        cZanettiRaise('C2'),
       ],
     };
   }
@@ -1592,7 +1569,6 @@ function buildGymDaySpecs(
           maintFlSpec('B1', 'B', 3),
           maintBlSpec('B2', 'B', 3),
           cSaPulldown('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1607,7 +1583,6 @@ function buildGymDaySpecs(
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           skillSpec(profile, 'planche', plRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber, hamMob),
           cPppu('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1622,7 +1597,6 @@ function buildGymDaySpecs(
           hspuPikeTransferSpec('B1', 'B', 3),
           buildIsoWaveSpec('B2', 'B', 'lsit_parallettes', 3, 14, waveStage),
           cWeightedDip('C1'),
-          cDbOverhead('C2'),
         ],
       };
     }
@@ -1639,7 +1613,6 @@ function buildGymDaySpecs(
         buildDynamicWaveSpec('B1', 'B', 'fl_row_adv_tuck', 3, 6, waveStage),
         buildIsoWaveSpec('B2', 'B', 'press_seated_compression', 3, 16, waveStage),
         cWeightedPullup('C1'),
-        hspuPikeTransferSpec('C2', 'C', 3),
       ],
     };
   }
@@ -1662,7 +1635,6 @@ function buildGymDaySpecs(
           maintBlSpec('B1', 'B', 3),
           isPressBandP2 ? pressCompanionSpec('B2', 'B', 3) : pressBandSpec('B2', 'B', 3),
           cSaPulldown('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1681,7 +1653,6 @@ function buildGymDaySpecs(
           skillSpec(profile, 'handstand', hsRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
           buildIsoWaveSpec('B2', 'B', 'press_seated_compression', 3, 16, waveStage),
           cPppu('C1'),
-          cFacePull('C2'),
         ],
       };
     }
@@ -1700,7 +1671,6 @@ function buildGymDaySpecs(
           }),
           buildDynamicWaveSpec('B2', 'B', 'mu_straight_bar_dip', 3, 6, waveStage),
           cWeightedPullup('C1', true),
-          cWeightedDip('C2'),
         ],
       };
     }
@@ -1722,7 +1692,6 @@ function buildGymDaySpecs(
         buildDynamicWaveSpec('B1', 'B', 'fl_row_adv_tuck', 3, 6, waveStage),
         buildDynamicWaveSpec('B2', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
         cWeightedPullup('C1', true),
-        cWeightedDeclinePushup('C2'),
       ],
     };
   }
@@ -1739,7 +1708,6 @@ function buildGymDaySpecs(
         maintFlSpec('B1', 'B', 3),
         maintBlSpec('B2', 'B', 3),
         cSaPulldown('C1'),
-        cFacePull('C2'),
       ],
     };
   }
@@ -1758,7 +1726,6 @@ function buildGymDaySpecs(
         skillSpec(profile, 'planche', plRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber, hamMob),
         buildIsoWaveSpec('B2', 'B', rtoId, 3, 18, waveStage),
         cPppu('C1'),
-        cFacePull('C2'),
       ],
     };
   }
@@ -1777,7 +1744,6 @@ function buildGymDaySpecs(
         skillSpec(profile, 'hspu', hspuRung, 'B1', 'B', 3, weekInPhase, waveStage, phaseNumber),
         skillSpec(profile, 'handstand', hsRung, 'B2', 'B', 3, weekInPhase, waveStage, phaseNumber),
         cWeightedDip('C1'),
-        cDbOverhead('C2'),
       ],
     };
   }
@@ -1791,7 +1757,6 @@ function buildGymDaySpecs(
       buildDynamicWaveSpec('B1', 'B', 'landmine_or_incline_press', 3, 7, waveStage),
       buildDynamicWaveSpec('B2', 'B', 'fl_row_tuck', 3, 7, waveStage),
       cWeightedDeclinePushup('C1'),
-      cWeightedPullup('C2'),
     ],
   };
 }
@@ -2135,7 +2100,6 @@ function applyBottleneckRewire(
   const b1Idx = byLabel('B1');
   const b2Idx = byLabel('B2');
   const c1Idx = byLabel('C1');
-  const c2Idx = byLabel('C2');
 
   if (isPrimaryDay) {
     // Rewire Block B (B1), resolving any collision against A1/A2/B2 cleanly without weighted lifts in A/B
@@ -2192,10 +2156,6 @@ function applyBottleneckRewire(
     }
     const c1Sets = c1Idx >= 0 ? specs[c1Idx].baseSets : 3;
     setSpec('C1', buildBottleneckSpec('C1', 'C', c1Id, c1Sets, waveStage, profile, rewire.blockCRole, phaseNumber));
-    if (c2Idx >= 0 && specs[c2Idx].exerciseId === c1Id) {
-      const c2Alt = c1Id === 'face_pull_band' ? 'scapula_pushup' : 'face_pull_band';
-      setSpec('C2', buildBottleneckSpec('C2', 'C', c2Alt, specs[c2Idx].baseSets, waveStage, profile, EXERCISE_DB[c2Alt]?.defaultRole ?? 'Joint Armor Accessory', phaseNumber));
-    }
 
     // Rewire rest-period mobility on A1
     if (a1Idx >= 0) {

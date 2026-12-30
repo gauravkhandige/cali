@@ -66,7 +66,7 @@ describe('storage', () => {
       hspu: 'freestanding_balance',
     };
     base.currentWeek = 7;
-    base.activeTab = 'guide';
+    base.activeTab = 'skills';
     base.equipmentProfileMode = 'home';
     base.selectedDayIndex = 3;
     base.footballTemplateId = 'football_b';
@@ -125,7 +125,7 @@ describe('storage', () => {
     expect(imported.state.profile.bottlenecks?.press_hs).toBe('shoulder_protraction_lean');
     expect(imported.state.profile.bottlenecks?.hspu).toBe('freestanding_balance');
     expect(imported.state.currentWeek).toBe(7);
-    expect(imported.state.activeTab).toBe('guide');
+    expect(imported.state.activeTab).toBe('skills');
     expect(imported.state.equipmentProfileMode).toBe('home');
     expect(imported.state.selectedDayIndex).toBe(3);
     expect(imported.state.footballTemplateId).toBe('football_b');
@@ -170,12 +170,13 @@ describe('storage', () => {
     expect(res.ok).toBe(false);
   });
 
-  it('migrates legacy tab IDs to Today/Week & Plan/Skill Map/Guide, minSpacingMinutes -> spacingHint, and safely ignores dropped legacy fields', () => {
+  it('migrates legacy tab IDs to Today/Plan/Skills, minSpacingMinutes -> spacingHint, and safely ignores dropped legacy fields', () => {
     const base = createDefaultState('2026-12-26');
     const tabMigrations: Array<[string, string]> = [
       ['workout', 'today'],
       ['today', 'today'],
       ['gtg', 'today'],
+      ['guide', 'today'],
       ['program', 'plan'],
       ['roadmap', 'plan'],
       ['football', 'plan'],
@@ -184,7 +185,6 @@ describe('storage', () => {
       ['evaluate', 'skills'],
       ['diagnose', 'skills'],
       ['skills', 'skills'],
-      ['guide', 'guide'],
     ];
 
     for (const [legacyTab, expectedTab] of tabMigrations) {

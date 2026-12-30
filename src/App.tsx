@@ -9,6 +9,7 @@ import {
   type ExerciseLateralSwap,
 } from './components/ExerciseModal';
 import { HeaderBar } from './components/HeaderBar';
+import { SessionSetupSheet } from './components/SessionSetupSheet';
 import { SkipDaySheet } from './components/SkipDaySheet';
 import {
   DEFAULT_DAY_SCHEDULE,
@@ -39,6 +40,7 @@ import {
   applyReadinessToDayPlan,
   applySkipDayPlan,
   buildSkipDayOptions,
+  computeTendonFreshness,
   countSkippedInWeek,
   undoSkipDay,
 } from './engine/sessionCoach';
@@ -75,7 +77,7 @@ import {
   getLocalDayIndex,
 } from './utils/dateUtils';
 import { tickHaptic } from './utils/haptics';
-import { HOME_EQUIPMENT } from './utils/plainEnglish';
+import { HOME_EQUIPMENT, getTendonReadiness } from './utils/plainEnglish';
 import {
   exportStateJson,
   importStateJson,
@@ -88,12 +90,10 @@ import { TodayView } from './views/TodayView';
 // Lazy-load secondary tabs & Library / GtG modals for fast Android cold start
 const PlanView = lazy(() => import('./views/PlanView'));
 const SkillMapView = lazy(() => import('./views/SkillMapView'));
-const GuideView = lazy(() => import('./views/GuideView'));
 const ExerciseLibrarySheet = lazy(() => import('./components/ExerciseLibrarySheet'));
 const GtGEditModal = lazy(() => import('./components/GtGEditModal'));
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
-const INTENSITY_CYCLE: IntensityMode[] = ['full', 'moderate', 'cervical_safe'];
 
 const INTENSITY_TOAST: Record<IntensityMode, string> = {
   full: 'Effort: 100% Full Send',
@@ -173,6 +173,7 @@ export function App() {
   const [applyScope, setApplyScope] = useState<'week' | 'phase'>('week');
   const [swapperOpen, setSwapperOpen] = useState(false);
   const [skipSheetOpen, setSkipSheetOpen] = useState(false);
+  const [sessionSetupOpen, setSessionSetupOpen] = useState(false);
   const [gtgEditOpen, setGtgEditOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryMounted, setLibraryMounted] = useState(false);
@@ -390,9 +391,6 @@ export function App() {
 
   const activeReadiness: ReadinessPreset =
     state.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
-  const readinessDismissed = (state.dismissedReadinessDates ?? []).includes(
-    realDateKeyForSelected
-  );
   const skippedRecord = state.skippedDays?.[realDateKeyForSelected];
   const weekSkippedCount = useMemo(
     () => countSkippedInWeek(state.skippedDays, state.currentWeek),
@@ -551,13 +549,6 @@ export function App() {
     [showToast]
   );
 
-  const handleToggleEquipmentProfile = useCallback(() => {
-    tickHaptic(12);
-    const next: EquipmentProfileMode =
-      (stateRef.current.equipmentProfileMode ?? 'gym') === 'gym' ? 'home' : 'gym';
-    handleSetEquipmentProfileMode(next);
-  }, [handleSetEquipmentProfileMode]);
-
   const handleApplyHspuBlueprint = useCallback(() => {
     const snapshot = stateRef.current;
     setState((prev) => ({
@@ -601,21 +592,6 @@ export function App() {
       // Dismissed or unsupported
     }
   }, [installPrompt, showToast]);
-
-  const handleCycleIntensityMode = useCallback(() => {
-    tickHaptic(12);
-    const idx = INTENSITY_CYCLE.indexOf(stateRef.current.profile.intensityMode);
-    const nextMode = INTENSITY_CYCLE[(idx + 1) % INTENSITY_CYCLE.length];
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        intensityMode: nextMode,
-        updatedAt: new Date().toISOString(),
-      },
-    }));
-    showToast(INTENSITY_TOAST[nextMode]);
-  }, [showToast]);
 
   const handleApplyIntensityMode = useCallback(
     (mode: IntensityMode) => {
@@ -1466,17 +1442,6 @@ export function App() {
     [realDateKeyForSelected, showToast]
   );
 
-  const handleDismissReadiness = useCallback(() => {
-    setState((prev) => {
-      const existing = prev.dismissedReadinessDates ?? [];
-      if (existing.includes(realDateKeyForSelected)) return prev;
-      return {
-        ...prev,
-        dismissedReadinessDates: [...existing, realDateKeyForSelected],
-      };
-    });
-  }, [realDateKeyForSelected]);
-
   const handleUndoSkip = useCallback(() => {
     setState((prev) => undoSkipDay(prev, realDateKeyForSelected));
     showToast('Skip undone — session restored');
@@ -1795,8 +1760,27 @@ export function App() {
       ? EXERCISE_DB[modalExercise.cervicalSafeSwapId] ?? null
       : null;
 
+  const tendonDots = useMemo(
+    () =>
+      computeTendonFreshness(
+        schedule,
+        selectedDayIndex,
+        effectiveDayPlan,
+        activeReadiness
+      ),
+    [schedule, selectedDayIndex, effectiveDayPlan, activeReadiness]
+  );
+
+  const tendonReadinessSummary = useMemo(
+    () => getTendonReadiness(schedule, selectedDayIndex, currentWeekPlan.isDeload),
+    [schedule, selectedDayIndex, currentWeekPlan.isDeload]
+  );
+  const hasTendonCaution =
+    tendonReadinessSummary.tendonsTone === 'caution' ||
+    tendonReadinessSummary.freshnessTone === 'caution';
+
   return (
-    <div className="min-h-[100dvh] w-full bg-[#090B0E] text-slate-100">
+    <div className="min-h-[100dvh] w-full bg-[#080A0D] text-slate-100">
       <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col">
         <HeaderBar
           phaseNumber={currentWeekPlan.phaseNumber}
@@ -1807,9 +1791,12 @@ export function App() {
             handleSelectTab('plan');
           }}
           intensityMode={state.profile.intensityMode}
-          onCycleIntensityMode={handleCycleIntensityMode}
+          activeReadiness={activeReadiness}
           equipmentProfileMode={equipmentProfileMode}
-          onToggleEquipmentProfile={handleToggleEquipmentProfile}
+          onOpenSessionSetup={() => {
+            tickHaptic(12);
+            setSessionSetupOpen(true);
+          }}
         />
 
         <main className="flex-1 px-4 pt-3 pb-28">
@@ -1825,7 +1812,6 @@ export function App() {
               activeRungForPrimary={activePrimaryRung}
               intensityMode={state.profile.intensityMode}
               activeReadiness={activeReadiness}
-              readinessDismissed={readinessDismissed}
               skippedRecord={skippedRecord}
               weekSkippedCount={weekSkippedCount}
               repeatWeekPromptDismissed={repeatWeekPromptDismissed}
@@ -1846,8 +1832,6 @@ export function App() {
               onUndoSkip={handleUndoSkip}
               onRepeatWeek={handleRepeatWeek}
               onDismissRepeatWeekPrompt={handleDismissRepeatWeekPrompt}
-              onSelectReadiness={handleSelectReadiness}
-              onDismissReadiness={handleDismissReadiness}
               onCycleBandLevel={handleCycleBandLevel}
               onStepDownMicroStepForSkill={handleStepDownMicroStepForSkill}
               onTrainAnyway={
@@ -1892,6 +1876,7 @@ export function App() {
                 nextCycleRecommendation={nextCycleRecommendation}
                 onSetEquipmentProfileMode={handleSetEquipmentProfileMode}
                 onApplyCuratedTrack={handleApplyCuratedTrack}
+                onApplyHspuBlueprint={handleApplyHspuBlueprint}
                 onSelectWeek={(weekNum) => {
                   setState((prev) => ({ ...prev, currentWeek: weekNum }));
                   showToast(`Week ${weekNum} selected`);
@@ -1971,15 +1956,6 @@ export function App() {
               />
             </Suspense>
           )}
-
-          {state.activeTab === 'guide' && (
-            <Suspense fallback={<ViewFallback />}>
-              <GuideView
-                onApplyHspuBlueprint={handleApplyHspuBlueprint}
-                onJumpToToday={() => handleSelectTab('today')}
-              />
-            </Suspense>
-          )}
         </main>
 
         <BottomNav
@@ -1988,6 +1964,20 @@ export function App() {
           gtgBadgeCount={gtgBadgeCount}
           gtgComplete={gtgComplete}
           evalReadyCount={evalReadyCount}
+        />
+
+        <SessionSetupSheet
+          isOpen={sessionSetupOpen}
+          onClose={() => setSessionSetupOpen(false)}
+          activeReadiness={activeReadiness}
+          onSelectReadiness={handleSelectReadiness}
+          tendonDots={tendonDots}
+          hasCaution={hasTendonCaution}
+          onOpenSwapper={() => setSwapperOpen(true)}
+          intensityMode={state.profile.intensityMode}
+          onSelectIntensityMode={handleApplyIntensityMode}
+          equipmentProfileMode={equipmentProfileMode}
+          onSetEquipmentProfileMode={handleSetEquipmentProfileMode}
         />
 
         <ExerciseModal

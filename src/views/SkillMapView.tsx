@@ -346,34 +346,25 @@ export function SkillMapView({
 
   return (
     <div className="space-y-4">
-      {/* Header + Library Trigger */}
-      <section className="rounded-xl border border-ba/35 bg-surface p-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ba">
-              <Crosshair className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-              <span>Skill Map &amp; Fixes</span>
-            </div>
-            <h1 className="mt-1 text-[17px] font-bold tracking-tight text-ink">
-              Where am I &amp; what breaks my plateau?
-            </h1>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              tickHaptic(12);
-              onOpenLibrary();
-            }}
-            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-sa/40 bg-sa/10 px-3 text-xs font-bold text-sa transition hover:bg-sa/18 active:scale-[0.96]"
-          >
-            <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2.2} />
-            <span>Library ({libraryCount})</span>
-          </button>
+      {/* Minimal Header + Library Trigger */}
+      <div className="flex items-center justify-between gap-2 px-0.5 pt-1">
+        <div className="min-w-0">
+          <h1 className="text-base font-bold tracking-tight text-ink">
+            Skills &amp; Bottlenecks
+          </h1>
         </div>
-        <p className="mt-1 text-xs leading-snug text-ink-muted">
-          See every skill ladder, pick what stops you first, and dial in exact training holds.
-        </p>
-      </section>
+        <button
+          type="button"
+          onClick={() => {
+            tickHaptic(12);
+            onOpenLibrary();
+          }}
+          className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-surface px-3 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
+        >
+          <BookOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+          <span>Library ({libraryCount})</span>
+        </button>
+      </div>
 
       {/* Unified Branching RPG / Constellation SVG Map */}
       <ConstellationSkillMap
@@ -440,7 +431,7 @@ export function SkillMapView({
 
       {/* 1. Interactive "I'm Stuck Here" Plateau Solver */}
       {focusedPrimaryId && bottleneckOptions.length > 0 && (
-        <section className="space-y-2.5 rounded-xl border border-ba/40 bg-surface p-3.5">
+        <section className="matte-panel space-y-2.5 rounded-2xl p-3.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Crosshair className="h-4 w-4 text-ba" strokeWidth={2.2} />
@@ -849,7 +840,7 @@ export function SkillMapView({
       </section>
 
       {/* 3. Plain-English Hold & Strength Calibrator */}
-      <section className="rounded-xl border border-sa/30 bg-surface p-3.5">
+      <section className="matte-panel rounded-2xl p-3.5">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-sa" strokeWidth={2} />

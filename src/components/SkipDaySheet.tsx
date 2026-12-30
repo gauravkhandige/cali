@@ -41,7 +41,7 @@ export function SkipDaySheet({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="glass-card max-h-[85dvh] w-full max-w-[430px] overflow-y-auto overscroll-contain rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:rounded-3xl">
+      <div className="matte-panel max-h-[85dvh] w-full max-w-[430px] overflow-y-auto overscroll-contain rounded-t-3xl p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:rounded-3xl">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-ink-dim">

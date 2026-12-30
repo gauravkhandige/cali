@@ -51,7 +51,7 @@ const STAR_NODES: StarNode[] = [
     skillId: 'planche',
     label: 'Planche',
     shortLabel: 'Planche',
-    x: 74,
+    x: 80,
     y: 238,
     accent: '#38BDF8',
     cluster: 'push',
@@ -160,19 +160,14 @@ export function ConstellationSkillMap({
 
   return (
     <section
-      className="glass-card overflow-hidden rounded-3xl p-3.5"
+      className="matte-panel overflow-hidden rounded-3xl p-3.5"
       aria-label="Skill constellation map"
     >
       <div className="mb-2.5 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-sa">
-            Skill Constellation
-          </p>
-          <p className="mt-0.5 text-xs text-ink-muted">
-            Tap any star to focus its branch &amp; bridges
-          </p>
-        </div>
-        <span className="shrink-0 rounded-full border border-border-dim bg-canvas/90 px-2.5 py-1 font-mono text-xs font-semibold text-ink-muted tabular-nums">
+        <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          Skill Constellation
+        </span>
+        <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim tabular-nums">
           {activeSkillsCount}/7 Mastered
         </span>
       </div>
@@ -239,11 +234,11 @@ export function ConstellationSkillMap({
           >
           <defs>
             <radialGradient id="csm-nebula-active" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor={selectedNode.accent} stopOpacity="0.28" />
-              <stop offset="100%" stopColor={selectedNode.accent} stopOpacity="0" />
+              <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
             </radialGradient>
             <radialGradient id="csm-nebula-bg" cx="50%" cy="46%" r="58%">
-              <stop offset="0%" stopColor="#1E293B" stopOpacity="0.26" />
+              <stop offset="0%" stopColor="#1E293B" stopOpacity="0.18" />
               <stop offset="100%" stopColor="#06080C" stopOpacity="0" />
             </radialGradient>
             <filter id="csm-glow" x="-60%" y="-60%" width="220%" height="220%">
@@ -257,7 +252,7 @@ export function ConstellationSkillMap({
 
           <rect x="0" y="0" width="360" height="320" fill="url(#csm-nebula-bg)" />
 
-          {/* Ambient static starfield */}
+          {/* Subtle static starfield */}
           <g aria-hidden="true">
             {STATIC_STARS.map((st, idx) => (
               <circle
@@ -265,22 +260,22 @@ export function ConstellationSkillMap({
                 cx={st.x}
                 cy={st.y}
                 r={st.r}
-                fill="#CBD5E1"
-                opacity={st.o}
+                fill="#94A3B8"
+                opacity={st.o * 0.6}
               />
             ))}
           </g>
 
-          {/* Subtle ambient halo on selected node */}
+          {/* Subtle ambient halo ONLY on the selected node */}
           <circle
             cx={selectedNode.x}
             cy={selectedNode.y}
-            r="58"
+            r="56"
             fill="url(#csm-nebula-active)"
             aria-hidden="true"
           />
 
-          {/* Dependency Bridges */}
+          {/* Dependency Bridges — only bridges connected to selected skill glow */}
           <g aria-hidden="true">
             {DEPENDENCY_BRIDGES.map((edge) => {
               const a = NODE_BY_ID[edge.from];
@@ -289,20 +284,16 @@ export function ConstellationSkillMap({
                 edge.from === selectedSkillId || edge.to === selectedSkillId;
               const fromRung = profile.evaluations[edge.from]?.currentRung ?? 0;
               const bridgeActive = fromRung >= 2;
-              const strokeColor = isHighlighted
-                ? selectedNode.accent
-                : bridgeActive
-                  ? '#38BDF8'
-                  : '#334155';
+              const strokeColor = isHighlighted ? '#38BDF8' : '#334155';
               return (
                 <path
                   key={`${edge.from}-${edge.to}`}
                   d={`M ${a.x} ${a.y} Q ${edge.curveX} ${edge.curveY} ${b.x} ${b.y}`}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isHighlighted ? 2.1 : 1.15}
+                  strokeWidth={isHighlighted ? 2 : 1}
                   strokeDasharray={bridgeActive ? undefined : '3.5 3.5'}
-                  opacity={isHighlighted ? 0.92 : bridgeActive ? 0.34 : 0.25}
+                  opacity={isHighlighted ? 0.9 : 0.28}
                 />
               );
             })}
@@ -322,11 +313,13 @@ export function ConstellationSkillMap({
             const circumference = 2 * Math.PI * ringRadius;
             const strokeColor = isMastered
               ? '#22C55E'
-              : isSelected || isPrimary
-                ? node.accent
-                : '#64748B';
+              : isSelected
+                ? '#38BDF8'
+                : isConnected
+                  ? '#64748B'
+                  : '#334155';
 
-            // 8 mini orbital progression dots (mastered = green, active = accent, locked = slate)
+            // 8 mini orbital progression dots (mastered = green, active on selected = sky, else matte)
             const orbitR = 31;
             const orbitDots = Array.from({ length: totalRungs }, (_, idx) => {
               const angle = (-90 + (idx * 360) / totalRungs) * (Math.PI / 180);
@@ -355,7 +348,7 @@ export function ConstellationSkillMap({
                   }
                 }}
                 className="cursor-pointer outline-none"
-                opacity={isConnected || isSelected ? 1 : 0.62}
+                opacity={isSelected ? 1 : isConnected ? 0.85 : 0.45}
               >
                 {/* Orbital rung dots */}
                 {orbitDots.map((dot, idx) => (
@@ -363,13 +356,17 @@ export function ConstellationSkillMap({
                     key={`${node.skillId}-o${idx}`}
                     cx={dot.cx}
                     cy={dot.cy}
-                    r={dot.state === 'active' ? 2.4 : 1.5}
+                    r={dot.state === 'active' && isSelected ? 2.5 : 1.5}
                     fill={
                       dot.state === 'done'
-                        ? '#22C55E'
+                        ? isSelected
+                          ? '#22C55E'
+                          : '#334155'
                         : dot.state === 'active'
-                          ? node.accent
-                          : '#2A3444'
+                          ? isSelected
+                            ? '#38BDF8'
+                            : '#475569'
+                          : '#1E2530'
                     }
                   />
                 ))}
@@ -380,22 +377,22 @@ export function ConstellationSkillMap({
                   cy={node.y}
                   r={ringRadius}
                   fill="#0D121B"
-                  stroke="#1E293B"
-                  strokeWidth="2.4"
+                  stroke="#1A222E"
+                  strokeWidth="2.2"
                 />
-                {/* Progress arc */}
+                {/* Progress arc — glow ONLY on the selected node */}
                 <circle
                   cx={node.x}
                   cy={node.y}
                   r={ringRadius}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth="2.6"
+                  strokeWidth={isSelected ? '2.6' : '2'}
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={circumference * (1 - Math.max(0.08, pct))}
                   transform={`rotate(-90 ${node.x} ${node.y})`}
-                  filter={isSelected || isPrimary ? 'url(#csm-glow)' : undefined}
+                  filter={isSelected ? 'url(#csm-glow)' : undefined}
                 />
 
                 {/* Core label inside star */}
@@ -403,8 +400,8 @@ export function ConstellationSkillMap({
                   x={node.x}
                   y={node.y - 1}
                   textAnchor="middle"
-                  fill="#F1F5F9"
-                  fontSize={node.shortLabel.length > 5 ? '7.8' : '9.5'}
+                  fill={isSelected ? '#F1F5F9' : '#CBD5E1'}
+                  fontSize={node.shortLabel.length > 5 ? '7.3' : '9.5'}
                   fontWeight="800"
                   fontFamily="system-ui, sans-serif"
                 >
@@ -414,7 +411,7 @@ export function ConstellationSkillMap({
                   x={node.x}
                   y={node.y + 10.5}
                   textAnchor="middle"
-                  fill={isMastered ? '#22C55E' : '#94A3B8'}
+                  fill={isMastered ? '#22C55E' : isSelected ? '#38BDF8' : '#7C8B9E'}
                   fontSize="7.5"
                   fontWeight="700"
                   fontFamily="ui-monospace, monospace"
@@ -422,7 +419,7 @@ export function ConstellationSkillMap({
                   {currentRung + 1}/{totalRungs}
                 </text>
 
-                {/* Primary star tag with opaque pill backing so arcs never bleed through */}
+                {/* Primary star tag with opaque pill backing */}
                 {isPrimary && (
                   <g aria-hidden="true">
                     <rect
@@ -432,15 +429,15 @@ export function ConstellationSkillMap({
                       height="11.5"
                       rx="5.75"
                       fill="#06080C"
-                      stroke={node.accent}
-                      strokeOpacity="0.65"
+                      stroke={isSelected ? '#38BDF8' : '#475569'}
+                      strokeOpacity="0.7"
                       strokeWidth="0.9"
                     />
                     <text
                       x={node.x}
                       y={node.y + 42}
                       textAnchor="middle"
-                      fill={node.accent}
+                      fill={isSelected ? '#38BDF8' : '#94A3B8'}
                       fontSize="6.6"
                       fontWeight="800"
                       letterSpacing="0.8"

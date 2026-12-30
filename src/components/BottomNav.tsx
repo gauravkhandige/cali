@@ -1,4 +1,4 @@
-import { BookOpen, CalendarDays, Check, Crosshair, Dumbbell } from 'lucide-react';
+import { CalendarDays, Crosshair, Dumbbell } from 'lucide-react';
 import type { ComponentType } from 'react';
 import type { TabId } from '../types/training';
 
@@ -14,44 +14,12 @@ interface NavTabItem {
   id: TabId;
   label: string;
   Icon: ComponentType<{ className?: string; strokeWidth?: number }>;
-  activeTextClass: string;
-  activeBarClass: string;
-  activeBgClass: string;
 }
 
 const NAV_TABS: NavTabItem[] = [
-  {
-    id: 'today',
-    label: 'Today',
-    Icon: Dumbbell,
-    activeTextClass: 'text-sa',
-    activeBarClass: 'bg-sa',
-    activeBgClass: 'bg-sa/8',
-  },
-  {
-    id: 'plan',
-    label: 'Week & Plan',
-    Icon: CalendarDays,
-    activeTextClass: 'text-football',
-    activeBarClass: 'bg-football',
-    activeBgClass: 'bg-football/8',
-  },
-  {
-    id: 'skills',
-    label: 'Skill Map',
-    Icon: Crosshair,
-    activeTextClass: 'text-ba',
-    activeBarClass: 'bg-ba',
-    activeBgClass: 'bg-ba/8',
-  },
-  {
-    id: 'guide',
-    label: 'Guide',
-    Icon: BookOpen,
-    activeTextClass: 'text-gtg',
-    activeBarClass: 'bg-gtg',
-    activeBgClass: 'bg-gtg/8',
-  },
+  { id: 'today', label: 'Today', Icon: Dumbbell },
+  { id: 'plan', label: 'Plan', Icon: CalendarDays },
+  { id: 'skills', label: 'Skills', Icon: Crosshair },
 ];
 
 export function BottomNav({
@@ -64,10 +32,10 @@ export function BottomNav({
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-border-dim bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+      className="fixed bottom-0 left-1/2 z-30 w-full max-w-[430px] -translate-x-1/2 border-t border-white/[0.06] bg-canvas/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
     >
-      <div className="grid grid-cols-4">
-        {NAV_TABS.map(({ id, label, Icon, activeTextClass, activeBarClass, activeBgClass }) => {
+      <div className="grid grid-cols-3">
+        {NAV_TABS.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
 
           const ariaLabel =
@@ -78,7 +46,7 @@ export function BottomNav({
                   ? `Today tab: ${gtgBadgeCount} daily practice sets remaining`
                   : 'Today tab'
               : id === 'skills' && evalReadyCount > 0
-                ? `Skill Map tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to level up`
+                ? `Skills tab: ${evalReadyCount} skill${evalReadyCount === 1 ? '' : 's'} ready to level up`
                 : `${label} tab`;
 
           return (
@@ -88,45 +56,28 @@ export function BottomNav({
               onClick={() => onChange(id)}
               aria-current={isActive ? 'page' : undefined}
               aria-label={ariaLabel}
-              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-0.5 transition active:scale-[0.96] ${
-                isActive ? `${activeTextClass} ${activeBgClass}` : 'text-ink-dim hover:text-ink-muted'
+              className={`relative flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 transition active:scale-[0.96] ${
+                isActive ? 'text-sa' : 'text-ink-dim hover:text-ink-muted'
               }`}
             >
               <span
                 aria-hidden="true"
-                className={`absolute left-3 right-3 top-0 h-[2px] rounded-b-full transition-opacity ${activeBarClass} ${
+                className={`absolute left-8 right-8 top-0 h-[2px] rounded-b-full bg-sa transition-opacity ${
                   isActive ? 'opacity-100' : 'opacity-0'
                 }`}
               />
               <span className="relative">
-                <Icon className="h-[20px] w-[20px]" strokeWidth={isActive ? 2.3 : 1.85} />
-
-                {id === 'today' && gtgBadgeCount > 0 && !gtgComplete && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-gtg ring-2 ring-canvas"
-                  />
-                )}
-
-                {id === 'today' && gtgComplete && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -right-1.5 -top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-done text-canvas ring-2 ring-canvas"
-                  >
-                    <Check className="h-2 w-2" strokeWidth={3.5} />
-                  </span>
-                )}
-
+                <Icon className="h-[19px] w-[19px]" strokeWidth={isActive ? 2.2 : 1.75} />
                 {id === 'skills' && evalReadyCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-done ring-2 ring-canvas"
+                    className="absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full bg-done ring-2 ring-canvas"
                   />
                 )}
               </span>
               <span
                 className={`whitespace-nowrap text-xs leading-none tracking-tight ${
-                  isActive ? 'font-bold' : 'font-medium'
+                  isActive ? 'font-bold text-ink' : 'font-medium'
                 }`}
               >
                 {label}

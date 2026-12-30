@@ -82,11 +82,12 @@ const VALID_EQUIPMENT = new Set<EquipmentTag>([
   'none',
 ]);
 
-const VALID_TABS = new Set<TabId>(['today', 'plan', 'skills', 'guide']);
+const VALID_TABS = new Set<TabId>(['today', 'plan', 'skills']);
 
 const LEGACY_TAB_MAP: Record<string, TabId> = {
   workout: 'today',
   gtg: 'today',
+  guide: 'today',
   blueprint: 'plan',
   program: 'plan',
   roadmap: 'plan',
