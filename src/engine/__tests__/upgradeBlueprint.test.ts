@@ -149,6 +149,19 @@ describe('upgrade blueprint engines (sessionCoach, skip-day, readiness, constell
     ]) {
       expect(constellation).toContain(`skillId: '${skill}'`);
     }
+    expect(constellation).toContain('Push Base');
+    expect(constellation).toContain('Core / Hollow');
+    expect(constellation).toContain('Pull Base');
+    expect(constellation).toContain("focusOnly: true");
+    // Ensure Press-to-HS is NOT gated behind Planche, and MU is NOT gated behind FL/BL
+    expect(constellation).toContain("press_hs: ['handstand', 'base_core', 'base_push']");
+    expect(constellation).toContain("muscle_up: ['base_pull']");
+    expect(constellation).not.toContain("planche', to: 'press_hs'");
+    expect(constellation).not.toContain("front_lever', to: 'muscle_up'");
+    expect(constellation).not.toContain("back_lever', to: 'muscle_up'");
+
+    const skillMapView = readFileSync(resolve(ROOT_DIR, 'src/views/SkillMapView.tsx'), 'utf8');
+    expect(skillMapView).not.toContain('Skill Switcher Pills');
 
     const planView = readFileSync(resolve(ROOT_DIR, 'src/views/PlanView.tsx'), 'utf8');
     expect(planView).toContain('Week 4 Gate Test Mode');

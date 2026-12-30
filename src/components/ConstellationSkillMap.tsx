@@ -9,240 +9,545 @@ export interface ConstellationSkillMapProps {
   onSelectSkill: (skillId: SkillId) => void;
 }
 
-interface StarNode {
+type LaneFilter = 'all' | 'push' | 'pull';
+type BaseNodeId = 'base_push' | 'base_core' | 'base_pull';
+type NodeId = SkillId | BaseNodeId;
+
+interface BaseNodeDef {
+  id: BaseNodeId;
+  label: string;
+  subLabel: string;
+  lane: 'push' | 'core' | 'pull';
+}
+
+interface SkillNodeMeta {
   skillId: SkillId;
   label: string;
   shortLabel: string;
-  x: number;
-  y: number;
-  accent: string;
-  cluster: 'push' | 'pull' | 'balance';
+  lane: 'push' | 'pull';
 }
 
-const STAR_NODES: StarNode[] = [
-  {
-    skillId: 'handstand',
-    label: 'Handstand',
-    shortLabel: 'HS',
-    x: 180,
-    y: 66,
-    accent: '#38BDF8',
-    cluster: 'balance',
+interface Point {
+  x: number;
+  y: number;
+}
+
+interface HierarchyEdge {
+  id: string;
+  from: NodeId;
+  to: NodeId;
+  kind: 'prereq' | 'carryover' | 'cross';
+  label?: string;
+  /** Visible only when either endpoint is selected (used for cross-lane bridges). */
+  focusOnly?: boolean;
+}
+
+const BASE_NODES: Record<BaseNodeId, BaseNodeDef> = {
+  base_push: {
+    id: 'base_push',
+    label: 'Push Base',
+    subLabel: 'Support · Wrists',
+    lane: 'push',
   },
-  {
-    skillId: 'hspu',
-    label: 'HSPU',
-    shortLabel: 'HSPU',
-    x: 78,
-    y: 128,
-    accent: '#F97316',
-    cluster: 'push',
+  base_core: {
+    id: 'base_core',
+    label: 'Core / Hollow',
+    subLabel: 'PPT · Comp.',
+    lane: 'core',
   },
-  {
-    skillId: 'press_hs',
-    label: 'Press-to-HS',
-    shortLabel: 'Press',
-    x: 180,
-    y: 168,
-    accent: '#38BDF8',
-    cluster: 'push',
+  base_pull: {
+    id: 'base_pull',
+    label: 'Pull Base',
+    subLabel: 'Hang · Scap',
+    lane: 'pull',
   },
-  {
-    skillId: 'planche',
-    label: 'Planche',
-    shortLabel: 'Planche',
-    x: 80,
-    y: 238,
-    accent: '#38BDF8',
-    cluster: 'push',
-  },
-  {
-    skillId: 'front_lever',
-    label: 'Front Lever',
-    shortLabel: 'FL',
-    x: 282,
-    y: 128,
-    accent: '#38BDF8',
-    cluster: 'pull',
-  },
-  {
-    skillId: 'muscle_up',
-    label: 'Muscle-Up',
-    shortLabel: 'MU',
-    x: 286,
-    y: 238,
-    accent: '#F97316',
-    cluster: 'pull',
-  },
-  {
-    skillId: 'back_lever',
-    label: 'Back Lever',
-    shortLabel: 'BL',
-    x: 180,
-    y: 266,
-    accent: '#A855F7',
-    cluster: 'pull',
-  },
+};
+
+export const SKILL_NODE_META: Record<SkillId, SkillNodeMeta> = {
+  handstand: { skillId: 'handstand', label: 'Handstand', shortLabel: 'HS', lane: 'push' },
+  hspu: { skillId: 'hspu', label: 'HSPU', shortLabel: 'HSPU', lane: 'push' },
+  press_hs: { skillId: 'press_hs', label: 'Press-to-HS', shortLabel: 'Press', lane: 'push' },
+  planche: { skillId: 'planche', label: 'Planche', shortLabel: 'Planche', lane: 'push' },
+  muscle_up: { skillId: 'muscle_up', label: 'Muscle-Up', shortLabel: 'MU', lane: 'pull' },
+  back_lever: { skillId: 'back_lever', label: 'Back Lever', shortLabel: 'BL', lane: 'pull' },
+  front_lever: { skillId: 'front_lever', label: 'Front Lever', shortLabel: 'FL', lane: 'pull' },
+};
+
+/**
+ * Biomechanically accurate top-down hierarchy:
+ *   Push (Left):  Push Base -> HS -> HSPU
+ *                 Push Base + Core + HS -> Press-to-HS  (easier than Full Planche)
+ *                 Push Base + Core (+ dashed Press carryover) -> Planche (Apex)
+ *   Pull (Right): Pull Base -> Muscle-Up (Vertical dynamic entry)
+ *                 Pull Base + Core -> Back Lever (Shoulder extension)
+ *                 Pull Base + Core (+ dashed BL carryover) -> Front Lever (Apex)
+ *   Cross-lane links stay hidden in All and only reveal when focused.
+ */
+export const HIERARCHY_EDGES: HierarchyEdge[] = [
+  // Push lane
+  { id: 'bp_hs', from: 'base_push', to: 'handstand', kind: 'prereq', label: 'Balance' },
+  { id: 'bp_press', from: 'base_push', to: 'press_hs', kind: 'prereq', label: 'Push stack' },
+  { id: 'bp_pl', from: 'base_push', to: 'planche', kind: 'prereq', label: 'SA lean' },
+  { id: 'bc_press', from: 'base_core', to: 'press_hs', kind: 'prereq', label: 'Compression' },
+  { id: 'bc_pl', from: 'base_core', to: 'planche', kind: 'prereq', label: 'Hollow PPT' },
+  { id: 'hs_hspu', from: 'handstand', to: 'hspu', kind: 'prereq', label: 'Vertical press' },
+  { id: 'hs_press', from: 'handstand', to: 'press_hs', kind: 'prereq', label: 'Stacked line' },
+  { id: 'press_pl', from: 'press_hs', to: 'planche', kind: 'carryover', label: 'SA carryover' },
+
+  // Pull lane
+  { id: 'bpl_mu', from: 'base_pull', to: 'muscle_up', kind: 'prereq', label: 'High pull' },
+  { id: 'bpl_bl', from: 'base_pull', to: 'back_lever', kind: 'prereq', label: 'Shoulder ext.' },
+  { id: 'bpl_fl', from: 'base_pull', to: 'front_lever', kind: 'prereq', label: 'Scap pull' },
+  { id: 'bc_bl', from: 'base_core', to: 'back_lever', kind: 'prereq', label: 'Bodyline' },
+  { id: 'bc_fl', from: 'base_core', to: 'front_lever', kind: 'prereq', label: 'Hollow tension' },
+  { id: 'bl_fl', from: 'back_lever', to: 'front_lever', kind: 'carryover', label: 'Tendon + line' },
+
+  // Cross-lane focus-only hints
+  { id: 'bl_pl_cross', from: 'back_lever', to: 'planche', kind: 'cross', label: 'Tendon prep', focusOnly: true },
+  { id: 'mu_bp_cross', from: 'muscle_up', to: 'base_push', kind: 'cross', label: 'Dip lockout', focusOnly: true },
 ];
 
-const NODE_BY_ID: Record<SkillId, StarNode> = STAR_NODES.reduce(
-  (acc, node) => {
-    acc[node.skillId] = node;
-    return acc;
+export const UPSTREAM_PREREQS: Record<SkillId, NodeId[]> = {
+  handstand: ['base_push'],
+  hspu: ['handstand'],
+  press_hs: ['handstand', 'base_core', 'base_push'],
+  planche: ['base_push', 'base_core'],
+  muscle_up: ['base_pull'],
+  back_lever: ['base_pull', 'base_core'],
+  front_lever: ['base_pull', 'base_core'],
+};
+
+interface LayoutConfig {
+  viewWidth: number;
+  viewHeight: number;
+  baseWidth: number;
+  baseHeight: number;
+  nodeRadius: number;
+  orbitRadius: number;
+  baseCoords: Partial<Record<BaseNodeId, Point>>;
+  skillCoords: Partial<Record<SkillId, Point>>;
+  edgeRoutes: Record<string, Point[]>;
+  edgeLabelPos?: Record<string, Point>;
+}
+
+const ALL_LAYOUT: LayoutConfig = {
+  viewWidth: 360,
+  viewHeight: 364,
+  baseWidth: 88,
+  baseHeight: 30,
+  nodeRadius: 21,
+  orbitRadius: 27,
+  baseCoords: {
+    base_push: { x: 68, y: 50 },
+    base_core: { x: 180, y: 50 },
+    base_pull: { x: 292, y: 50 },
   },
-  {} as Record<SkillId, StarNode>
-);
+  skillCoords: {
+    handstand: { x: 54, y: 132 },
+    hspu: { x: 48, y: 216 },
+    press_hs: { x: 128, y: 216 },
+    planche: { x: 96, y: 306 },
+    muscle_up: { x: 306, y: 132 },
+    back_lever: { x: 232, y: 216 },
+    front_lever: { x: 264, y: 306 },
+  },
+  edgeRoutes: {
+    // Push lane (symmetric mirror of Pull)
+    bp_hs: [
+      { x: 54, y: 65 },
+      { x: 54, y: 109 },
+    ],
+    bp_press: [
+      { x: 84, y: 65 },
+      { x: 128, y: 112 },
+      { x: 128, y: 193 },
+    ],
+    bp_pl: [
+      { x: 68, y: 65 },
+      { x: 90, y: 98 },
+      { x: 90, y: 268 },
+      { x: 90, y: 283 },
+    ],
+    bc_press: [
+      { x: 164, y: 65 },
+      { x: 164, y: 146 },
+      { x: 143, y: 197 },
+    ],
+    bc_pl: [
+      { x: 172, y: 65 },
+      { x: 172, y: 272 },
+      { x: 120, y: 302 },
+    ],
+    hs_hspu: [
+      { x: 50, y: 155 },
+      { x: 50, y: 193 },
+    ],
+    hs_press: [
+      { x: 69, y: 148 },
+      { x: 112, y: 198 },
+    ],
+    press_pl: [
+      { x: 120, y: 238 },
+      { x: 104, y: 284 },
+    ],
 
-const DEPENDENCY_BRIDGES: Array<{
-  from: SkillId;
-  to: SkillId;
-  curveX: number;
-  curveY: number;
-  bridgeLabel: string;
-}> = [
-  { from: 'handstand', to: 'hspu', curveX: 112, curveY: 78, bridgeLabel: 'Balance line' },
-  { from: 'handstand', to: 'press_hs', curveX: 180, curveY: 118, bridgeLabel: 'Stack + control' },
-  { from: 'planche', to: 'press_hs', curveX: 112, curveY: 205, bridgeLabel: 'Shoulder lean' },
-  { from: 'planche', to: 'hspu', curveX: 50, curveY: 182, bridgeLabel: 'Pressing torque' },
-  { from: 'front_lever', to: 'muscle_up', curveX: 310, curveY: 182, bridgeLabel: 'High pull' },
-  { from: 'back_lever', to: 'muscle_up', curveX: 244, curveY: 268, bridgeLabel: 'Extension' },
-  { from: 'back_lever', to: 'planche', curveX: 118, curveY: 268, bridgeLabel: 'Tendon base' },
-  { from: 'handstand', to: 'front_lever', curveX: 248, curveY: 78, bridgeLabel: 'Core tension' },
-];
+    // Pull lane
+    bpl_mu: [
+      { x: 306, y: 65 },
+      { x: 306, y: 109 },
+    ],
+    bpl_bl: [
+      { x: 276, y: 65 },
+      { x: 232, y: 112 },
+      { x: 232, y: 193 },
+    ],
+    bpl_fl: [
+      { x: 292, y: 65 },
+      { x: 270, y: 98 },
+      { x: 270, y: 268 },
+      { x: 270, y: 283 },
+    ],
+    bc_bl: [
+      { x: 196, y: 65 },
+      { x: 196, y: 146 },
+      { x: 217, y: 197 },
+    ],
+    bc_fl: [
+      { x: 188, y: 65 },
+      { x: 188, y: 272 },
+      { x: 240, y: 302 },
+    ],
+    bl_fl: [
+      { x: 240, y: 238 },
+      { x: 256, y: 284 },
+    ],
 
-const STATIC_STARS: Array<{ x: number; y: number; r: number; o: number }> = [
-  { x: 24, y: 34, r: 0.9, o: 0.45 },
-  { x: 58, y: 20, r: 1.1, o: 0.35 },
-  { x: 118, y: 26, r: 0.8, o: 0.5 },
-  { x: 238, y: 22, r: 1.0, o: 0.4 },
-  { x: 312, y: 40, r: 1.2, o: 0.38 },
-  { x: 338, y: 92, r: 0.8, o: 0.4 },
-  { x: 34, y: 170, r: 0.9, o: 0.32 },
-  { x: 138, y: 214, r: 0.8, o: 0.35 },
-  { x: 226, y: 206, r: 1.0, o: 0.42 },
-  { x: 336, y: 208, r: 0.9, o: 0.34 },
-  { x: 46, y: 288, r: 1.0, o: 0.4 },
-  { x: 122, y: 294, r: 0.8, o: 0.32 },
-  { x: 256, y: 296, r: 0.9, o: 0.44 },
-  { x: 328, y: 284, r: 1.1, o: 0.36 },
-];
+    // Cross-lane focused links
+    bl_pl_cross: [
+      { x: 213, y: 230 },
+      { x: 180, y: 260 },
+      { x: 119, y: 296 },
+    ],
+    mu_bp_cross: [
+      { x: 306, y: 109 },
+      { x: 306, y: 22 },
+      { x: 68, y: 22 },
+      { x: 68, y: 35 },
+    ],
+  },
+  edgeLabelPos: {
+    bl_pl_cross: { x: 180, y: 260 },
+    mu_bp_cross: { x: 180, y: 22 },
+  },
+};
+
+const PUSH_LAYOUT: LayoutConfig = {
+  viewWidth: 360,
+  viewHeight: 332,
+  baseWidth: 112,
+  baseHeight: 32,
+  nodeRadius: 24,
+  orbitRadius: 31,
+  baseCoords: {
+    base_push: { x: 104, y: 40 },
+    base_core: { x: 256, y: 40 },
+  },
+  skillCoords: {
+    handstand: { x: 104, y: 118 },
+    hspu: { x: 74, y: 214 },
+    press_hs: { x: 248, y: 204 },
+    planche: { x: 178, y: 288 },
+  },
+  edgeRoutes: {
+    bp_hs: [
+      { x: 104, y: 56 },
+      { x: 104, y: 92 },
+    ],
+    bp_press: [
+      { x: 132, y: 56 },
+      { x: 220, y: 120 },
+      { x: 236, y: 181 },
+    ],
+    bp_pl: [
+      { x: 74, y: 56 },
+      { x: 26, y: 104 },
+      { x: 26, y: 258 },
+      { x: 152, y: 286 },
+    ],
+    bc_press: [
+      { x: 268, y: 56 },
+      { x: 268, y: 178 },
+    ],
+    bc_pl: [
+      { x: 288, y: 56 },
+      { x: 328, y: 104 },
+      { x: 328, y: 256 },
+      { x: 204, y: 286 },
+    ],
+    hs_hspu: [
+      { x: 94, y: 142 },
+      { x: 80, y: 188 },
+    ],
+    hs_press: [
+      { x: 125, y: 132 },
+      { x: 226, y: 192 },
+    ],
+    press_pl: [
+      { x: 230, y: 222 },
+      { x: 196, y: 268 },
+    ],
+  },
+  edgeLabelPos: {
+    bp_hs: { x: 104, y: 76 },
+    hs_hspu: { x: 88, y: 166 },
+    hs_press: { x: 180, y: 156 },
+    bc_press: { x: 268, y: 122 },
+    press_pl: { x: 248, y: 254 },
+    bp_pl: { x: 76, y: 274 },
+  },
+};
+
+const PULL_LAYOUT: LayoutConfig = {
+  viewWidth: 360,
+  viewHeight: 332,
+  baseWidth: 112,
+  baseHeight: 32,
+  nodeRadius: 24,
+  orbitRadius: 31,
+  baseCoords: {
+    base_core: { x: 104, y: 40 },
+    base_pull: { x: 256, y: 40 },
+  },
+  skillCoords: {
+    muscle_up: { x: 270, y: 120 },
+    back_lever: { x: 118, y: 204 },
+    front_lever: { x: 228, y: 286 },
+  },
+  edgeRoutes: {
+    bpl_mu: [
+      { x: 270, y: 56 },
+      { x: 270, y: 94 },
+    ],
+    bpl_bl: [
+      { x: 226, y: 56 },
+      { x: 138, y: 134 },
+      { x: 126, y: 179 },
+    ],
+    bpl_fl: [
+      { x: 244, y: 56 },
+      { x: 214, y: 112 },
+      { x: 214, y: 226 },
+      { x: 224, y: 260 },
+    ],
+    bc_bl: [
+      { x: 96, y: 56 },
+      { x: 96, y: 178 },
+    ],
+    bc_fl: [
+      { x: 74, y: 56 },
+      { x: 40, y: 106 },
+      { x: 40, y: 256 },
+      { x: 202, y: 286 },
+    ],
+    bl_fl: [
+      { x: 138, y: 220 },
+      { x: 208, y: 272 },
+    ],
+  },
+  edgeLabelPos: {
+    bpl_mu: { x: 270, y: 76 },
+    bc_bl: { x: 96, y: 124 },
+    bpl_bl: { x: 162, y: 102 },
+    bpl_fl: { x: 244, y: 196 },
+    bc_fl: { x: 98, y: 274 },
+    bl_fl: { x: 158, y: 254 },
+  },
+};
+
+function pointsToSvgPath(points: Point[]): string {
+  if (points.length === 0) return '';
+  return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+}
+
+function getPolylineMidpoint(points: Point[]): { x: number; y: number; angleDeg: number } | null {
+  if (points.length < 2) return null;
+  let total = 0;
+  const segLens: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    segLens.push(len);
+    total += len;
+  }
+  if (total < 1) return null;
+  const half = total / 2;
+  let walked = 0;
+  for (let i = 0; i < segLens.length; i++) {
+    const len = segLens[i];
+    if (walked + len >= half) {
+      const t = len > 0 ? (half - walked) / len : 0;
+      const a = points[i];
+      const b = points[i + 1];
+      return {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        angleDeg: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI,
+      };
+    }
+    walked += len;
+  }
+  return null;
+}
+
+function getUpstreamChain(skillId: SkillId): {
+  nodes: Set<NodeId>;
+  edges: Set<string>;
+} {
+  const nodes = new Set<NodeId>([skillId]);
+  const edges = new Set<string>();
+  const queue: NodeId[] = [skillId];
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur in UPSTREAM_PREREQS) {
+      const parents = UPSTREAM_PREREQS[cur as SkillId];
+      for (const parent of parents) {
+        for (const e of HIERARCHY_EDGES) {
+          if (e.from === parent && e.to === cur && e.kind === 'prereq') {
+            edges.add(e.id);
+          }
+        }
+        if (!nodes.has(parent)) {
+          nodes.add(parent);
+          if (parent in UPSTREAM_PREREQS) {
+            queue.push(parent);
+          }
+        }
+      }
+    }
+  }
+
+  // Also subtly highlight direct carryover edge feeding the selected skill
+  for (const e of HIERARCHY_EDGES) {
+    if (e.kind === 'carryover' && e.to === skillId) {
+      edges.add(e.id);
+      nodes.add(e.from);
+    }
+  }
+
+  return { nodes, edges };
+}
 
 export function ConstellationSkillMap({
   profile,
   selectedSkillId,
   onSelectSkill,
 }: ConstellationSkillMapProps) {
-  const [zoomToBranch, setZoomToBranch] = useState(false);
+  const [laneFilter, setLaneFilter] = useState<LaneFilter>('all');
 
-  const selectedNode = NODE_BY_ID[selectedSkillId];
+  const layout =
+    laneFilter === 'push' ? PUSH_LAYOUT : laneFilter === 'pull' ? PULL_LAYOUT : ALL_LAYOUT;
 
-  const connectedSkillIds = useMemo(() => {
-    const set = new Set<SkillId>([selectedSkillId]);
-    for (const edge of DEPENDENCY_BRIDGES) {
-      if (edge.from === selectedSkillId) set.add(edge.to);
-      if (edge.to === selectedSkillId) set.add(edge.from);
-    }
-    return set;
-  }, [selectedSkillId]);
+  const { nodes: activeNodes, edges: activeEdges } = useMemo(
+    () => getUpstreamChain(selectedSkillId),
+    [selectedSkillId]
+  );
 
-  // Smooth zoom transform focusing on the selected node without clipping neighbors
-  const svgTransform = useMemo(() => {
-    if (!zoomToBranch) return 'translate(0px, 0px) scale(1)';
-    const scale = 1.22;
-    const tx = Math.max(-44, Math.min(44, (180 - selectedNode.x) * 0.34));
-    const ty = Math.max(-36, Math.min(36, (160 - selectedNode.y) * 0.32));
-    return `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${scale})`;
-  }, [zoomToBranch, selectedNode.x, selectedNode.y]);
+  const visibleEdges = useMemo(() => {
+    return HIERARCHY_EDGES.filter((edge) => {
+      if (!layout.edgeRoutes[edge.id]) return false;
+      if (edge.focusOnly) {
+        return laneFilter === 'all' && (edge.from === selectedSkillId || edge.to === selectedSkillId);
+      }
+      return true;
+    });
+  }, [layout, laneFilter, selectedSkillId]);
 
-  const activeSkillsCount = SKILL_LADDER_ORDER.filter(
+  const masteredCount = SKILL_LADDER_ORDER.filter(
     (s) => (profile.evaluations[s]?.currentRung ?? 0) >= 7
   ).length;
+
+  const handleSetLane = (next: LaneFilter) => {
+    tickHaptic(12);
+    setLaneFilter(next);
+    if (next === 'push' && SKILL_NODE_META[selectedSkillId].lane !== 'push') {
+      const target: SkillId =
+        SKILL_NODE_META[profile.primaryGoal].lane === 'push' ? profile.primaryGoal : 'hspu';
+      onSelectSkill(target);
+    } else if (next === 'pull' && SKILL_NODE_META[selectedSkillId].lane !== 'pull') {
+      const target: SkillId =
+        SKILL_NODE_META[profile.primaryGoal].lane === 'pull' ? profile.primaryGoal : 'front_lever';
+      onSelectSkill(target);
+    }
+  };
+
+  const selectedPoint = layout.skillCoords[selectedSkillId];
 
   return (
     <section
       className="matte-panel overflow-hidden rounded-3xl p-3.5"
-      aria-label="Skill constellation map"
+      aria-label="Skill progression hierarchy"
     >
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-          Skill Constellation
+          Skill Tree
         </span>
         <span className="shrink-0 font-mono text-xs font-semibold text-ink-dim tabular-nums">
-          {activeSkillsCount}/7 Mastered
+          {masteredCount}/7 Mastered
         </span>
       </div>
 
-      {/* Quick Focus & Zoom Pills (all 8 visible in a crisp 4×2 grid) */}
-      <div className="mb-2.5 grid grid-cols-4 gap-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            tickHaptic(12);
-            setZoomToBranch(false);
-          }}
-          aria-pressed={!zoomToBranch}
-          className={`flex min-h-[44px] items-center justify-center rounded-xl border px-1.5 text-xs font-bold transition active:scale-[0.97] ${
-            !zoomToBranch
-              ? 'border-border-dim bg-surface-raised text-ink'
-              : 'border-border-dim bg-canvas/70 text-ink-muted hover:text-ink'
-          }`}
-        >
-          All
-        </button>
-        {STAR_NODES.map((node) => {
-          const isSelected = node.skillId === selectedSkillId;
-          const isPrimary = profile.primaryGoal === node.skillId;
+      {/* All | Push | Pull Filter Pills */}
+      <div
+        role="tablist"
+        aria-label="Filter skill tree by lane"
+        className="mb-2.5 grid grid-cols-3 rounded-xl bg-canvas p-1 ring-1 ring-white/[0.06]"
+      >
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'push', label: 'Push' },
+            { id: 'pull', label: 'Pull' },
+          ] as Array<{ id: LaneFilter; label: string }>
+        ).map((tab) => {
+          const active = laneFilter === tab.id;
           return (
             <button
-              key={node.skillId}
+              key={tab.id}
               type="button"
-              onClick={() => {
-                tickHaptic(12);
-                onSelectSkill(node.skillId);
-                setZoomToBranch(true);
-              }}
-              aria-pressed={isSelected && zoomToBranch}
-              className={`flex min-h-[44px] items-center justify-center gap-1 whitespace-nowrap rounded-xl border px-1 text-xs font-bold transition active:scale-[0.97] ${
-                isSelected
-                  ? 'border-sa/60 bg-sa/15 text-ink'
-                  : 'border-border-dim bg-canvas/70 text-ink-muted hover:text-ink'
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleSetLane(tab.id)}
+              className={`min-h-[44px] rounded-lg text-xs font-bold transition active:scale-[0.97] ${
+                active
+                  ? 'bg-surface-raised text-ink ring-1 ring-white/10'
+                  : 'text-ink-dim hover:text-ink-muted'
               }`}
             >
-              <span>{node.shortLabel}</span>
-              {isPrimary && (
-                <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-sa" />
-              )}
+              {tab.label}
             </button>
           );
         })}
       </div>
 
-      {/* Cosmic OLED SVG Map */}
-      <div className="relative overflow-hidden rounded-2xl border border-border-dim/90 bg-[#06080C]">
+      {/* Matte OLED Top-Down Hierarchy SVG */}
+      <div className="overflow-hidden rounded-2xl border border-white/[0.06] bg-[#06080C]">
         <svg
-          viewBox="0 0 360 320"
+          viewBox={`0 0 ${layout.viewWidth} ${layout.viewHeight}`}
           className="block h-auto w-full select-none"
           role="img"
-          aria-label="Unified constellation dependency map of all 7 calisthenics skills"
+          aria-label={
+            laneFilter === 'all'
+              ? 'Top-down calisthenics skill tree separating Push and Pull lanes'
+              : `Expanded ${laneFilter} skill progression tree`
+          }
         >
-          <g
-            style={{
-              transformOrigin: '180px 160px',
-              transform: svgTransform,
-              transition: 'transform 380ms cubic-bezier(0.22, 1, 0.36, 1)',
-            }}
-          >
           <defs>
-            <radialGradient id="csm-nebula-active" cx="50%" cy="50%" r="50%">
+            <radialGradient id="csm-focus-halo" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
               <stop offset="100%" stopColor="#38BDF8" stopOpacity="0" />
             </radialGradient>
-            <radialGradient id="csm-nebula-bg" cx="50%" cy="46%" r="58%">
-              <stop offset="0%" stopColor="#1E293B" stopOpacity="0.18" />
-              <stop offset="100%" stopColor="#06080C" stopOpacity="0" />
-            </radialGradient>
             <filter id="csm-glow" x="-60%" y="-60%" width="220%" height="220%">
-              <feGaussianBlur stdDeviation="3.2" result="blur" />
+              <feGaussianBlur stdDeviation="2.8" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -250,120 +555,246 @@ export function ConstellationSkillMap({
             </filter>
           </defs>
 
-          <rect x="0" y="0" width="360" height="320" fill="url(#csm-nebula-bg)" />
-
-          {/* Subtle static starfield */}
-          <g aria-hidden="true">
-            {STATIC_STARS.map((st, idx) => (
-              <circle
-                key={`st-${idx}`}
-                cx={st.x}
-                cy={st.y}
-                r={st.r}
-                fill="#94A3B8"
-                opacity={st.o * 0.6}
+          {/* Subtle Push / Pull Split Eyebrows & Divider in All View */}
+          {laneFilter === 'all' && (
+            <g aria-hidden="true">
+              <text
+                x="68"
+                y="14"
+                textAnchor="middle"
+                fill="#64748B"
+                fontSize="8.5"
+                fontWeight="800"
+                letterSpacing="1.6"
+              >
+                PUSH
+              </text>
+              <text
+                x="292"
+                y="14"
+                textAnchor="middle"
+                fill="#64748B"
+                fontSize="8.5"
+                fontWeight="800"
+                letterSpacing="1.6"
+              >
+                PULL
+              </text>
+              <line
+                x1="180"
+                y1="74"
+                x2="180"
+                y2="348"
+                stroke="#1E2530"
+                strokeWidth="1"
+                strokeDasharray="3 5"
               />
-            ))}
-          </g>
+            </g>
+          )}
 
-          {/* Subtle ambient halo ONLY on the selected node */}
-          <circle
-            cx={selectedNode.x}
-            cy={selectedNode.y}
-            r="56"
-            fill="url(#csm-nebula-active)"
-            aria-hidden="true"
-          />
+          {/* Soft glow halo strictly behind the selected skill node */}
+          {selectedPoint && (
+            <circle
+              cx={selectedPoint.x}
+              cy={selectedPoint.y}
+              r={laneFilter === 'all' ? 48 : 56}
+              fill="url(#csm-focus-halo)"
+              aria-hidden="true"
+            />
+          )}
 
-          {/* Dependency Bridges — only bridges connected to selected skill glow */}
+          {/* Straight / Geometric Prerequisite Edges with Midpoint Arrowheads */}
           <g aria-hidden="true">
-            {DEPENDENCY_BRIDGES.map((edge) => {
-              const a = NODE_BY_ID[edge.from];
-              const b = NODE_BY_ID[edge.to];
-              const isHighlighted =
-                edge.from === selectedSkillId || edge.to === selectedSkillId;
-              const fromRung = profile.evaluations[edge.from]?.currentRung ?? 0;
-              const bridgeActive = fromRung >= 2;
-              const strokeColor = isHighlighted ? '#38BDF8' : '#334155';
+            {visibleEdges.map((edge) => {
+              const pts = layout.edgeRoutes[edge.id];
+              const isHighlighted = activeEdges.has(edge.id) || Boolean(edge.focusOnly);
+              const strokeColor = edge.focusOnly
+                ? '#7DD3FC'
+                : activeEdges.has(edge.id)
+                  ? '#38BDF8'
+                  : '#334155';
+              const mid = getPolylineMidpoint(pts);
+
               return (
-                <path
-                  key={`${edge.from}-${edge.to}`}
-                  d={`M ${a.x} ${a.y} Q ${edge.curveX} ${edge.curveY} ${b.x} ${b.y}`}
-                  fill="none"
-                  stroke={strokeColor}
-                  strokeWidth={isHighlighted ? 2 : 1}
-                  strokeDasharray={bridgeActive ? undefined : '3.5 3.5'}
-                  opacity={isHighlighted ? 0.9 : 0.28}
-                />
+                <g key={edge.id}>
+                  <path
+                    d={pointsToSvgPath(pts)}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeWidth={edge.focusOnly ? 1.4 : isHighlighted ? 2 : 1.15}
+                    strokeDasharray={
+                      edge.kind === 'cross'
+                        ? '2.5 3.5'
+                        : edge.kind === 'carryover'
+                          ? '4 3.5'
+                          : undefined
+                    }
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    opacity={edge.focusOnly ? 0.78 : isHighlighted ? 0.92 : 0.45}
+                  />
+                  {mid && edge.kind !== 'cross' && (
+                    <polygon
+                      points="-3.4,-2.6 4,0 -3.4,2.6"
+                      fill={strokeColor}
+                      opacity={isHighlighted ? 0.95 : 0.55}
+                      transform={`translate(${mid.x.toFixed(1)}, ${mid.y.toFixed(1)}) rotate(${mid.angleDeg.toFixed(1)})`}
+                    />
+                  )}
+                </g>
               );
             })}
           </g>
 
-          {/* Mini orbiting rung stars + Main Skill Nodes */}
-          {STAR_NODES.map((node) => {
-            const ev = profile.evaluations[node.skillId];
+          {/* Edge Label Pills rendered on top of all edges so no line ever paints across a pill */}
+          <g aria-hidden="true">
+            {visibleEdges.map((edge) => {
+              const labelPt = layout.edgeLabelPos?.[edge.id];
+              if (!labelPt || !edge.label || (laneFilter === 'all' && !edge.focusOnly)) {
+                return null;
+              }
+              const isHighlighted = activeEdges.has(edge.id) || Boolean(edge.focusOnly);
+              return (
+                <g key={`${edge.id}-lbl`}>
+                  <rect
+                    x={labelPt.x - edge.label.length * 2.6 - 5}
+                    y={labelPt.y - 6.5}
+                    width={edge.label.length * 5.2 + 10}
+                    height="13"
+                    rx="6.5"
+                    fill="#06080C"
+                    stroke={edge.focusOnly ? '#38BDF8' : '#1E2530'}
+                    strokeOpacity={edge.focusOnly ? 0.45 : 1}
+                    strokeWidth="0.8"
+                  />
+                  <text
+                    x={labelPt.x}
+                    y={labelPt.y + 2.6}
+                    textAnchor="middle"
+                    fill={isHighlighted || edge.focusOnly ? '#CBD5E1' : '#7C8B9E'}
+                    fontSize="7"
+                    fontWeight="700"
+                    fontFamily="system-ui, sans-serif"
+                  >
+                    {edge.label}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Non-Clickable Foundation Root Anchors (Push Base · Core / Hollow · Pull Base) */}
+          <g aria-hidden="true">
+            {(Object.keys(layout.baseCoords) as BaseNodeId[]).map((baseId) => {
+              const pt = layout.baseCoords[baseId]!;
+              const def = BASE_NODES[baseId];
+              const isActive = activeNodes.has(baseId);
+              const w = layout.baseWidth;
+              const h = layout.baseHeight;
+              return (
+                <g key={baseId} opacity={isActive ? 1 : 0.65}>
+                  <rect
+                    x={pt.x - w / 2}
+                    y={pt.y - h / 2}
+                    width={w}
+                    height={h}
+                    rx="8"
+                    fill="#0D1117"
+                    stroke={isActive ? '#38BDF8' : '#263041'}
+                    strokeWidth={isActive ? 1.2 : 1}
+                  />
+                  <text
+                    x={pt.x}
+                    y={pt.y - 2}
+                    textAnchor="middle"
+                    fill={isActive ? '#F1F5F9' : '#94A3B8'}
+                    fontSize={laneFilter === 'all' ? '8.5' : '9.5'}
+                    fontWeight="700"
+                    fontFamily="system-ui, sans-serif"
+                  >
+                    {def.label}
+                  </text>
+                  <text
+                    x={pt.x}
+                    y={pt.y + 8.5}
+                    textAnchor="middle"
+                    fill="#64748B"
+                    fontSize={laneFilter === 'all' ? '6.6' : '7.4'}
+                    fontWeight="600"
+                    fontFamily="system-ui, sans-serif"
+                  >
+                    {def.subLabel}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+
+          {/* Clickable Skill Nodes with Orbital Rung Dots (Zero Tier Tags) */}
+          {(Object.keys(layout.skillCoords) as SkillId[]).map((skillId) => {
+            const pt = layout.skillCoords[skillId]!;
+            const meta = SKILL_NODE_META[skillId];
+            const ev = profile.evaluations[skillId];
             const currentRung = ev?.currentRung ?? 0;
-            const totalRungs = SKILL_LADDERS[node.skillId]?.rungs.length ?? 8;
-            const isSelected = node.skillId === selectedSkillId;
-            const isConnected = connectedSkillIds.has(node.skillId);
-            const isPrimary = profile.primaryGoal === node.skillId;
+            const totalRungs = SKILL_LADDERS[skillId]?.rungs.length ?? 8;
+            const isSelected = skillId === selectedSkillId;
+            const isUpstream = activeNodes.has(skillId);
+            const isPrimary = profile.primaryGoal === skillId;
             const isMastered = currentRung >= totalRungs - 1;
             const pct = Math.min(1, Math.max(0, currentRung / (totalRungs - 1)));
-            const ringRadius = 23;
-            const circumference = 2 * Math.PI * ringRadius;
+            const r = layout.nodeRadius;
+            const circumference = 2 * Math.PI * r;
             const strokeColor = isMastered
               ? '#22C55E'
-              : isSelected
+              : isSelected || isUpstream
                 ? '#38BDF8'
-                : isConnected
-                  ? '#64748B'
-                  : '#334155';
+                : '#475569';
 
-            // 8 mini orbital progression dots (mastered = green, active on selected = sky, else matte)
-            const orbitR = 31;
             const orbitDots = Array.from({ length: totalRungs }, (_, idx) => {
               const angle = (-90 + (idx * 360) / totalRungs) * (Math.PI / 180);
               return {
-                cx: node.x + Math.cos(angle) * orbitR,
-                cy: node.y + Math.sin(angle) * orbitR,
+                cx: pt.x + Math.cos(angle) * layout.orbitRadius,
+                cy: pt.y + Math.sin(angle) * layout.orbitRadius,
                 state: idx < currentRung ? 'done' : idx === currentRung ? 'active' : 'locked',
               };
             });
 
             return (
               <g
-                key={node.skillId}
+                key={skillId}
                 role="button"
                 tabIndex={0}
-                aria-label={`${node.label}, Step ${currentRung + 1} of ${totalRungs}${isPrimary ? ', Primary Goal' : ''}`}
+                aria-label={`${meta.label}, Step ${currentRung + 1} of ${totalRungs}${
+                  isPrimary ? ', Primary Goal' : ''
+                }`}
                 onClick={() => {
                   tickHaptic(12);
-                  onSelectSkill(node.skillId);
+                  onSelectSkill(skillId);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     tickHaptic(12);
-                    onSelectSkill(node.skillId);
+                    onSelectSkill(skillId);
                   }
                 }}
                 className="cursor-pointer outline-none"
-                opacity={isSelected ? 1 : isConnected ? 0.85 : 0.45}
+                opacity={isSelected ? 1 : isUpstream ? 0.92 : 0.56}
               >
-                {/* Orbital rung dots */}
+                {/* Orbital progression dots */}
                 {orbitDots.map((dot, idx) => (
                   <circle
-                    key={`${node.skillId}-o${idx}`}
+                    key={`${skillId}-o${idx}`}
                     cx={dot.cx}
                     cy={dot.cy}
-                    r={dot.state === 'active' && isSelected ? 2.5 : 1.5}
+                    r={dot.state === 'active' && isSelected ? 2.4 : 1.4}
                     fill={
                       dot.state === 'done'
                         ? isSelected
                           ? '#22C55E'
                           : '#334155'
                         : dot.state === 'active'
-                          ? isSelected
+                          ? isSelected || isUpstream
                             ? '#38BDF8'
                             : '#475569'
                           : '#1E2530'
@@ -371,60 +802,68 @@ export function ConstellationSkillMap({
                   />
                 ))}
 
-                {/* Progress ring background */}
+                {/* Circle backing */}
                 <circle
-                  cx={node.x}
-                  cy={node.y}
-                  r={ringRadius}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={r}
                   fill="#0D121B"
                   stroke="#1A222E"
-                  strokeWidth="2.2"
+                  strokeWidth="2"
                 />
-                {/* Progress arc — glow ONLY on the selected node */}
+                {/* Progress arc (glow strictly on selected node) */}
                 <circle
-                  cx={node.x}
-                  cy={node.y}
-                  r={ringRadius}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={r}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isSelected ? '2.6' : '2'}
+                  strokeWidth={isSelected ? '2.6' : isUpstream ? '2.2' : '1.8'}
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   strokeDashoffset={circumference * (1 - Math.max(0.08, pct))}
-                  transform={`rotate(-90 ${node.x} ${node.y})`}
+                  transform={`rotate(-90 ${pt.x} ${pt.y})`}
                   filter={isSelected ? 'url(#csm-glow)' : undefined}
                 />
 
-                {/* Core label inside star */}
+                {/* Label inside star */}
                 <text
-                  x={node.x}
-                  y={node.y - 1}
+                  x={pt.x}
+                  y={pt.y - 1}
                   textAnchor="middle"
                   fill={isSelected ? '#F1F5F9' : '#CBD5E1'}
-                  fontSize={node.shortLabel.length > 5 ? '7.3' : '9.5'}
+                  fontSize={
+                    meta.shortLabel.length > 5
+                      ? laneFilter === 'all'
+                        ? '7.2'
+                        : '8.4'
+                      : laneFilter === 'all'
+                        ? '9'
+                        : '10.5'
+                  }
                   fontWeight="800"
                   fontFamily="system-ui, sans-serif"
                 >
-                  {node.shortLabel}
+                  {meta.shortLabel}
                 </text>
                 <text
-                  x={node.x}
-                  y={node.y + 10.5}
+                  x={pt.x}
+                  y={pt.y + 10}
                   textAnchor="middle"
                   fill={isMastered ? '#22C55E' : isSelected ? '#38BDF8' : '#7C8B9E'}
-                  fontSize="7.5"
+                  fontSize="7.4"
                   fontWeight="700"
                   fontFamily="ui-monospace, monospace"
                 >
                   {currentRung + 1}/{totalRungs}
                 </text>
 
-                {/* Primary star tag with opaque pill backing */}
+                {/* Primary goal tag */}
                 {isPrimary && (
                   <g aria-hidden="true">
                     <rect
-                      x={node.x - 19}
-                      y={node.y + 34}
+                      x={pt.x - 19}
+                      y={pt.y + layout.orbitRadius + 3}
                       width="38"
                       height="11.5"
                       rx="5.75"
@@ -434,11 +873,11 @@ export function ConstellationSkillMap({
                       strokeWidth="0.9"
                     />
                     <text
-                      x={node.x}
-                      y={node.y + 42}
+                      x={pt.x}
+                      y={pt.y + layout.orbitRadius + 11}
                       textAnchor="middle"
                       fill={isSelected ? '#38BDF8' : '#94A3B8'}
-                      fontSize="6.6"
+                      fontSize="6.4"
                       fontWeight="800"
                       letterSpacing="0.8"
                     >
@@ -449,7 +888,6 @@ export function ConstellationSkillMap({
               </g>
             );
           })}
-          </g>
         </svg>
       </div>
 
@@ -461,7 +899,7 @@ export function ConstellationSkillMap({
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-sa" />
-          Active
+          Active Path
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-full bg-border-dim ring-1 ring-ink-dim/40" />

@@ -373,62 +373,6 @@ export function SkillMapView({
         onSelectSkill={(skillId) => setFocusedSkillId(skillId)}
       />
 
-      {/* Skill Switcher Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        {SKILL_LADDER_ORDER.map((skillId) => {
-          const ladder = SKILL_LADDERS[skillId];
-          const ev = profile.evaluations[skillId];
-          const curRung = ev?.currentRung ?? 0;
-          const readiness = evaluateReadiness(
-            skillId,
-            curRung,
-            ev?.maxHoldSec,
-            ev?.maxReps,
-            profile.benchmarks
-          );
-          const active = skillId === focusedSkillId;
-          const dotColor =
-            ladder.domain === 'sa'
-              ? 'bg-sa'
-              : ladder.domain === 'ba'
-                ? 'bg-ba'
-                : 'bg-gtg';
-
-          return (
-            <button
-              key={skillId}
-              type="button"
-              onClick={() => {
-                tickHaptic(12);
-                setFocusedSkillId(skillId);
-              }}
-              aria-pressed={active}
-              className={`flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition active:scale-[0.97] ${
-                active
-                  ? ladder.domain === 'sa'
-                    ? 'border-sa bg-sa/16 text-sa'
-                    : ladder.domain === 'ba'
-                      ? 'border-ba bg-ba/16 text-ba'
-                      : 'border-gtg bg-gtg/16 text-gtg'
-                  : 'border-border-dim bg-surface text-ink-muted hover:text-ink'
-              }`}
-            >
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dotColor}`} />
-              <span>{ladder.shortName}</span>
-              <span className="font-mono text-xs opacity-85 tabular-nums">
-                R{curRung}
-              </span>
-              {readiness.readyToGraduate && (
-                <span
-                  aria-label="Ready to level up"
-                  className="h-2 w-2 rounded-full bg-done"
-                />
-              )}
-            </button>
-          );
-        })}
-      </div>
-
       {/* 1. Interactive "I'm Stuck Here" Plateau Solver */}
       {focusedPrimaryId && bottleneckOptions.length > 0 && (
         <section className="matte-panel space-y-2.5 rounded-2xl p-3.5">
