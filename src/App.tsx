@@ -1593,22 +1593,6 @@ export function App() {
     });
   }, []);
 
-  const handleStepDownMicroStepForSkill = useCallback(
-    (skillId: SkillId, rung: number) => {
-      const key = formatMicroStepKey(skillId, rung);
-      setState((prev) => {
-        const cur = prev.microStepIndex?.[key] ?? 0;
-        const next = Math.max(0, cur - 1);
-        return {
-          ...prev,
-          microStepIndex: { ...(prev.microStepIndex ?? {}), [key]: next },
-        };
-      });
-      showToast('Stepped down 1 micro-step');
-    },
-    [showToast]
-  );
-
   const handleCycleBandLevel = useCallback(
     (skillId: SkillId) => {
       const order: BandLevel[] = ['heavy', 'medium', 'light', 'none'];
@@ -1941,7 +1925,6 @@ export function App() {
               onRepeatWeek={handleRepeatWeek}
               onDismissRepeatWeekPrompt={handleDismissRepeatWeekPrompt}
               onCycleBandLevel={handleCycleBandLevel}
-              onStepDownMicroStepForSkill={handleStepDownMicroStepForSkill}
               onTrainAnyway={
                 state.currentWeek === activeTrainingWeek ? handleTrainAnyway : undefined
               }
@@ -2118,6 +2101,11 @@ export function App() {
           onAdvanceMicroStep={
             modalSkillId && modalRung !== undefined
               ? () => handleAdvanceMicroStep(modalSkillId, modalRung)
+              : undefined
+          }
+          onStepDownMicroStep={
+            modalSkillId && modalRung !== undefined
+              ? () => handleStepDownMicroStep(modalSkillId, modalRung)
               : undefined
           }
           onGraduateSkill={handleGraduateSkill}

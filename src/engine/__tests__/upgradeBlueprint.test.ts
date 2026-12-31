@@ -328,5 +328,34 @@ describe('upgrade blueprint engines (sessionCoach, skip-day, readiness, constell
     expect(constellation).toContain('csm-node');
     expect(constellation).toContain('group-focus-visible:opacity-95');
   });
-});
 
+  it('moves micro-step +/- controls into ExerciseModal with full step list while keeping TodayView card concise', async () => {
+    const { getActiveMicroStep } = await import('../bottleneckEngine');
+    const { SKILL_LADDERS } = await import('../../data/skillLadders');
+    const state = createDefaultState();
+    const hspuRung = SKILL_LADDERS.hspu.rungs.find(
+      (r) => r.rung === (state.profile.evaluations.hspu?.currentRung ?? 0)
+    );
+    const info = getActiveMicroStep(
+      state,
+      'hspu',
+      state.profile.evaluations.hspu?.currentRung ?? 0
+    );
+    expect(info.steps.length).toBeGreaterThan(0);
+    expect(info.steps).toEqual(hspuRung?.microSteps ?? [info.label]);
+    expect(info.total).toBe(info.steps.length);
+
+    const todaySrc = readFileSync(resolve(ROOT_DIR, 'src/views/TodayView.tsx'), 'utf8');
+    expect(todaySrc).not.toContain('Step down difficulty');
+    expect(todaySrc).not.toContain('Step up difficulty');
+    expect(todaySrc).not.toContain('onStepDownMicroStepForSkill');
+    expect(todaySrc).toContain('rx.microStepLabel');
+
+    const modalSrc = readFileSync(resolve(ROOT_DIR, 'src/components/ExerciseModal.tsx'), 'utf8');
+    expect(modalSrc).toContain('onStepDownMicroStep');
+    expect(modalSrc).toContain('onAdvanceMicroStep');
+    expect(modalSrc).toContain('Previous micro-step');
+    expect(modalSrc).toContain('Next micro-step');
+    expect(modalSrc).toContain('aria-label="Micro-step ladder"');
+  });
+});

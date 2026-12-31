@@ -5,15 +5,12 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Minus,
-  Plus,
   RefreshCw,
   RotateCcw,
   Settings2,
 } from 'lucide-react';
 import type { DiagramAccent } from '../components/ExerciseDiagram';
 import { getExerciseById } from '../data/exerciseDb';
-import { SKILL_LADDERS } from '../data/skillLadders';
 import { getEffectiveGtgTarget } from '../engine/analytics';
 import { getCoachCheckInSuggestion } from '../engine/bottleneckEngine';
 import { detectBicepsTendonClash } from '../engine/sessionCoach';
@@ -77,7 +74,6 @@ export interface TodayViewProps {
   onRepeatWeek?: () => void;
   onDismissRepeatWeekPrompt?: () => void;
   onCycleBandLevel?: (skillId: SkillId) => void;
-  onStepDownMicroStepForSkill?: (skillId: SkillId, rung: number) => void;
   onTrainAnyway?: (slotType: 'sa_a' | 'ba_a' | 'football_a' | 'football_b') => void;
   onClearTempDayOverride?: () => void;
   onToggleSet: (prescription: ExercisePrescription, setIndex: number) => void;
@@ -127,13 +123,6 @@ const BAND_LABEL: Record<BandLevel, string> = {
   light: 'Light',
   none: 'Free',
 };
-
-function shortTag(text: string, maxLen = 48): string {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= maxLen) return clean;
-  const cut = clean.slice(0, maxLen).replace(/[.,;:\s—–-]+[^.,;:\s—–-]*$/, '');
-  return `${cut || clean.slice(0, maxLen)}…`;
-}
 
 function cleanStopRule(text: string): string {
   return text
@@ -192,7 +181,6 @@ export function TodayView({
   onRepeatWeek,
   onDismissRepeatWeekPrompt,
   onCycleBandLevel,
-  onStepDownMicroStepForSkill,
   onTrainAnyway,
   onClearTempDayOverride,
   onToggleSet,
@@ -708,19 +696,7 @@ export function TodayView({
                     slotOverrides?.[`${dayPlan.slotType}_${rx.blockLabel}`]
                 );
 
-                const ladder = rx.skillId ? SKILL_LADDERS[rx.skillId] : undefined;
-                const rungObj =
-                  ladder && rx.rung !== undefined
-                    ? ladder.rungs.find((r) => r.rung === rx.rung)
-                    : undefined;
-                const microSteps = rungObj?.microSteps ?? [];
-                const totalMicroSteps = microSteps.length;
-                const matchedStepIdx = rx.microStepLabel
-                  ? microSteps.findIndex((step) => step === rx.microStepLabel)
-                  : -1;
-                const atFirstStep = matchedStepIdx === 0;
-                const atLastStep =
-                  matchedStepIdx >= 0 && matchedStepIdx >= totalMicroSteps - 1;
+                const stepParts = rx.microStepLabel?.match(/^(Step \d+\/\d+)\s*·\s*(.+)$/);
                 const activeBand = rx.skillId ? activeBandLevels[rx.skillId] : undefined;
                 const showBandBtn = Boolean(
                   rx.skillId &&
@@ -780,63 +756,44 @@ export function TodayView({
                         Stop: <span className="text-ink-muted">{cleanStopRule(rx.stopRule)}</span>
                       </p>
 
-                      {/* Inline step / band dial (only if applicable) */}
-                      {(totalMicroSteps > 0 || showBandBtn) && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          {totalMicroSteps > 0 && rx.skillId && rx.rung !== undefined && (
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {onStepDownMicroStepForSkill && (
-                                <button
-                                  type="button"
-                                  disabled={atFirstStep}
-                                  onClick={() => {
-                                    tickHaptic(12);
-                                    onStepDownMicroStepForSkill(rx.skillId!, rx.rung!);
-                                  }}
-                                  aria-label="Step down difficulty"
-                                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink transition hover:border-white/[0.18] active:scale-[0.94] disabled:opacity-30 disabled:active:scale-100"
-                                >
-                                  <Minus className="h-4 w-4" aria-hidden="true" />
-                                </button>
-                              )}
-                              <span className="static-meta max-w-[156px] truncate px-1 font-mono text-xs font-medium text-ink-muted tabular-nums">
-                                {rx.microStepLabel
-                                  ? shortTag(rx.microStepLabel, 28)
-                                  : `Step 1/${totalMicroSteps}`}
+                      {/* Concise live micro-step readout (adjust inside exercise modal) */}
+                      {rx.microStepLabel && (
+                        <p className="static-meta mt-1 truncate text-xs text-ink-dim">
+                          {stepParts ? (
+                            <>
+                              <span className="font-mono font-medium text-ink-muted tabular-nums">
+                                {stepParts[1]}
                               </span>
-                              <button
-                                type="button"
-                                disabled={atLastStep}
-                                onClick={() => {
-                                  tickHaptic(12);
-                                  onAdvanceMicroStep(rx.skillId!, rx.rung!);
-                                }}
-                                aria-label="Step up difficulty"
-                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sa/35 bg-surface-raised text-sa transition hover:border-sa/55 hover:bg-sa/10 active:scale-[0.94] disabled:opacity-30 disabled:active:scale-100"
-                              >
-                                <Plus className="h-4 w-4" aria-hidden="true" />
-                              </button>
-                            </div>
+                              <span className="mx-1.5" aria-hidden="true">
+                                ·
+                              </span>
+                              <span>{stepParts[2]}</span>
+                            </>
+                          ) : (
+                            <span>{rx.microStepLabel}</span>
                           )}
+                        </p>
+                      )}
 
-                          {showBandBtn && rx.skillId && onCycleBandLevel && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                tickHaptic(12);
-                                onCycleBandLevel(rx.skillId!);
-                              }}
-                              aria-label={`Change band level, currently ${BAND_LABEL[activeBand ?? 'medium']}`}
-                              className="tap-control inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-ink"
-                            >
-                              <RefreshCw
-                                className="h-3.5 w-3.5 shrink-0 text-ink-muted"
-                                strokeWidth={2}
-                                aria-hidden="true"
-                              />
-                              <span>Band: {BAND_LABEL[activeBand ?? 'medium']}</span>
-                            </button>
-                          )}
+                      {/* Inline band toggle (only if applicable) */}
+                      {showBandBtn && rx.skillId && onCycleBandLevel && (
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              tickHaptic(12);
+                              onCycleBandLevel(rx.skillId!);
+                            }}
+                            aria-label={`Change band level, currently ${BAND_LABEL[activeBand ?? 'medium']}`}
+                            className="tap-control inline-flex items-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-ink"
+                          >
+                            <RefreshCw
+                              className="h-3.5 w-3.5 shrink-0 text-ink-muted"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
+                            <span>Band: {BAND_LABEL[activeBand ?? 'medium']}</span>
+                          </button>
                         </div>
                       )}
 

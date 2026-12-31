@@ -4,10 +4,13 @@ import {
   ArrowLeftRight,
   ArrowRight,
   Bookmark,
+  Check,
   ChevronDown,
   ChevronUp,
   ExternalLink,
+  Minus,
   PlayCircle,
+  Plus,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
@@ -23,6 +26,7 @@ import type {
   ExercisePrescription,
   SkillId,
 } from '../types/training';
+import { tickHaptic } from '../utils/haptics';
 import {
   formatPlainEffort,
   formatPlainRest,
@@ -54,6 +58,7 @@ export interface ExerciseMicroStepInfo {
   index: number;
   total: number;
   label: string;
+  steps?: string[];
 }
 
 export interface ExerciseModalProps {
@@ -72,6 +77,7 @@ export interface ExerciseModalProps {
   returnLabel?: string;
   microStepInfo?: ExerciseMicroStepInfo;
   onAdvanceMicroStep?: () => void;
+  onStepDownMicroStep?: () => void;
   onGraduateSkill?: (skillId: SkillId, toRung: number) => void;
 }
 
@@ -176,6 +182,7 @@ export function ExerciseModal({
   returnLabel,
   microStepInfo,
   onAdvanceMicroStep,
+  onStepDownMicroStep,
   onGraduateSkill,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
@@ -269,10 +276,22 @@ export function ExerciseModal({
     microStepInfo && microStepInfo.total > 0
       ? Math.min(microStepInfo.total, Math.max(1, microStepInfo.index + 1))
       : 0;
+  const isFirstMicroStep = Boolean(microStepInfo && microStepInfo.total > 0 && stepNumber <= 1);
   const isFinalMicroStep = Boolean(
     microStepInfo && microStepInfo.total > 0 && stepNumber >= microStepInfo.total
   );
   const activeStepLabel = microStepInfo?.label ?? prescription?.microStepLabel;
+  const microStepsList =
+    microStepInfo?.steps && microStepInfo.steps.length > 0
+      ? microStepInfo.steps
+      : activeStepLabel
+        ? [activeStepLabel]
+        : [];
+  const hasStepperControls = Boolean(
+    microStepInfo &&
+      microStepInfo.total > 1 &&
+      (onStepDownMicroStep || onAdvanceMicroStep)
+  );
 
   const resolvedSkillId = prescription?.skillId ?? exercise.skillId;
   const resolvedRung = prescription?.rung ?? exercise.rung ?? ladderInfo?.rung;
@@ -283,7 +302,9 @@ export function ExerciseModal({
       resolvedRung !== undefined &&
       (!ladderInfo || resolvedRung < ladderInfo.totalRungs)
   );
-  const showGateButton = Boolean(canGraduateNextRung || onAdvanceMicroStep);
+  const showGateButton = Boolean(
+    canGraduateNextRung || (!hasStepperControls && onAdvanceMicroStep && !isFinalMicroStep)
+  );
 
   const primaryMetaParts: string[] = [CATEGORY_LABELS[exercise.category]];
   if (exercise.methodologyTag) {
@@ -463,8 +484,8 @@ export function ExerciseModal({
               </div>
             )}
 
-            {(unlockRuleText || activeStepLabel || showGateButton) && (
-              <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
+            {(unlockRuleText || activeStepLabel || hasStepperControls || showGateButton) && (
+              <div className="space-y-3 border-t border-white/[0.06] pt-3">
                 <div className="cursor-default select-none">
                   <div className="mb-0.5 flex items-center gap-1.5 font-mono text-xs font-bold uppercase tracking-wider text-done">
                     <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={2.3} aria-hidden="true" />
@@ -477,22 +498,125 @@ export function ExerciseModal({
                   )}
                 </div>
 
+                {hasStepperControls && microStepInfo && (
+                  <div className="flex items-center justify-between gap-2">
+                    {onStepDownMicroStep ? (
+                      <button
+                        type="button"
+                        disabled={isFirstMicroStep}
+                        onClick={() => {
+                          tickHaptic(12);
+                          onStepDownMicroStep();
+                        }}
+                        aria-label="Previous micro-step"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink transition hover:border-white/[0.20] active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                      >
+                        <Minus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                    )}
+
+                    <div className="static-meta min-w-0 flex-1 text-center">
+                      <span className="font-mono text-xs font-bold text-sa tabular-nums">
+                        Step {stepNumber} of {microStepInfo.total}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-ink-dim">
+                        Adjust micro-step
+                      </span>
+                    </div>
+
+                    {onAdvanceMicroStep ? (
+                      <button
+                        type="button"
+                        disabled={isFinalMicroStep}
+                        onClick={() => {
+                          tickHaptic(12);
+                          onAdvanceMicroStep();
+                        }}
+                        aria-label="Next micro-step"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sa/40 bg-surface-raised text-sa transition hover:border-sa/60 hover:bg-sa/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                    )}
+                  </div>
+                )}
+
                 {activeStepLabel && (
-                  <p className="cursor-default select-none text-xs leading-snug text-ink-muted">
+                  <p className="static-meta text-[12.5px] leading-snug text-ink-muted">
                     {microStepInfo && microStepInfo.total > 0 ? (
-                      <>
-                        <span className="font-mono font-semibold text-done">
-                          Step {stepNumber}/{microStepInfo.total}
-                        </span>
-                        <span className="mx-1.5 text-ink-dim" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
-                      </>
+                      hasStepperControls ? (
+                        <>
+                          <span className="font-mono font-semibold text-sa">Now:</span>{' '}
+                          <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-mono font-semibold text-sa">
+                            Step {stepNumber}/{microStepInfo.total}
+                          </span>
+                          <span className="mx-1.5 text-ink-dim" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
+                        </>
+                      )
                     ) : (
                       <span className="text-ink">{formatPlainText(activeStepLabel)}</span>
                     )}
                   </p>
+                )}
+
+                {microStepsList.length > 1 && microStepInfo && (
+                  <ol
+                    className="static-meta divide-y divide-white/[0.06] border-t border-white/[0.06]"
+                    aria-label="Micro-step ladder"
+                  >
+                    {microStepsList.map((stepText, idx) => {
+                      const isDone = idx < microStepInfo.index;
+                      const isCurrent = idx === microStepInfo.index;
+                      return (
+                        <li
+                          key={`${idx}-${stepText}`}
+                          aria-current={isCurrent ? 'step' : undefined}
+                          className="flex items-start gap-2.5 py-2"
+                        >
+                          <span className="mt-0.5 flex h-4 w-5 shrink-0 items-center justify-center">
+                            {isDone ? (
+                              <Check
+                                className="h-3.5 w-3.5 text-done"
+                                strokeWidth={2.6}
+                                aria-hidden="true"
+                              />
+                            ) : isCurrent ? (
+                              <span
+                                className="h-2 w-2 rounded-full bg-sa shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <span className="font-mono text-xs text-ink-dim tabular-nums">
+                                {idx + 1}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`min-w-0 flex-1 text-xs leading-snug ${
+                              isCurrent
+                                ? 'font-semibold text-ink'
+                                : isDone
+                                  ? 'text-ink-dim'
+                                  : 'text-ink-muted'
+                            }`}
+                          >
+                            {formatPlainText(stepText)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 )}
 
                 {showGateButton && (

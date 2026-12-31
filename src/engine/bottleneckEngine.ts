@@ -341,11 +341,12 @@ export function getActiveMicroStep(
   state: Pick<PersistedState, 'microStepIndex'>,
   skillId: SkillId,
   rung: number
-): { index: number; label: string; total: number } {
+): { index: number; label: string; total: number; steps: string[] } {
   const clampedRung = Math.min(7, Math.max(0, Math.round(rung)));
   const steps = getLadderRung(skillId, clampedRung)?.microSteps ?? [];
   if (steps.length === 0) {
-    return { index: 0, label: `R${clampedRung} base step`, total: 1 };
+    const fallback = `R${clampedRung} base step`;
+    return { index: 0, label: fallback, total: 1, steps: [fallback] };
   }
   const key = formatMicroStepKey(skillId, clampedRung);
   const raw = state.microStepIndex?.[key] ?? 0;
@@ -355,6 +356,7 @@ export function getActiveMicroStep(
     index,
     label: steps[index],
     total: steps.length,
+    steps,
   };
 }
 

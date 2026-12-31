@@ -146,6 +146,7 @@ describe('bottleneckEngine', () => {
       index: 0,
       label: hspuR1.microSteps[0],
       total: hspuR1.microSteps.length,
+      steps: hspuR1.microSteps,
     });
 
     state.microStepIndex = { hspu_r1: 2, front_lever_r2: 99, planche_r2: -5 };
@@ -153,6 +154,7 @@ describe('bottleneckEngine', () => {
       index: 2,
       label: hspuR1.microSteps[2],
       total: hspuR1.microSteps.length,
+      steps: hspuR1.microSteps,
     });
 
     const flR2 = getLadderRung('front_lever', 2)!;
