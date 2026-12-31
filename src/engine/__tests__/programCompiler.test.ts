@@ -6,15 +6,19 @@ import {
   WARMUP_DELOAD,
   WARMUP_FOOTBALL,
   WARMUP_SA,
+  createDefaultState,
 } from '../../data/defaults';
 import { EXERCISE_DB } from '../../data/exerciseDb';
 import {
   compileProgram,
   compileSingleDay,
+  compileSingleDayWithMeta,
   compileSingleWeek,
+  ensureSessionCoherence,
   getEffectiveDaySlot,
   getFootballDayPlan,
 } from '../programCompiler';
+import { recordStrengthSignal, stepSkillRail } from '../coachIntelligence';
 import { calculatePrilepin } from '../prilepin';
 import { getLocalDateKey } from '../../utils/dateUtils';
 import { HOME_EQUIPMENT } from '../../utils/plainEnglish';
@@ -26,6 +30,7 @@ import type {
   ExercisePrescription,
   IntensityMode,
   PrimaryGoalId,
+  SkillId,
 } from '../../types/training';
 
 const ALL_GOALS: PrimaryGoalId[] = ['hspu', 'press_hs', 'front_lever', 'planche', 'muscle_up'];
@@ -943,6 +948,299 @@ describe('programCompiler', () => {
         expect(primaryA1?.progressionTrigger).toContain('W4 Peak Test');
         expect(primaryA1?.unlockRule).toContain('W4 max');
       }
+    });
+  });
+
+  describe('session coherence, cross-rung rail sweep, bridge steering, cluster holds & same-mode re-dosing', () => {
+    it('maintains strictly zero duplicate exerciseIds when stepping A1 down and up across seams for all 5 goals × 4 gym days', () => {
+      const violations: string[] = [];
+
+      for (const goal of ALL_GOALS) {
+        for (const dayIndex of GYM_DAYS) {
+          let state = createDefaultState();
+          state.profile = makeProfile({
+            primaryGoal: goal,
+            evaluations: {
+              ...DEFAULT_ATHLETE_PROFILE.evaluations,
+              [goal]: {
+                skillId: goal,
+                currentRung: 2,
+                maxHoldSec: 10,
+                maxReps: 5,
+                evaluatedAt: '2026-01-01',
+              },
+            },
+          });
+
+          const checkDay = (label: string, s: typeof state) => {
+            const { dayPlan } = compileSingleDayWithMeta(
+              s.profile,
+              1,
+              dayIndex,
+              s.dayScheduleOverride,
+              s.exerciseOverrides,
+              {
+                bandLevels: s.bandLevels,
+                microStepIndex: s.microStepIndex,
+                skillStrength: s.skillStrength,
+              }
+            );
+            const ids = dayPlan.prescriptions.map((r) => r.exerciseId);
+            if (new Set(ids).size !== ids.length) {
+              violations.push(`${goal}/d${dayIndex}/${label}: [${ids.join(', ')}]`);
+            }
+            for (const rx of dayPlan.prescriptions) {
+              if (EXERCISE_DB[rx.exerciseId]?.equipment.includes('rings')) {
+                violations.push(`${goal}/d${dayIndex}/${label}: ring leak ${rx.exerciseId}`);
+              }
+            }
+            return dayPlan.prescriptions.find((r) => r.blockLabel === 'A1')?.skillId;
+          };
+
+          const targetSkill: SkillId = checkDay('start', state) ?? goal;
+
+          // Step down repeatedly (crosses at least 1 full rung seam from R2 -> R1)
+          for (let i = 0; i < 6; i++) {
+            const step = stepSkillRail(state, targetSkill, -1, {
+              timestampMs: 1_700_000_000_000 + i * 1000,
+              dateKey: '2026-12-31',
+            });
+            if (!step.changed) break;
+            state = step.nextState;
+            checkDay(`down_${i + 1}_r${step.nextRung}_s${step.nextStepIndex}`, state);
+          }
+
+          // Step back up repeatedly (crosses multiple rung seams upward)
+          for (let i = 0; i < 10; i++) {
+            const step = stepSkillRail(state, targetSkill, 1, {
+              timestampMs: 1_700_000_100_000 + i * 1000,
+              dateKey: '2026-12-31',
+            });
+            if (!step.changed) break;
+            state = step.nextState;
+            checkDay(`up_${i + 1}_r${step.nextRung}_s${step.nextStepIndex}`, state);
+          }
+        }
+      }
+
+      expect(violations).toEqual([]);
+    });
+
+    it('resolves colliding exerciseOverrides preserving the explicitly overridden slot, emits descriptive autoAdjustments, is idempotent, and excludes rings', () => {
+      const profile = makeProfile({ primaryGoal: 'hspu' });
+      expect(profile.equipmentAvailable).not.toContain('rings');
+
+      const base = compileSingleDay(profile, 1, 0);
+      const baseA1 = base.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      const baseA2 = base.prescriptions.find((r) => r.blockLabel === 'A2')!;
+      expect(baseA1.exerciseId).not.toBe(baseA2.exerciseId);
+
+      // Force A2 onto A1's exerciseId -> A2 must be preserved, A1 adjusted
+      const forceA2 = compileSingleDayWithMeta(profile, 1, 0, undefined, {
+        w1_sa_a_A2: baseA1.exerciseId,
+      });
+      const forceA2Ids = forceA2.dayPlan.prescriptions.map((r) => r.exerciseId);
+      expect(new Set(forceA2Ids).size).toBe(forceA2Ids.length);
+      expect(forceA2.dayPlan.prescriptions.find((r) => r.blockLabel === 'A2')?.exerciseId).toBe(
+        baseA1.exerciseId
+      );
+      const a1Adj = forceA2.autoAdjustments.find((a) => a.slot === 'A1');
+      expect(a1Adj).toBeDefined();
+      expect(a1Adj?.fromId).toBe(baseA1.exerciseId);
+      expect(a1Adj?.toId).not.toBe(baseA1.exerciseId);
+      expect(a1Adj?.reason.trim().length).toBeGreaterThan(0);
+
+      // Force A1 onto A2's exerciseId -> A1 must be preserved, A2 adjusted
+      const forceA1 = compileSingleDayWithMeta(profile, 1, 0, undefined, {
+        w1_sa_a_A1: baseA2.exerciseId,
+      });
+      const forceA1Ids = forceA1.dayPlan.prescriptions.map((r) => r.exerciseId);
+      expect(new Set(forceA1Ids).size).toBe(forceA1Ids.length);
+      expect(forceA1.dayPlan.prescriptions.find((r) => r.blockLabel === 'A1')?.exerciseId).toBe(
+        baseA2.exerciseId
+      );
+      const a2Adj = forceA1.autoAdjustments.find((a) => a.slot === 'A2');
+      expect(a2Adj).toBeDefined();
+      expect(a2Adj?.fromId).toBe(baseA2.exerciseId);
+      expect(a2Adj?.toId).not.toBe(baseA2.exerciseId);
+      expect(a2Adj?.reason.trim().length).toBeGreaterThan(0);
+
+      // Cervical-safe mode collision keeps zero duplicates, preserves override, and never leaks rings
+      const safeProfile = makeProfile({ primaryGoal: 'hspu', intensityMode: 'cervical_safe' });
+      const safeBase = compileSingleDay(safeProfile, 1, 0);
+      const safeA1 = safeBase.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      const safeForceA2 = compileSingleDayWithMeta(safeProfile, 1, 0, undefined, {
+        w1_sa_a_A2: safeA1.exerciseId,
+      });
+      const safeIds = safeForceA2.dayPlan.prescriptions.map((r) => r.exerciseId);
+      expect(new Set(safeIds).size).toBe(safeIds.length);
+      expect(safeForceA2.dayPlan.prescriptions.find((r) => r.blockLabel === 'A2')?.exerciseId).toBe(
+        safeA1.exerciseId
+      );
+      expect(safeForceA2.autoAdjustments.length).toBeGreaterThan(0);
+      for (const id of safeIds) {
+        expect(EXERCISE_DB[id]?.equipment.includes('rings')).toBe(false);
+      }
+
+      // Idempotency check on ensureSessionCoherence
+      const secondPass = ensureSessionCoherence(safeForceA2.dayPlan, {
+        profile: safeProfile,
+        waveStage: 'accumulation',
+        phaseNumber: 1,
+        weekInPhase: 1,
+        slotType: 'sa_a',
+        overriddenSlots: new Set(['A2']),
+      });
+      expect(secondPass.autoAdjustments).toEqual([]);
+      expect(secondPass.dayPlan.prescriptions.map((r) => r.exerciseId)).toEqual(safeIds);
+    });
+
+    it('applies Bridge · steering on Block B/C when coachPlan mode is bridge', () => {
+      let state = createDefaultState();
+      state.profile = makeProfile({
+        primaryGoal: 'front_lever',
+        evaluations: {
+          ...DEFAULT_ATHLETE_PROFILE.evaluations,
+          front_lever: {
+            skillId: 'front_lever',
+            currentRung: 2,
+            maxHoldSec: 12,
+            evaluatedAt: '2026-01-01',
+          },
+        },
+      });
+      state = recordStrengthSignal(state, 'front_lever', 'seam_cross_down', {
+        timestampMs: 1_700_000_050_000,
+      });
+
+      const { dayPlan } = compileSingleDayWithMeta(
+        state.profile,
+        1,
+        0,
+        state.dayScheduleOverride,
+        state.exerciseOverrides,
+        {
+          skillStrength: state.skillStrength,
+          microStepIndex: state.microStepIndex,
+          bandLevels: state.bandLevels,
+        }
+      );
+
+      expect(dayPlan.sessionIntent).toMatch(/^Bridge mode — /);
+      const bridgedRoles = dayPlan.prescriptions
+        .filter((r) => r.pairGroup === 'B' || r.pairGroup === 'C')
+        .map((r) => r.role);
+      expect(bridgedRoles.some((role) => role.startsWith('Bridge · '))).toBe(true);
+    });
+
+    it('formats Cluster Hold dosing in setsReps for hard straight-arm rungs at Step 0–1 with maxHoldSec < 8', () => {
+      const makeSaProfile = (maxHoldSec: number) =>
+        makeProfile({
+          primaryGoal: 'front_lever',
+          evaluations: {
+            ...DEFAULT_ATHLETE_PROFILE.evaluations,
+            front_lever: {
+              skillId: 'front_lever',
+              currentRung: 2,
+              maxHoldSec,
+              evaluatedAt: '2026-01-01',
+            },
+          },
+        });
+
+      const day6s = compileSingleDay(makeSaProfile(6), 1, 0, undefined, undefined, {
+        microStepIndex: { front_lever_r2: 0 },
+      });
+      const a16s = day6s.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(a16s.setsReps).toMatch(/^\d+ × \(3s \+ 3s \+ 3s\) · 15s shake$/);
+      expect(a16s.tempoOrHold).toMatch(/cluster holds/i);
+
+      const day4s = compileSingleDay(makeSaProfile(4), 1, 0, undefined, undefined, {
+        microStepIndex: { front_lever_r2: 1 },
+      });
+      const a14s = day4s.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(a14s.setsReps).toMatch(/^\d+ × \(2s \+ 2s \+ 2s\) · 15s shake$/);
+
+      const day10s = compileSingleDay(makeSaProfile(10), 1, 0, undefined, undefined, {
+        microStepIndex: { front_lever_r2: 0 },
+      });
+      const a110s = day10s.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(a110s.setsReps).not.toMatch(/shake/);
+    });
+
+    it('recomputes all prescription fields on same-mode iso -> iso and iso -> NEGATIVE_EXERCISE_IDS swaps', () => {
+      const profile = makeProfile({
+        primaryGoal: 'front_lever',
+        evaluations: {
+          ...DEFAULT_ATHLETE_PROFILE.evaluations,
+          front_lever: {
+            skillId: 'front_lever',
+            currentRung: 2,
+            maxHoldSec: 12,
+            evaluatedAt: '2026-01-01',
+          },
+        },
+      });
+      const baseline = compileSingleDay(profile, 1, 0);
+      const origA1 = baseline.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(origA1.isIsometric).toBe(true);
+
+      // Same-mode swap: iso (fl_adv_tuck) -> iso (pl_planche_lean)
+      const isoTarget = 'pl_planche_lean';
+      const isoSwapped = compileSingleDay(profile, 1, 0, undefined, {
+        w1_sa_a_A1: isoTarget,
+      });
+      const newIsoA1 = isoSwapped.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(newIsoA1.exerciseId).toBe(isoTarget);
+      expect(newIsoA1.isIsometric).toBe(true);
+      expect(newIsoA1.targetHoldSec).toBeDefined();
+      expect(newIsoA1.targetReps).toBeUndefined();
+      expect(newIsoA1.setsReps).toMatch(/^\d+ × \d+s$/);
+      expect(newIsoA1.tempoOrHold).toBe(EXERCISE_DB[isoTarget].defaultTempoOrHold);
+      expect(newIsoA1.intensity).toMatch(/% Max|RPE/i);
+      expect(newIsoA1.restCue).toBe(origA1.restCue);
+      expect(newIsoA1.keyCue).not.toBe(origA1.keyCue);
+      expect(newIsoA1.role).not.toBe(origA1.role);
+      expect(newIsoA1.stopRule).not.toBe(origA1.stopRule);
+      expect(newIsoA1.unlockRule).not.toBe(origA1.unlockRule);
+      expect(newIsoA1.microStepLabel).toBe(
+        `Step 1/${EXERCISE_DB[isoTarget].microSteps?.length} · ${EXERCISE_DB[isoTarget].microSteps?.[0]}`
+      );
+      assertZeroVagueness(newIsoA1, 'iso->iso swap A1');
+
+      // Swap from iso -> NEGATIVE_EXERCISE_IDS (press_ctw_straddle_neg)
+      const negTarget = 'press_ctw_straddle_neg';
+      const negSwapped = compileSingleDay(profile, 1, 0, undefined, {
+        w1_sa_a_A1: negTarget,
+      });
+      const newNegA1 = negSwapped.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(newNegA1.exerciseId).toBe(negTarget);
+      expect(newNegA1.isIsometric).toBe(false);
+      expect(newNegA1.targetReps).toBeDefined();
+      expect(newNegA1.targetHoldSec).toBeUndefined();
+      expect(newNegA1.setsReps).toMatch(/^\d+ × \d+/);
+      expect(newNegA1.tempoOrHold).not.toBe(origA1.tempoOrHold);
+      expect(newNegA1.intensity).not.toBe(origA1.intensity);
+      expect(newNegA1.keyCue).not.toBe(origA1.keyCue);
+      expect(newNegA1.role).not.toBe(origA1.role);
+      expect(newNegA1.stopRule).not.toBe(origA1.stopRule);
+      expect(newNegA1.unlockRule).not.toBe(origA1.unlockRule);
+      expect(newNegA1.microStepLabel).toBeTruthy();
+      assertZeroVagueness(newNegA1, 'iso->neg swap A1');
+
+      // Manual override in cervical_safe clears swappedForCervical and re-doses to target
+      const safeSwapped = compileSingleDay(
+        makeProfile({ primaryGoal: 'hspu', intensityMode: 'cervical_safe' }),
+        1,
+        0,
+        undefined,
+        { w1_sa_a_A1: isoTarget }
+      );
+      const safeNewA1 = safeSwapped.prescriptions.find((r) => r.blockLabel === 'A1')!;
+      expect(safeNewA1.exerciseId).toBe(isoTarget);
+      expect(safeNewA1.isIsometric).toBe(true);
+      expect(safeNewA1.tempoOrHold).toBe(EXERCISE_DB[isoTarget].defaultTempoOrHold);
+      assertZeroVagueness(safeNewA1, 'cervical_safe override A1');
     });
   });
 });

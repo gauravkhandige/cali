@@ -30,14 +30,25 @@ import {
   type PriorityRecommendation,
 } from './engine/analytics';
 import {
-  formatMicroStepKey,
   getActiveBottleneck,
   getActiveMicroStep,
   getBottleneckOption,
   getBottleneckRewire,
 } from './engine/bottleneckEngine';
+import {
+  deriveCoachPlan,
+  getTrackedSkillIds,
+  recordStrengthSignal,
+  stepSkillRail,
+} from './engine/coachIntelligence';
 import { calculatePrilepin, evaluateReadiness } from './engine/prilepin';
-import { compileProgram, compileSingleDay, getEffectiveDaySlot } from './engine/programCompiler';
+import {
+  compileProgram,
+  compileSingleDay,
+  compileSingleDayWithMeta,
+  getEffectiveDaySlot,
+  type AutoAdjustment,
+} from './engine/programCompiler';
 import {
   applyReadinessToDayPlan,
   applySkipDayPlan,
@@ -51,6 +62,7 @@ import type {
   BandLevel,
   BottleneckId,
   CoachCheckIn,
+  CoachPlan,
   CuratedTrack,
   DayIndex,
   DaySlotType,
@@ -135,6 +147,35 @@ function getDateKeyForWeekday(
   return getLocalDateKey(shifted);
 }
 
+function formatAutoAdjustmentSuffix(adj: AutoAdjustment): string {
+  const shortName = EXERCISE_DB[adj.toId]?.shortName ?? adj.toId;
+  const tag = adj.reason.toLowerCase().includes('duplicate')
+    ? 'to avoid duplicate'
+    : 'to balance pair';
+  return `Adjusted ${adj.slot} to ${shortName} ${tag}`;
+}
+
+function diffAutoAdjustments(
+  prevAdjs: AutoAdjustment[],
+  nextAdjs: AutoAdjustment[]
+): AutoAdjustment[] {
+  const prevKeys = new Set(prevAdjs.map((a) => `${a.slot}:${a.toId}`));
+  return nextAdjs.filter((a) => !prevKeys.has(`${a.slot}:${a.toId}`));
+}
+
+function stripSkillOverrides(
+  overrides: Record<string, string> | undefined,
+  skillId: SkillId
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, exId] of Object.entries(overrides ?? {})) {
+    if (EXERCISE_DB[exId]?.skillId !== skillId) {
+      next[key] = exId;
+    }
+  }
+  return next;
+}
+
 function ViewFallback() {
   return (
     <div className="space-y-3 py-2" aria-hidden="true">
@@ -172,7 +213,9 @@ export function App() {
     undefined
   );
   const [modalTarget, setModalTarget] = useState<ModalTarget | null>(null);
+  const liveModalPrescriptionRef = useRef<ExercisePrescription | null>(null);
   const [applyScope, setApplyScope] = useState<'week' | 'phase'>('week');
+  const [rungSwapScope, setRungSwapScope] = useState<'today' | 'path'>('path');
   const [swapperOpen, setSwapperOpen] = useState(false);
   const [skipSheetOpen, setSkipSheetOpen] = useState(false);
   const [sessionSetupOpen, setSessionSetupOpen] = useState(false);
@@ -296,7 +339,7 @@ export function App() {
     [effectiveEquipment]
   );
 
-  // Memoized 24-week compiled program (with bottleneck rewiring + microStepIndex + Gym/Home mode)
+  // Memoized 24-week compiled program (with bottleneck rewiring + microStepIndex + skillStrength + Gym/Home mode)
   const program = useMemo(
     () =>
       compileProgram(
@@ -307,6 +350,7 @@ export function App() {
           slotOverrides: state.slotOverrides,
           bandLevels: state.bandLevels,
           microStepIndex: state.microStepIndex,
+          skillStrength: state.skillStrength,
         }
       ),
     [
@@ -316,6 +360,7 @@ export function App() {
       state.slotOverrides,
       state.bandLevels,
       state.microStepIndex,
+      state.skillStrength,
     ]
   );
 
@@ -366,6 +411,7 @@ export function App() {
       {
         bandLevels: state.bandLevels,
         microStepIndex: state.microStepIndex,
+        skillStrength: state.skillStrength,
       }
     );
   }, [
@@ -377,6 +423,7 @@ export function App() {
     effectiveDayScheduleOverride,
     state.bandLevels,
     state.microStepIndex,
+    state.skillStrength,
   ]);
 
   const schedule = useMemo(() => {
@@ -439,6 +486,7 @@ export function App() {
               slotOverrides: state.slotOverrides,
               bandLevels: state.bandLevels,
               microStepIndex: state.microStepIndex,
+              skillStrength: state.skillStrength,
             }
           );
 
@@ -454,9 +502,103 @@ export function App() {
     state.slotOverrides,
     state.bandLevels,
     state.microStepIndex,
+    state.skillStrength,
     state.currentWeek,
     selectedDayIndex,
   ]);
+
+  const getDayAutoAdjustments = useCallback(
+    (candidateState: PersistedState): AutoAdjustment[] => {
+      const mode: EquipmentProfileMode = candidateState.equipmentProfileMode ?? 'gym';
+      const eq =
+        mode === 'home'
+          ? [...HOME_EQUIPMENT]
+          : candidateState.profile.equipmentAvailable;
+      const baseProfile =
+        mode === 'home'
+          ? { ...candidateState.profile, equipmentAvailable: eq }
+          : candidateState.profile;
+      const tempSlot =
+        candidateState.currentWeek === activeTrainingWeek
+          ? candidateState.tempDayOverrides?.[realDateKeyForSelected]
+          : undefined;
+      const dayOverride = tempSlot
+        ? {
+            ...(candidateState.dayScheduleOverride ?? {}),
+            [selectedDayIndex]: tempSlot,
+          }
+        : candidateState.dayScheduleOverride;
+      const readiness: ReadinessPreset =
+        candidateState.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
+      const profile =
+        readiness === 'neck_tight' && baseProfile.intensityMode !== 'cervical_safe'
+          ? { ...baseProfile, intensityMode: 'cervical_safe' as const }
+          : baseProfile;
+
+      return compileSingleDayWithMeta(
+        profile,
+        candidateState.currentWeek,
+        selectedDayIndex,
+        dayOverride,
+        candidateState.exerciseOverrides,
+        {
+          slotOverrides: candidateState.slotOverrides,
+          bandLevels: candidateState.bandLevels,
+          microStepIndex: candidateState.microStepIndex,
+          skillStrength: candidateState.skillStrength,
+        }
+      ).autoAdjustments;
+    },
+    [activeTrainingWeek, realDateKeyForSelected, selectedDayIndex]
+  );
+
+  const allCoachPlans = useMemo<Partial<Record<SkillId, CoachPlan>>>(() => {
+    const plans: Partial<Record<SkillId, CoachPlan>> = {};
+    for (const skillId of getTrackedSkillIds()) {
+      plans[skillId] = deriveCoachPlan(state, skillId);
+    }
+    return plans;
+  }, [state]);
+
+  const primaryCoachPlan = useMemo<CoachPlan>(
+    () =>
+      allCoachPlans[state.profile.primaryGoal] ??
+      deriveCoachPlan(state, state.profile.primaryGoal),
+    [allCoachPlans, state]
+  );
+
+  const todayCoachPlan = useMemo<CoachPlan>(() => {
+    const slotPriority: Record<string, number> = {
+      A1: 0,
+      A2: 1,
+      B1: 2,
+      B2: 3,
+      C1: 4,
+      C2: 5,
+    };
+    const orderedSkills: SkillId[] = [];
+    const seen = new Set<SkillId>();
+    const sortedRx = [...effectiveDayPlan.prescriptions].sort(
+      (a, b) => (slotPriority[a.blockLabel] ?? 99) - (slotPriority[b.blockLabel] ?? 99)
+    );
+    for (const rx of sortedRx) {
+      if (rx.skillId && !seen.has(rx.skillId)) {
+        seen.add(rx.skillId);
+        orderedSkills.push(rx.skillId);
+      }
+    }
+    const bridgePlan = orderedSkills
+      .map((skillId) => allCoachPlans[skillId])
+      .find((plan): plan is CoachPlan => plan?.mode === 'bridge');
+    if (bridgePlan) return bridgePlan;
+
+    const readyPlan = orderedSkills
+      .map((skillId) => allCoachPlans[skillId])
+      .find((plan): plan is CoachPlan => plan?.mode === 'ready_to_advance');
+    if (readyPlan) return readyPlan;
+
+    return primaryCoachPlan;
+  }, [effectiveDayPlan.prescriptions, allCoachPlans, primaryCoachPlan]);
 
   const activePrimaryBottleneckId = getActiveBottleneck(
     state.profile,
@@ -688,6 +830,7 @@ export function App() {
   // Lightweight session position markers (set-completion bubbles)
   const handleToggleSet = useCallback(
     (rx: ExercisePrescription, setIndex: number) => {
+      const nowMs = Date.now();
       setState((prev) => {
         const existingDay = prev.workoutLogs[selectedDayLogKey] ?? {
           dateKey: selectedDayLogKey,
@@ -696,12 +839,17 @@ export function App() {
           phaseNumber: currentWeekPlan.phaseNumber,
           completed: false,
           sets: {},
-          updatedAtMs: Date.now(),
+          updatedAtMs: nowMs,
         };
 
         const existingEntries = existingDay.sets[rx.id] ?? [];
         const match = existingEntries.find((e) => e.setIndex === setIndex);
         const nextCompleted = !(match?.completed ?? false);
+
+        let prevDoneCount = 0;
+        for (let i = 0; i < rx.sets; i++) {
+          if (existingEntries.find((e) => e.setIndex === i)?.completed) prevDoneCount++;
+        }
 
         const nextEntry: SetLogEntry = {
           exerciseId: rx.exerciseId,
@@ -710,14 +858,20 @@ export function App() {
           completed: nextCompleted,
           holdSec: rx.targetHoldSec,
           reps: rx.targetReps,
-          timestampMs: Date.now(),
+          timestampMs: nowMs,
         };
 
         const filtered = existingEntries.filter((e) => e.setIndex !== setIndex);
+        const nextEntries = [...filtered, nextEntry].sort((a, b) => a.setIndex - b.setIndex);
         const updatedSets = {
           ...existingDay.sets,
-          [rx.id]: [...filtered, nextEntry].sort((a, b) => a.setIndex - b.setIndex),
+          [rx.id]: nextEntries,
         };
+
+        let nextDoneCount = 0;
+        for (let i = 0; i < rx.sets; i++) {
+          if (nextEntries.find((e) => e.setIndex === i)?.completed) nextDoneCount++;
+        }
 
         const allDone = effectiveDayPlan.prescriptions.every((p) => {
           const list = updatedSets[p.id] ?? [];
@@ -728,7 +882,7 @@ export function App() {
           return count >= p.sets;
         });
 
-        return {
+        const nextState: PersistedState = {
           ...prev,
           workoutLogs: {
             ...prev.workoutLogs,
@@ -739,10 +893,35 @@ export function App() {
               phaseNumber: currentWeekPlan.phaseNumber,
               completed: allDone,
               sets: updatedSets,
-              updatedAtMs: Date.now(),
+              updatedAtMs: nowMs,
             },
           },
         };
+
+        const alreadyRecorded = rx.skillId
+          ? (prev.skillStrength?.[rx.skillId]?.recentSignals ?? []).some(
+              (s) =>
+                s.type === 'sets_complete' &&
+                s.dateKey === selectedDayLogKey &&
+                s.note === rx.id
+            )
+          : true;
+
+        if (
+          rx.skillId &&
+          nextCompleted &&
+          prevDoneCount < rx.sets &&
+          nextDoneCount === rx.sets &&
+          !alreadyRecorded
+        ) {
+          return recordStrengthSignal(nextState, rx.skillId, 'sets_complete', {
+            timestampMs: nowMs,
+            dateKey: selectedDayLogKey,
+            note: rx.id,
+          });
+        }
+
+        return nextState;
       });
     },
     [
@@ -756,21 +935,53 @@ export function App() {
 
   const handleSetCoachCheckIn = useCallback(
     (checkIn: CoachCheckIn) => {
-      setState((prev) => ({
-        ...prev,
-        coachCheckIns: {
-          ...(prev.coachCheckIns ?? {}),
-          [selectedDayLogKey]: checkIn,
-        },
-      }));
+      const nowMs = Date.now();
+      setState((prev) => {
+        const prevCheckIn = prev.coachCheckIns?.[selectedDayLogKey];
+        const nextState: PersistedState = {
+          ...prev,
+          coachCheckIns: {
+            ...(prev.coachCheckIns ?? {}),
+            [selectedDayLogKey]: checkIn,
+          },
+        };
+        if (prevCheckIn === checkIn) {
+          return nextState;
+        }
+        const signalType =
+          checkIn === 'easy'
+            ? 'easy'
+            : checkIn === 'clean'
+              ? 'clean_session'
+              : checkIn === 'form_broke'
+                ? 'form_broke'
+                : checkIn === 'tight'
+                  ? 'tissue_tight'
+                  : null;
+        if (!signalType) {
+          return nextState;
+        }
+        return recordStrengthSignal(
+          nextState,
+          nextState.profile.primaryGoal,
+          signalType,
+          {
+            timestampMs: nowMs,
+            dateKey: selectedDayLogKey,
+            note: `check_in:${checkIn}`,
+          }
+        );
+      });
       const label =
-        checkIn === 'clean'
-          ? 'Clean & Controlled'
-          : checkIn === 'form_broke'
-            ? 'Form Broke Early'
-            : checkIn === 'stuck_limiter'
-              ? 'Stuck on Limiter'
-              : 'Tightness flagged';
+        checkIn === 'easy'
+          ? 'Too Easy'
+          : checkIn === 'clean'
+            ? 'Clean & Controlled'
+            : checkIn === 'form_broke'
+              ? 'Form Broke Early'
+              : checkIn === 'stuck_limiter'
+                ? 'Stuck on Limiter'
+                : 'Tightness flagged';
       showToast(`Check-in: ${label}`);
     },
     [selectedDayLogKey, showToast]
@@ -801,74 +1012,86 @@ export function App() {
     [showToast]
   );
 
-  const handleAdvanceMicroStep = useCallback(
-    (skillId: SkillId, rung: number) => {
+  const handleStepSkillRail = useCallback(
+    (skillId: SkillId, direction: -1 | 1) => {
       const snapshot = stateRef.current;
-      const rungData = SKILL_LADDERS[skillId]?.rungs.find((r) => r.rung === rung);
-      const maxIndex = Math.max(0, (rungData?.microSteps.length ?? 1) - 1);
-      const key = formatMicroStepKey(skillId, rung);
-      const currentIdx = Math.min(maxIndex, snapshot.microStepIndex?.[key] ?? 0);
+      const result = stepSkillRail(snapshot, skillId, direction, {
+        timestampMs: Date.now(),
+        dateKey: todayMetaRef.current.dateKey,
+      });
 
-      if (currentIdx >= maxIndex) {
-        showToast('Final micro-step reached — ready for Gate test!');
+      if (!result.changed) {
+        showToast(result.reason ?? 'At boundary');
         return;
       }
 
-      const nextIdx = currentIdx + 1;
-      setState((prev) => ({
-        ...prev,
-        microStepIndex: {
-          ...(prev.microStepIndex ?? {}),
-          [key]: nextIdx,
-        },
-      }));
-      showToast(
-        `${SKILL_LADDERS[skillId].shortName} R${rung} → Step ${nextIdx + 1}/${maxIndex + 1}`,
-        () => {
-          setState(snapshot);
-        }
+      const newAdjs = diffAutoAdjustments(
+        getDayAutoAdjustments(snapshot),
+        getDayAutoAdjustments(result.nextState)
       );
+
+      setState(result.nextState);
+
+      if (result.crossedRung) {
+        const liveRx = liveModalPrescriptionRef.current;
+        setModalTarget((prev) => {
+          if (!prev) return null;
+          const prevExSkill = EXERCISE_DB[prev.exerciseId]?.skillId;
+          const matchesPrescription =
+            prev.prescriptionId !== null &&
+            (liveRx?.skillId === skillId || prevExSkill === skillId);
+          const matchesDirect =
+            prev.prescriptionId === null && prev.exerciseId === result.prevExerciseId;
+          if (matchesPrescription || matchesDirect) {
+            return { ...prev, exerciseId: result.nextExerciseId };
+          }
+          return prev;
+        });
+      }
+
+      const msg =
+        newAdjs.length > 0
+          ? `${result.summary} · ${formatAutoAdjustmentSuffix(newAdjs[0])}`
+          : result.summary;
+
+      showToast(msg, () => {
+        setState(snapshot);
+        if (result.crossedRung) {
+          setModalTarget((prev) =>
+            prev && prev.exerciseId === result.nextExerciseId
+              ? { ...prev, exerciseId: result.prevExerciseId }
+              : prev
+          );
+        }
+      });
     },
-    [showToast]
+    [getDayAutoAdjustments, showToast]
+  );
+
+  const handleStepUpSkill = useCallback(
+    (skillId: SkillId) => {
+      handleStepSkillRail(skillId, 1);
+    },
+    [handleStepSkillRail]
+  );
+
+  const handleAdvanceMicroStep = useCallback(
+    (skillId: SkillId, _rung: number) => {
+      handleStepSkillRail(skillId, 1);
+    },
+    [handleStepSkillRail]
   );
 
   const handleStepDownMicroStep = useCallback(
-    (skillId: SkillId, rung: number) => {
-      const snapshot = stateRef.current;
-      const key = formatMicroStepKey(skillId, rung);
-      const currentIdx = Math.max(0, snapshot.microStepIndex?.[key] ?? 0);
-      const rungData = SKILL_LADDERS[skillId]?.rungs.find((r) => r.rung === rung);
-      const total = rungData?.microSteps.length ?? 1;
-
-      if (currentIdx <= 0) {
-        showToast('Already on Step 1 — hold leverage or check prerequisites');
-        return;
-      }
-
-      const nextIdx = currentIdx - 1;
-      setState((prev) => ({
-        ...prev,
-        microStepIndex: {
-          ...(prev.microStepIndex ?? {}),
-          [key]: nextIdx,
-        },
-      }));
-      showToast(
-        `${SKILL_LADDERS[skillId].shortName} R${rung} → Step ${nextIdx + 1}/${total}`,
-        () => {
-          setState(snapshot);
-        }
-      );
+    (skillId: SkillId, _rung: number) => {
+      handleStepSkillRail(skillId, -1);
     },
-    [showToast]
+    [handleStepSkillRail]
   );
 
   const handleStepDownPrimaryMicroStep = useCallback(() => {
-    const primarySkill = stateRef.current.profile.primaryGoal;
-    const primaryRung =
-      stateRef.current.profile.evaluations[primarySkill]?.currentRung ?? 0;
-    handleStepDownMicroStep(primarySkill, primaryRung);
-  }, [handleStepDownMicroStep]);
+    handleStepSkillRail(stateRef.current.profile.primaryGoal, -1);
+  }, [handleStepSkillRail]);
 
   const handleToggleGtgFullOverride = useCallback(() => {
     const dateKey = todayMeta.dateKey;
@@ -1515,13 +1738,33 @@ export function App() {
 
   const handleSelectReadiness = useCallback(
     (preset: ReadinessPreset) => {
-      setState((prev) => ({
-        ...prev,
-        readinessOverrides: {
-          ...(prev.readinessOverrides ?? {}),
-          [realDateKeyForSelected]: preset,
-        },
-      }));
+      const nowMs = Date.now();
+      setState((prev) => {
+        const prevPreset = prev.readinessOverrides?.[realDateKeyForSelected] ?? 'fresh';
+        const nextState: PersistedState = {
+          ...prev,
+          readinessOverrides: {
+            ...(prev.readinessOverrides ?? {}),
+            [realDateKeyForSelected]: preset,
+          },
+        };
+        if (
+          prevPreset !== preset &&
+          (preset === 'tendons_tender' || preset === 'neck_tight')
+        ) {
+          return recordStrengthSignal(
+            nextState,
+            nextState.profile.primaryGoal,
+            'tissue_tight',
+            {
+              timestampMs: nowMs,
+              dateKey: realDateKeyForSelected,
+              note: `readiness:${preset}`,
+            }
+          );
+        }
+        return nextState;
+      });
       const msg =
         preset === 'fresh'
           ? 'Readiness: Fresh (100%)'
@@ -1596,31 +1839,41 @@ export function App() {
   const handleCycleBandLevel = useCallback(
     (skillId: SkillId) => {
       const order: BandLevel[] = ['heavy', 'medium', 'light', 'none'];
-      let nextLabel = 'medium';
+      const nowMs = Date.now();
+      const snapshot = stateRef.current;
+      const existingEval = snapshot.profile.evaluations[skillId];
+      const cur = snapshot.bandLevels?.[skillId] ?? existingEval?.bandLevel ?? 'medium';
+      const curIdx = order.indexOf(cur);
+      const nextIdx = (curIdx + 1) % order.length;
+      const next = order[nextIdx];
+      const signalType = nextIdx > curIdx ? 'band_decrease' : 'band_increase';
+
       setState((prev) => {
-        const existingEval = prev.profile.evaluations[skillId];
-        const cur = prev.bandLevels?.[skillId] ?? existingEval?.bandLevel ?? 'medium';
-        const next = order[(order.indexOf(cur) + 1) % order.length];
-        nextLabel = next;
-        return {
+        const prevEval = prev.profile.evaluations[skillId];
+        const updated: PersistedState = {
           ...prev,
           bandLevels: { ...(prev.bandLevels ?? {}), [skillId]: next },
-          profile: existingEval
+          profile: prevEval
             ? {
                 ...prev.profile,
                 evaluations: {
                   ...prev.profile.evaluations,
                   [skillId]: {
-                    ...existingEval,
+                    ...prevEval,
                     bandLevel: next,
                   },
                 },
-                updatedAt: new Date().toISOString(),
+                updatedAt: new Date(nowMs).toISOString(),
               }
             : prev.profile,
         };
+        return recordStrengthSignal(updated, skillId, signalType, {
+          timestampMs: nowMs,
+          dateKey: todayMetaRef.current.dateKey,
+          note: `Band ${cur} → ${next}`,
+        });
       });
-      showToast(`Band set to ${nextLabel}`);
+      showToast(`Band set to ${next}`);
     },
     [showToast]
   );
@@ -1639,6 +1892,7 @@ export function App() {
       null
     );
   }, [modalTarget, effectiveDayPlan]);
+  liveModalPrescriptionRef.current = liveModalPrescription;
 
   const baseModalExerciseId = useMemo<string | null>(() => {
     if (!modalTarget?.prescriptionId || !baseDayForModal) return null;
@@ -1657,7 +1911,7 @@ export function App() {
     : null;
 
   const applyPrescriptionSwap = useCallback(
-    (targetExerciseId: string, label: string) => {
+    (targetExerciseId: string, label: string, overrideScope?: 'week' | 'phase') => {
       if (!modalTarget) return;
       const rx = liveModalPrescription;
       const rxId = modalTarget.prescriptionId;
@@ -1665,44 +1919,60 @@ export function App() {
       const isBackToBase = Boolean(
         baseModalExerciseId && targetExerciseId === baseModalExerciseId
       );
+      const scope = overrideScope ?? applyScope;
 
       if (rxId && !modalTarget.footballTemplateId) {
-        const prevExOv = { ...(stateRef.current.exerciseOverrides ?? {}) };
-        const prevSlotOv = { ...(stateRef.current.slotOverrides ?? {}) };
+        const snapshot = stateRef.current;
+        const prevExOv = { ...(snapshot.exerciseOverrides ?? {}) };
+        const prevSlotOv = { ...(snapshot.slotOverrides ?? {}) };
+        const nextExOv = { ...prevExOv };
+        const nextSlotOv = { ...prevSlotOv };
 
-        setState((prev) => {
-          const nextExOv = { ...(prev.exerciseOverrides ?? {}) };
-          const nextSlotOv = { ...(prev.slotOverrides ?? {}) };
-
-          if (isBackToBase) {
-            delete nextExOv[rxId];
-            if (slotKey && applyScope === 'phase') {
-              delete nextSlotOv[slotKey];
-            }
-          } else if (applyScope === 'phase' && slotKey) {
-            delete nextExOv[rxId];
-            nextSlotOv[slotKey] = targetExerciseId;
-          } else {
-            nextExOv[rxId] = targetExerciseId;
+        if (isBackToBase) {
+          delete nextExOv[rxId];
+          if (slotKey && scope === 'phase') {
+            delete nextSlotOv[slotKey];
           }
+        } else if (scope === 'phase' && slotKey) {
+          delete nextExOv[rxId];
+          nextSlotOv[slotKey] = targetExerciseId;
+        } else {
+          nextExOv[rxId] = targetExerciseId;
+        }
 
-          return {
-            ...prev,
-            exerciseOverrides: nextExOv,
-            slotOverrides: nextSlotOv,
-          };
-        });
-
-        showToast(
-          isBackToBase ? 'Restored default exercise' : `Swapped to ${label}`,
-          () => {
-            setState((prev) => ({
-              ...prev,
-              exerciseOverrides: prevExOv,
-              slotOverrides: prevSlotOv,
-            }));
-          }
+        const nextState: PersistedState = {
+          ...snapshot,
+          exerciseOverrides: nextExOv,
+          slotOverrides: nextSlotOv,
+        };
+        const newAdjs = diffAutoAdjustments(
+          getDayAutoAdjustments(snapshot),
+          getDayAutoAdjustments(nextState)
         );
+
+        setState((prev) => ({
+          ...prev,
+          exerciseOverrides: nextExOv,
+          slotOverrides: nextSlotOv,
+        }));
+
+        const baseMsg = isBackToBase
+          ? 'Restored default exercise'
+          : rx
+            ? `Swapped ${rx.blockLabel} to ${label}`
+            : `Swapped to ${label}`;
+        const msg =
+          newAdjs.length > 0
+            ? `${baseMsg} · ${formatAutoAdjustmentSuffix(newAdjs[0])}`
+            : baseMsg;
+
+        showToast(msg, () => {
+          setState((prev) => ({
+            ...prev,
+            exerciseOverrides: prevExOv,
+            slotOverrides: prevSlotOv,
+          }));
+        });
       }
 
       setModalTarget((prev) =>
@@ -1715,6 +1985,155 @@ export function App() {
       effectiveDayPlan.slotType,
       baseModalExerciseId,
       applyScope,
+      getDayAutoAdjustments,
+      showToast,
+    ]
+  );
+
+  const handleRungPathSwap = useCallback(
+    (skillId: SkillId, targetIdx: number, direction: -1 | 1) => {
+      const ladder = SKILL_LADDERS[skillId];
+      const nextRungData = ladder?.rungs[targetIdx];
+      if (!ladder || !nextRungData || !modalTarget) return;
+
+      const snapshot = stateRef.current;
+      const prevModalExerciseId = modalTarget.exerciseId;
+      const nextRung = nextRungData.rung;
+      const nextExerciseId = nextRungData.exerciseId;
+      const nowMs = Date.now();
+      const dateKey = todayMetaRef.current.dateKey;
+      const currentEval = snapshot.profile.evaluations[skillId];
+      const prevEvalRung = currentEval?.currentRung ?? 0;
+      const rxId = modalTarget.prescriptionId;
+      const slotKey = liveModalPrescription
+        ? `${effectiveDayPlan.slotType}_${liveModalPrescription.blockLabel}`
+        : null;
+
+      let pathState: PersistedState;
+      if (direction === 1 && nextRung > prevEvalRung) {
+        const graduated = graduateSkill(snapshot, skillId, nextRung);
+        pathState = {
+          ...graduated,
+          profile: {
+            ...graduated.profile,
+            evaluations: {
+              ...graduated.profile.evaluations,
+              [skillId]: {
+                ...graduated.profile.evaluations[skillId]!,
+                evaluatedAt: dateKey,
+              },
+            },
+          },
+        };
+      } else {
+        const nextEval: SkillEvaluation = {
+          ...(currentEval ?? { skillId, currentRung: prevEvalRung, evaluatedAt: dateKey }),
+          skillId,
+          currentRung: nextRung,
+          readyToGraduate: false,
+          evaluatedAt: dateKey,
+        };
+        const updatedGtgItems = snapshot.gtgItems.map((item) => {
+          if (item.skillId !== skillId) return item;
+          const baseMax = nextRungData.isIsometric
+            ? nextEval.maxHoldSec ??
+              Math.max(6, Math.round((nextRungData.targetHoldSec ?? 12) * 0.65))
+            : nextEval.maxReps ??
+              Math.max(1, Math.round((nextRungData.targetReps ?? 4) * 0.7));
+          const dosed = calculatePrilepin(
+            baseMax,
+            nextRungData.isIsometric,
+            'grease_the_groove'
+          );
+          const keepKickupHold = nextRungData.exerciseId === 'hs_kickup_drill';
+          return {
+            ...item,
+            exerciseId: nextRungData.exerciseId,
+            label: nextRungData.label,
+            isIsometric: nextRungData.isIsometric,
+            targetHoldSec: nextRungData.isIsometric
+              ? dosed.perSetTarget
+              : keepKickupHold
+                ? item.targetHoldSec ?? 5
+                : undefined,
+            targetReps: nextRungData.isIsometric ? undefined : dosed.perSetTarget,
+            cue: nextRungData.isIsometric
+              ? `${dosed.perSetTarget}s sub-max holds (RPE ≤ 6), crisp form.`
+              : keepKickupHold
+                ? `${dosed.perSetTarget} fresh kick-up${dosed.perSetTarget > 1 ? 's' : ''} aiming ~${item.targetHoldSec ?? 5}s quiet catch.`
+                : `${dosed.perSetTarget} crisp rep(s) (RPE ≤ 6), stop fresh.`,
+          };
+        });
+        pathState = {
+          ...snapshot,
+          profile: {
+            ...snapshot.profile,
+            evaluations: {
+              ...snapshot.profile.evaluations,
+              [skillId]: nextEval,
+            },
+            updatedAt: new Date(nowMs).toISOString(),
+          },
+          gtgItems: updatedGtgItems,
+          exerciseOverrides: stripSkillOverrides(snapshot.exerciseOverrides, skillId),
+          slotOverrides: stripSkillOverrides(snapshot.slotOverrides, skillId),
+          updatedAt: new Date(nowMs).toISOString(),
+        };
+      }
+
+      const nextExOv = { ...(pathState.exerciseOverrides ?? {}) };
+      const nextSlotOv = { ...(pathState.slotOverrides ?? {}) };
+      if (rxId) delete nextExOv[rxId];
+      if (slotKey) delete nextSlotOv[slotKey];
+
+      const cleanedState: PersistedState = {
+        ...pathState,
+        exerciseOverrides: nextExOv,
+        slotOverrides: nextSlotOv,
+      };
+
+      const nextState = recordStrengthSignal(
+        cleanedState,
+        skillId,
+        direction === -1 ? 'easier_rung' : 'harder_rung',
+        {
+          timestampMs: nowMs,
+          dateKey,
+          note: `R${prevEvalRung} → R${nextRung}`,
+        }
+      );
+
+      const newAdjs = diffAutoAdjustments(
+        getDayAutoAdjustments(snapshot),
+        getDayAutoAdjustments(nextState)
+      );
+
+      setState(nextState);
+      setModalTarget((prev) =>
+        prev ? { ...prev, exerciseId: nextExerciseId } : null
+      );
+
+      const shortName = EXERCISE_DB[nextExerciseId]?.shortName ?? nextRungData.label;
+      const baseMsg = `Path updated: ${ladder.shortName} R${nextRung} (${shortName})`;
+      const msg =
+        newAdjs.length > 0
+          ? `${baseMsg} · ${formatAutoAdjustmentSuffix(newAdjs[0])}`
+          : baseMsg;
+
+      showToast(msg, () => {
+        setState(snapshot);
+        setModalTarget((prev) =>
+          prev && prev.exerciseId === nextExerciseId
+            ? { ...prev, exerciseId: prevModalExerciseId }
+            : prev
+        );
+      });
+    },
+    [
+      modalTarget,
+      liveModalPrescription,
+      effectiveDayPlan.slotType,
+      getDayAutoAdjustments,
       showToast,
     ]
   );
@@ -1779,20 +2198,28 @@ export function App() {
       onRegress: () => {
         tickHaptic(12);
         const nextRung = ladder.rungs[currentIdx - 1];
-        if (nextRung) {
+        if (!nextRung) return;
+        if (rungSwapScope === 'path' && !modalTarget.footballTemplateId) {
+          handleRungPathSwap(skillId, currentIdx - 1, -1);
+        } else {
           applyPrescriptionSwap(
             nextRung.exerciseId,
-            EXERCISE_DB[nextRung.exerciseId]?.shortName ?? nextRung.label
+            EXERCISE_DB[nextRung.exerciseId]?.shortName ?? nextRung.label,
+            'week'
           );
         }
       },
       onProgress: () => {
         tickHaptic(12);
         const nextRung = ladder.rungs[currentIdx + 1];
-        if (nextRung) {
+        if (!nextRung) return;
+        if (rungSwapScope === 'path' && !modalTarget.footballTemplateId) {
+          handleRungPathSwap(skillId, currentIdx + 1, 1);
+        } else {
           applyPrescriptionSwap(
             nextRung.exerciseId,
-            EXERCISE_DB[nextRung.exerciseId]?.shortName ?? nextRung.label
+            EXERCISE_DB[nextRung.exerciseId]?.shortName ?? nextRung.label,
+            'week'
           );
         }
       },
@@ -1807,6 +2234,8 @@ export function App() {
     state.exerciseOverrides,
     state.slotOverrides,
     baseModalExerciseId,
+    rungSwapScope,
+    handleRungPathSwap,
     applyPrescriptionSwap,
     showToast,
   ]);
@@ -1822,7 +2251,13 @@ export function App() {
 
   const modalMicroStepInfo = useMemo(() => {
     if (!modalSkillId || modalRung === undefined) return undefined;
-    return getActiveMicroStep(state, modalSkillId, modalRung);
+    const info = getActiveMicroStep(state, modalSkillId, modalRung);
+    const maxRung = Math.max(0, (SKILL_LADDERS[modalSkillId]?.rungs.length ?? 1) - 1);
+    return {
+      ...info,
+      canCrossDown: modalRung > 0 || info.index > 0,
+      canCrossUp: modalRung < maxRung || info.index < info.total - 1,
+    };
   }, [state, modalSkillId, modalRung]);
 
   const lateralSwaps: ExerciseLateralSwap[] = useMemo(() => {
@@ -1918,6 +2353,7 @@ export function App() {
               gtgLogs={todayGtgLogs}
               gtgOverrideFull={isGtgFullOverrideToday}
               gtgHint={activePrimaryRewire.gtgHint}
+              coachPlan={todayCoachPlan}
               onSelectDay={handleSelectDay}
               onOpenSwapper={() => setSwapperOpen(true)}
               onOpenSkipSheet={() => setSkipSheetOpen(true)}
@@ -1942,6 +2378,7 @@ export function App() {
               onOpenExercise={(exerciseId, prescription = null, accent) => {
                 setReturnToLibrary(false);
                 setApplyScope('week');
+                setRungSwapScope('path');
                 setModalTarget({
                   exerciseId,
                   prescriptionId: prescription?.id ?? null,
@@ -2011,6 +2448,7 @@ export function App() {
                   footballTemplateId
                 ) => {
                   setReturnToLibrary(false);
+                  setRungSwapScope('path');
                   setModalTarget({
                     exerciseId,
                     prescriptionId: prescription?.id ?? null,
@@ -2030,6 +2468,8 @@ export function App() {
                 libraryCount={visibleLibraryCount}
                 canInstall={Boolean(installPrompt)}
                 priorityRecommendation={priorityRecommendation}
+                coachPlans={allCoachPlans}
+                onStepUpSkill={handleStepUpSkill}
                 onOpenGoals={handleOpenGoals}
                 onInstallApp={() => void handleInstallApp()}
                 onOpenLibrary={() => {
@@ -2046,6 +2486,7 @@ export function App() {
                 onGraduateSkill={handleGraduateSkill}
                 onOpenExercise={(exerciseId) => {
                   setReturnToLibrary(false);
+                  setRungSwapScope('path');
                   setModalTarget({ exerciseId, prescriptionId: null });
                 }}
                 onExportJson={handleExportJson}
@@ -2090,6 +2531,10 @@ export function App() {
           }}
           accent={modalTarget?.accent}
           ladderInfo={modalLadderInfo}
+          rungSwapScope={
+            modalTarget && !modalTarget.footballTemplateId ? rungSwapScope : undefined
+          }
+          onChangeRungSwapScope={setRungSwapScope}
           lateralSwaps={lateralSwaps}
           applyScope={
             modalTarget?.prescriptionId && !modalTarget.footballTemplateId
@@ -2178,6 +2623,7 @@ export function App() {
               pinnedExerciseIds={state.pinnedExerciseIds ?? []}
               onSelectExercise={(id) => {
                 setReturnToLibrary(true);
+                setRungSwapScope('path');
                 setModalTarget({ exerciseId: id, prescriptionId: null });
               }}
             />

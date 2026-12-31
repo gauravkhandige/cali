@@ -13,6 +13,7 @@ import {
   SCHEMA_VERSION,
   type AthleteProfile,
   type BandLevel,
+  type CoachPlan,
   type CompiledProgram,
   type DayIndex,
   type DaySlotType,
@@ -21,9 +22,11 @@ import {
   type GoalRole,
   type GraduationGate,
   type IntensityMode,
+  type PersistedState,
   type PhasePlan,
   type PrimaryGoalId,
   type SkillId,
+  type SkillStrengthState,
   type WeekPlan,
   type WorkoutDayPlan,
 } from '../types/training';
@@ -34,6 +37,7 @@ import {
   getActiveBottleneck,
   getBottleneckRewire,
 } from './bottleneckEngine';
+import { deriveCoachPlan, parseMicroStepDosing } from './coachIntelligence';
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -255,10 +259,37 @@ const PHASE_META: Array<{
   },
 ];
 
+export interface AutoAdjustment {
+  slot: string;
+  fromId: string;
+  toId: string;
+  reason: string;
+}
+
+export interface SessionCoherenceContext {
+  profile: AthleteProfile;
+  waveStage: WaveStage;
+  phaseNumber?: number;
+  weekInPhase?: number;
+  slotType?: DaySlotType;
+  overriddenSlots?: Set<string>;
+  bandLevels?: Partial<Record<SkillId, BandLevel>>;
+  microStepIndex?: Partial<Record<string, number>>;
+  skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
+  coachPlans?: Partial<Record<SkillId, CoachPlan>>;
+}
+
+export interface CompiledDayWithMeta {
+  dayPlan: WorkoutDayPlan;
+  autoAdjustments: AutoAdjustment[];
+}
+
 export interface CompileProgramOptions {
   slotOverrides?: Record<string, string>;
   bandLevels?: Partial<Record<SkillId, BandLevel>>;
   microStepIndex?: Partial<Record<string, number>>;
+  skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
+  coachPlans?: Partial<Record<SkillId, CoachPlan>>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -371,6 +402,14 @@ function getPressExercisePair(
   profile: AthleteProfile,
   phaseNumber: number
 ): { primaryId: string; primaryRung: number; companionId: string; companionRung: number } {
+  if (getBaseRung(profile, 'press_hs') === 0 && phaseNumber === 1) {
+    return {
+      primaryId: 'press_seated_compression',
+      primaryRung: 0,
+      companionId: 'press_wall_tiptoe_float',
+      companionRung: 1,
+    };
+  }
   if (needsPressNegatives(profile)) {
     if (phaseNumber === 1) {
       return {
@@ -1161,6 +1200,458 @@ function resolveMicroStepLabel(
   return undefined;
 }
 
+function weightedSuffixForExercise(
+  exerciseId: string,
+  profile: AthleteProfile
+): string | undefined {
+  if (exerciseId === 'w_pullup' && profile.benchmarks.weightedPullUpKg) {
+    return `(+${profile.benchmarks.weightedPullUpKg} kg)`;
+  }
+  if (exerciseId === 'w_dip' && profile.benchmarks.weightedDipKg) {
+    return `(+${profile.benchmarks.weightedDipKg} kg)`;
+  }
+  if (exerciseId === 'w_decline_pushup' && profile.benchmarks.weightedDeclinePushUpKg) {
+    return `(+${profile.benchmarks.weightedDeclinePushUpKg} kg)`;
+  }
+  return undefined;
+}
+
+function getWaveStageWeekFallback(waveStage: WaveStage): number {
+  if (waveStage === 'volume') return 2;
+  if (waveStage === 'peak') return 3;
+  if (waveStage === 'deload') return 4;
+  return 1;
+}
+
+function applyMicroStepDosingToFields(params: {
+  exerciseId: string;
+  skillId: SkillId | undefined;
+  rung: number | undefined;
+  isIsometric: boolean;
+  sets: number;
+  targetHoldSec: number | undefined;
+  targetReps: number | undefined;
+  setsReps: string;
+  tempoOrHold: string;
+  intensity: string;
+  bandAssistance: string | undefined;
+  profile: AthleteProfile;
+  microStepIndex?: Partial<Record<string, number>>;
+}): {
+  setsReps: string;
+  tempoOrHold: string;
+  intensity: string;
+  bandAssistance: string | undefined;
+} {
+  const {
+    exerciseId,
+    skillId,
+    rung,
+    isIsometric,
+    sets,
+    setsReps,
+    tempoOrHold,
+    intensity,
+    bandAssistance,
+    profile,
+    microStepIndex,
+  } = params;
+
+  if (skillId === undefined || rung === undefined) {
+    return { setsReps, tempoOrHold, intensity, bandAssistance };
+  }
+
+  const clampedRung = clamp(Math.round(rung), 0, 7);
+  const stepKey = formatMicroStepKey(skillId, clampedRung);
+  const rawIdx = microStepIndex?.[stepKey];
+  const hasExplicitStep =
+    rawIdx !== undefined && typeof rawIdx === 'number' && Number.isFinite(rawIdx);
+  const stepIdx = hasExplicitStep ? Math.max(0, Math.round(rawIdx)) : 0;
+  const maxHoldForDosing = isIsometric
+    ? getCalibratedMaxHold(profile, skillId, clampedRung)
+    : undefined;
+
+  const dosing = parseMicroStepDosing(skillId, clampedRung, stepIdx, maxHoldForDosing);
+  let nextSetsReps = setsReps;
+  let nextTempoOrHold = tempoOrHold;
+  let nextIntensity = intensity;
+  let nextBand = bandAssistance;
+
+  if (dosing.isClusterHold && clampedRung >= 2) {
+    const miniHold =
+      maxHoldForDosing !== undefined && maxHoldForDosing <= 4 ? 2 : 3;
+    nextSetsReps = `${sets} × (${miniHold}s + ${miniHold}s + ${miniHold}s) · 15s shake`;
+    nextTempoOrHold =
+      dosing.tempoOrHoldOverride ?? `${miniHold}s cluster holds · 15s shake`;
+    return {
+      setsReps: nextSetsReps,
+      tempoOrHold: nextTempoOrHold,
+      intensity: nextIntensity,
+      bandAssistance: nextBand,
+    };
+  }
+
+  if (!hasExplicitStep) {
+    return { setsReps, tempoOrHold, intensity, bandAssistance };
+  }
+
+  if (dosing.bandLabel) {
+    nextBand = dosing.bandLabel;
+    if (!/\bband\b/i.test(nextIntensity)) {
+      nextIntensity = `${dosing.bandLabel} · ${nextIntensity}`;
+    }
+  }
+
+  if (exerciseId === 'hspu_wall_partial' && dosing.heightCue) {
+    nextTempoOrHold = `Dead-Stop · ${dosing.heightCue}`;
+  } else if (dosing.tempoOrHoldOverride) {
+    if (dosing.heightCue) {
+      nextTempoOrHold = `${dosing.tempoOrHoldOverride} · ${dosing.heightCue}`;
+    } else if (dosing.leanCmHint !== undefined) {
+      nextTempoOrHold = `0° Lock · Lean +${dosing.leanCmHint} cm · ${dosing.tempoOrHoldOverride}`;
+    } else {
+      nextTempoOrHold = dosing.tempoOrHoldOverride;
+    }
+  } else if (
+    dosing.heightCue &&
+    !nextTempoOrHold.toLowerCase().includes(dosing.heightCue.toLowerCase())
+  ) {
+    nextTempoOrHold = `${nextTempoOrHold} · ${dosing.heightCue}`;
+  } else if (
+    dosing.leanCmHint !== undefined &&
+    !nextTempoOrHold.toLowerCase().includes('lean')
+  ) {
+    nextTempoOrHold = `0° Lock · Lean +${dosing.leanCmHint} cm`;
+  }
+
+  return {
+    setsReps: nextSetsReps,
+    tempoOrHold: nextTempoOrHold,
+    intensity: nextIntensity,
+    bandAssistance: nextBand,
+  };
+}
+
+interface RecomputeTargetParams {
+  id: string;
+  blockLabel: string;
+  pairGroup: 'A' | 'B' | 'C';
+  targetExerciseId: string;
+  slotType: DaySlotType;
+  profile: AthleteProfile;
+  waveStage: WaveStage;
+  phaseNumber: number;
+  weekInPhase: number;
+  fallbackBaseSets?: number;
+  preserveDefaultTempo?: boolean;
+  swappedForCervical?: boolean;
+  cervicalSourceIsIso?: boolean;
+  roleOverride?: string;
+  restMobilityNote?: string;
+  restMobilityExerciseId?: string;
+  bandLevels?: Partial<Record<SkillId, BandLevel>>;
+  microStepIndex?: Partial<Record<string, number>>;
+}
+
+function recomputePrescriptionForTarget(
+  params: RecomputeTargetParams
+): ExercisePrescription {
+  const {
+    id,
+    blockLabel,
+    pairGroup,
+    targetExerciseId,
+    slotType,
+    profile,
+    waveStage,
+    phaseNumber,
+    weekInPhase,
+    fallbackBaseSets,
+    preserveDefaultTempo = false,
+    swappedForCervical = false,
+    cervicalSourceIsIso,
+    roleOverride,
+    restMobilityNote,
+    restMobilityExerciseId,
+    bandLevels,
+    microStepIndex,
+  } = params;
+
+  const isDeload = waveStage === 'deload';
+  const intensityMode = profile.intensityMode;
+  const exerciseDef = EXERCISE_DB[targetExerciseId];
+  const isIsometric = exerciseDef?.isIsometric ?? false;
+  const skillId = exerciseDef?.skillId;
+  const rung = exerciseDef?.rung;
+
+  const defaultBaseSets =
+    fallbackBaseSets ??
+    (pairGroup === 'C' ? 3 : exerciseDef?.category === 'mobility' ? 2 : 3);
+
+  let baseSets = defaultBaseSets;
+  let targetHoldSec: number | undefined;
+  let targetReps: number | undefined;
+  let suffix: string | undefined;
+  let tempoOrHold: string;
+  let intensity: string;
+  let restCue: string;
+  let bandAssistance: string | undefined;
+
+  if (NEGATIVE_EXERCISE_IDS.has(targetExerciseId)) {
+    const skillForNeg = skillId ?? 'press_hs';
+    const rungForNeg = rung ?? 2;
+    const ecc = calculatePrilepin(
+      getCalibratedMaxReps(profile, skillForNeg, rungForNeg),
+      false,
+      'eccentric'
+    );
+    const lowerSec =
+      waveStage === 'accumulation'
+        ? 4
+        : waveStage === 'volume'
+          ? 5
+          : waveStage === 'peak'
+            ? 6
+            : 3;
+    const negBandSkill: SkillId | undefined =
+      targetExerciseId === 'hspu_wall_eccentric' || targetExerciseId === 'press_ctw_straddle_neg'
+        ? undefined
+        : skillId;
+    const explicitBand = negBandSkill
+      ? bandLevels?.[negBandSkill] ?? profile.evaluations[negBandSkill]?.bandLevel
+      : undefined;
+    const resolvedBand =
+      negBandSkill && explicitBand && explicitBand !== 'none'
+        ? bandForPhase(negBandSkill, phaseNumber, weekInPhase, profile, bandLevels)
+        : undefined;
+
+    baseSets = clamp(ecc.sets, 2, 3);
+    targetReps = clamp(ecc.perSetTarget, 2, 3);
+    targetHoldSec = undefined;
+    restCue = ecc.restCue;
+    tempoOrHold = preserveDefaultTempo
+      ? exerciseDef?.defaultTempoOrHold ?? `Tempo ${lowerSec}-0-X (Cluster Neg)`
+      : isDeload
+        ? 'Tempo 3-0-X · Crisp Neg'
+        : `Tempo ${lowerSec}-0-X (Cluster Neg)`;
+    intensity = waveIntensityLabel(waveStage, resolvedBand);
+    bandAssistance = resolvedBand ?? exerciseDef?.bandHint;
+  } else if (skillId !== undefined && rung !== undefined) {
+    const recomputedSpec = skillSpec(
+      profile,
+      skillId,
+      rung,
+      blockLabel,
+      pairGroup,
+      defaultBaseSets,
+      weekInPhase,
+      waveStage,
+      phaseNumber,
+      undefined,
+      bandLevels
+    );
+    baseSets = recomputedSpec.baseSets;
+    targetHoldSec = recomputedSpec.isIsometric ? recomputedSpec.targetHoldSec : undefined;
+    targetReps = !recomputedSpec.isIsometric ? recomputedSpec.targetReps : undefined;
+    tempoOrHold = preserveDefaultTempo
+      ? exerciseDef?.defaultTempoOrHold ?? recomputedSpec.tempoOrHold
+      : recomputedSpec.tempoOrHold;
+    intensity = recomputedSpec.intensity;
+    restCue = recomputedSpec.restCue ?? restCueForBlock(blockLabel, pairGroup);
+    bandAssistance = recomputedSpec.bandAssistance ?? exerciseDef?.bandHint;
+  } else {
+    const cfg = BOTTLENECK_BASE_DOSING[targetExerciseId];
+    const cat = exerciseDef?.category;
+    const fallbackHold =
+      cat === 'mobility' || cat === 'prehab'
+        ? 35
+        : cat === 'core'
+          ? 18
+          : cat === 'sa_push' || cat === 'sa_pull' || cat === 'sa_skill'
+            ? 12
+            : 20;
+    const fallbackReps =
+      cat === 'ba_push' || cat === 'ba_pull' ? 7 : cat === 'core' ? 8 : 6;
+    const built = isIsometric
+      ? buildIsoWaveSpec(
+          blockLabel,
+          pairGroup,
+          targetExerciseId,
+          defaultBaseSets,
+          cfg?.isIso ? cfg.base : fallbackHold,
+          waveStage,
+          {
+            tempoBase: cfg?.tempoBase,
+            tempoVol: cfg?.tempoVol,
+            tempoPeak: cfg?.tempoPeak,
+          }
+        )
+      : buildDynamicWaveSpec(
+          blockLabel,
+          pairGroup,
+          targetExerciseId,
+          defaultBaseSets,
+          !cfg?.isIso && cfg ? cfg.base : fallbackReps,
+          waveStage,
+          {
+            tempoBase: cfg?.tempoBase,
+            tempoVol: cfg?.tempoVol,
+            tempoPeak: cfg?.tempoPeak,
+          }
+        );
+
+    const bandSkillId: SkillId | undefined =
+      targetExerciseId === 'fl_band_full'
+        ? 'front_lever'
+        : targetExerciseId === 'press_band_straddle_liftoff'
+          ? 'press_hs'
+          : targetExerciseId === 'hspu_banded'
+            ? 'hspu'
+            : undefined;
+    const resolvedBand = bandSkillId
+      ? bandForPhase(bandSkillId, phaseNumber, weekInPhase, profile, bandLevels)
+      : undefined;
+
+    baseSets = built.baseSets;
+    targetHoldSec = isIsometric ? built.targetHoldSec : undefined;
+    targetReps = !isIsometric ? built.targetReps : undefined;
+    suffix = weightedSuffixForExercise(targetExerciseId, profile);
+    tempoOrHold = preserveDefaultTempo
+      ? exerciseDef?.defaultTempoOrHold ?? built.tempoOrHold
+      : cfg
+        ? built.tempoOrHold
+        : exerciseDef?.defaultTempoOrHold ?? built.tempoOrHold;
+    intensity = waveIntensityLabel(waveStage, resolvedBand);
+    restCue = restCueForBlock(blockLabel, pairGroup);
+    bandAssistance = resolvedBand ?? exerciseDef?.bandHint;
+  }
+
+  // Keep proven cervical-safe dosing overrides for automatic axial swaps
+  if (swappedForCervical) {
+    if (!isIsometric && cervicalSourceIsIso) {
+      targetReps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
+      targetHoldSec = undefined;
+    } else if (isIsometric && cervicalSourceIsIso === false) {
+      targetHoldSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
+      targetReps = undefined;
+    }
+    if (targetExerciseId === 'db_overhead_press') {
+      targetReps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
+      targetHoldSec = undefined;
+    } else if (targetExerciseId === 'press_seated_compression') {
+      targetHoldSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
+      targetReps = undefined;
+    } else if (targetExerciseId === 'bar_hang_hollow') {
+      targetHoldSec = waveStage === 'volume' ? 30 : waveStage === 'peak' ? 35 : 25;
+      targetReps = undefined;
+    } else if (targetExerciseId === 'mob_pike_compression') {
+      targetHoldSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
+      targetReps = undefined;
+    } else if (targetExerciseId === 'mob_pancake_stretch') {
+      targetHoldSec = waveStage === 'volume' ? 40 : waveStage === 'peak' ? 45 : 35;
+      targetReps = undefined;
+    } else if (targetExerciseId === 'lsit_parallettes') {
+      targetHoldSec = waveStage === 'volume' ? 14 : waveStage === 'peak' ? 16 : 12;
+      targetReps = undefined;
+    } else if (targetExerciseId === 'hollow_body_rock') {
+      targetHoldSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
+      targetReps = undefined;
+    }
+  }
+
+  const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(targetExerciseId);
+  const sets = adjustSets(
+    baseSets,
+    intensityMode,
+    isDeload,
+    isNeckAdjacent || swappedForCervical
+  );
+
+  let setsReps = buildSetsReps(sets, isIsometric, targetHoldSec, targetReps, suffix);
+  const applied = applyMicroStepDosingToFields({
+    exerciseId: targetExerciseId,
+    skillId,
+    rung,
+    isIsometric,
+    sets,
+    targetHoldSec,
+    targetReps,
+    setsReps,
+    tempoOrHold,
+    intensity,
+    bandAssistance,
+    profile,
+    microStepIndex,
+  });
+  setsReps = applied.setsReps;
+  tempoOrHold = applied.tempoOrHold;
+  intensity = applied.intensity;
+  bandAssistance = applied.bandAssistance;
+
+  const isGoalSa =
+    profile.primaryGoal === 'press_hs' ||
+    profile.primaryGoal === 'front_lever' ||
+    profile.primaryGoal === 'planche';
+  const isPrimaryA1PeakTest =
+    isDeload &&
+    blockLabel === 'A1' &&
+    (isGoalSa ? slotType === 'sa_a' : slotType === 'ba_a');
+
+  const keyCue = resolveKeyCue(targetExerciseId);
+  const progressionTrigger = isPrimaryA1PeakTest
+    ? 'W4 Peak Test: 1–2 crisp primers → 1 fresh max clean hold/rep (stop on first bend/arch); log in Skills / W4 Test.'
+    : isDeload
+      ? 'Deload check: crisp pain-free form → attempt Phase Gate test.'
+      : resolveProgressionTrigger(targetExerciseId);
+  const role = roleOverride?.trim() || exerciseDef?.defaultRole || 'Quality Skill Work';
+  const stopRule =
+    exerciseDef?.stopRule || 'Stop set immediately if tempo or posture breaks.';
+  const unlockRule = isPrimaryA1PeakTest
+    ? 'Log fresh W4 max in Skills or Plan → W4 Test to auto-redose Phase N+1.'
+    : isDeload
+      ? 'Crisp pain-free deload sets → test Phase Graduation Gate.'
+      : exerciseDef?.unlockRule || progressionTrigger;
+  const microStepLabel = resolveMicroStepLabel(
+    targetExerciseId,
+    '',
+    skillId,
+    rung,
+    microStepIndex
+  );
+  const safeMobility = resolveRestMobility(
+    restMobilityExerciseId,
+    restMobilityNote,
+    profile.equipmentAvailable
+  );
+
+  return {
+    id,
+    blockLabel,
+    exerciseId: targetExerciseId,
+    name: resolveExerciseName(targetExerciseId),
+    sets,
+    setsReps,
+    tempoOrHold,
+    intensity,
+    restCue,
+    keyCue,
+    progressionTrigger,
+    role,
+    stopRule,
+    unlockRule,
+    microStepLabel,
+    isIsometric,
+    targetHoldSec,
+    targetReps,
+    pairGroup,
+    restMobilityNote: safeMobility.restMobilityNote,
+    restMobilityExerciseId: safeMobility.restMobilityExerciseId,
+    skillId,
+    rung,
+    bandAssistance,
+  };
+}
+
 function finalizePrescription(
   spec: RawPrescriptionSpec,
   weekNumber: number,
@@ -1169,13 +1660,15 @@ function finalizePrescription(
   waveStage: WaveStage,
   exerciseOverrides?: Record<string, string>,
   slotOverrides?: Record<string, string>,
-  microStepIndex?: Partial<Record<string, number>>
-): ExercisePrescription {
+  microStepIndex?: Partial<Record<string, number>>,
+  bandLevels?: Partial<Record<SkillId, BandLevel>>
+): { prescription: ExercisePrescription; wasManuallyOverridden: boolean } {
   const id = `w${weekNumber}_${slotType}_${spec.blockLabel}`;
   const slotKey = `${slotType}_${spec.blockLabel}`;
+  const phaseNumber = Math.ceil(weekNumber / 4);
+  const weekInPhase = ((weekNumber - 1) % 4) + 1;
   const isDeload = waveStage === 'deload';
   const intensityMode = profile.intensityMode;
-  const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(spec.exerciseId);
 
   const allowWeighted = spec.pairGroup === 'C';
   let finalExerciseId = applyEquipmentFallback(
@@ -1204,96 +1697,74 @@ function finalizePrescription(
   );
   if (wasManuallyOverridden && overrideCandidate) {
     finalExerciseId = overrideCandidate;
+    // Manual override supersedes automatic cervical swap dosing
+    swappedForCervical = false;
   }
 
+  const sameExercise = finalExerciseId === spec.exerciseId;
+
+  if (!sameExercise) {
+    const prescription = recomputePrescriptionForTarget({
+      id,
+      blockLabel: spec.blockLabel,
+      pairGroup: spec.pairGroup,
+      targetExerciseId: finalExerciseId,
+      slotType,
+      profile,
+      waveStage,
+      phaseNumber,
+      weekInPhase,
+      fallbackBaseSets: swappedForCervical ? spec.baseSets : undefined,
+      preserveDefaultTempo: wasManuallyOverridden,
+      swappedForCervical,
+      cervicalSourceIsIso: swappedForCervical ? spec.isIsometric : undefined,
+      restMobilityNote: spec.restMobilityNote,
+      restMobilityExerciseId: spec.restMobilityExerciseId,
+      bandLevels,
+      microStepIndex,
+    });
+    return { prescription, wasManuallyOverridden };
+  }
+
+  const isNeckAdjacent = NECK_ADJACENT_HEAVY_IDS.has(finalExerciseId);
   const sets = adjustSets(
     spec.baseSets,
     intensityMode,
     isDeload,
-    isNeckAdjacent || swappedForCervical
+    isNeckAdjacent
   );
 
   const exerciseDef = EXERCISE_DB[finalExerciseId];
   const isIsometric = exerciseDef ? exerciseDef.isIsometric : spec.isIsometric;
-  const sameExercise = finalExerciseId === spec.exerciseId;
+  const holdSec = isIsometric ? spec.targetHoldSec ?? 12 : undefined;
+  const reps = !isIsometric ? spec.targetReps ?? 8 : undefined;
+  const skillId = spec.skillId ?? exerciseDef?.skillId;
+  const rung = spec.rung ?? exerciseDef?.rung;
 
-  let holdSec = isIsometric ? spec.targetHoldSec ?? 12 : undefined;
-  let reps = !isIsometric ? spec.targetReps ?? 8 : undefined;
-  if (swappedForCervical && !isIsometric && spec.isIsometric) {
-    reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
-    holdSec = undefined;
-  }
-  if (swappedForCervical && isIsometric && !spec.isIsometric) {
-    holdSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
-    reps = undefined;
-  }
-  if (swappedForCervical && finalExerciseId === 'db_overhead_press') {
-    reps = waveStage === 'volume' ? 9 : waveStage === 'peak' ? 10 : 8;
-  }
-  if (swappedForCervical && finalExerciseId === 'press_seated_compression') {
-    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
-  }
-  if (swappedForCervical && finalExerciseId === 'bar_hang_hollow') {
-    holdSec = waveStage === 'volume' ? 30 : waveStage === 'peak' ? 35 : 25;
-  }
-  if (swappedForCervical && finalExerciseId === 'mob_pike_compression') {
-    holdSec = waveStage === 'volume' ? 20 : waveStage === 'peak' ? 24 : 16;
-  }
-  if (swappedForCervical && finalExerciseId === 'mob_pancake_stretch') {
-    holdSec = waveStage === 'volume' ? 40 : waveStage === 'peak' ? 45 : 35;
-  }
-  if (swappedForCervical && finalExerciseId === 'lsit_parallettes') {
-    holdSec = waveStage === 'volume' ? 14 : waveStage === 'peak' ? 16 : 12;
-  }
-  if (swappedForCervical && finalExerciseId === 'hollow_body_rock') {
-    holdSec = waveStage === 'volume' ? 22 : waveStage === 'peak' ? 25 : 20;
-  }
+  let setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, spec.suffix);
+  let tempoOrHold = spec.tempoOrHold;
+  let intensity = spec.intensity;
+  let bandAssistance = spec.bandAssistance ?? exerciseDef?.bandHint;
 
-  // Keep hold/rep dosing biomechanically accurate when swapping onto a different movement mode
-  if (!sameExercise && !swappedForCervical) {
-    const swappedSkill = exerciseDef?.skillId;
-    const swappedRung = exerciseDef?.rung;
-    const rungData =
-      swappedSkill !== undefined && swappedRung !== undefined
-        ? getLadderRung(swappedSkill, swappedRung)
-        : undefined;
-
-    if (isIsometric && !spec.isIsometric) {
-      const targetMax =
-        swappedSkill !== undefined && swappedRung !== undefined
-          ? getCalibratedMaxHold(profile, swappedSkill, swappedRung)
-          : rungData?.targetHoldSec ?? 12;
-      const baseHold = Math.max(1, calculatePrilepin(targetMax, true, 'strength').perSetTarget);
-      holdSec =
-        waveStage === 'peak'
-          ? targetMax >= 2
-            ? Math.min(targetMax - 1, Math.max(baseHold, Math.min(Math.floor(targetMax * 0.82), baseHold + 1)))
-            : 1
-          : waveStage === 'volume'
-            ? targetMax >= 2
-              ? Math.min(targetMax - 1, baseHold + 1)
-              : 1
-            : baseHold;
-      reps = undefined;
-    } else if (!isIsometric && spec.isIsometric) {
-      const baseReps = Math.max(
-        1,
-        Math.min(
-          rungData?.targetReps ?? 6,
-          swappedSkill !== undefined && swappedRung !== undefined
-            ? calculatePrilepin(
-                getCalibratedMaxReps(profile, swappedSkill, swappedRung),
-                false,
-                'strength'
-              ).perSetTarget
-            : 5
-        )
-      );
-      reps =
-        waveStage === 'peak' ? baseReps + 2 : waveStage === 'volume' ? baseReps + 1 : baseReps;
-      holdSec = undefined;
-    }
-  }
+  const applied = applyMicroStepDosingToFields({
+    exerciseId: finalExerciseId,
+    skillId,
+    rung,
+    isIsometric,
+    sets,
+    targetHoldSec: holdSec,
+    targetReps: reps,
+    setsReps,
+    tempoOrHold,
+    intensity,
+    bandAssistance,
+    profile,
+    microStepIndex,
+  });
+  setsReps = applied.setsReps;
+  tempoOrHold = applied.tempoOrHold;
+  intensity = applied.intensity;
+  bandAssistance = applied.bandAssistance;
 
   const isGoalSa =
     profile.primaryGoal === 'press_hs' ||
@@ -1304,40 +1775,25 @@ function finalizePrescription(
     spec.blockLabel === 'A1' &&
     (isGoalSa ? slotType === 'sa_a' : slotType === 'ba_a');
 
-  const setsReps = buildSetsReps(sets, isIsometric, holdSec, reps, sameExercise ? spec.suffix : undefined);
   const name = resolveExerciseName(finalExerciseId);
   const restCue = spec.restCue ?? restCueForBlock(spec.blockLabel, spec.pairGroup);
-  const keyCue = resolveKeyCue(
-    finalExerciseId,
-    sameExercise ? spec.keyCue : undefined
-  );
+  const keyCue = resolveKeyCue(finalExerciseId, spec.keyCue);
   const progressionTrigger = isPrimaryA1PeakTest
     ? 'W4 Peak Test: 1–2 crisp primers → 1 fresh max clean hold/rep (stop on first bend/arch); log in Skills / W4 Test.'
     : isDeload
       ? 'Deload check: crisp pain-free form → attempt Phase Gate test.'
-      : resolveProgressionTrigger(
-          finalExerciseId,
-          sameExercise ? spec.progressionTrigger : undefined
-        );
-
-  const tempoOrHold = sameExercise
-    ? spec.tempoOrHold
-    : exerciseDef?.defaultTempoOrHold ?? (isIsometric ? '0° Lock · Static' : 'Tempo 3-1-X');
+      : resolveProgressionTrigger(finalExerciseId, spec.progressionTrigger);
   const role =
-    (sameExercise && spec.role?.trim()) ||
-    exerciseDef?.defaultRole ||
-    'Quality Skill Work';
+    spec.role?.trim() || exerciseDef?.defaultRole || 'Quality Skill Work';
   const stopRule =
-    (sameExercise && spec.stopRule?.trim()) ||
+    spec.stopRule?.trim() ||
     exerciseDef?.stopRule ||
     'Stop set immediately if tempo or posture breaks.';
   const unlockRule = isPrimaryA1PeakTest
     ? 'Log fresh W4 max in Skills or Plan → W4 Test to auto-redose Phase N+1.'
     : isDeload
       ? 'Crisp pain-free deload sets → test Phase Graduation Gate.'
-      : (sameExercise && spec.unlockRule?.trim()) ||
-        exerciseDef?.unlockRule ||
-        progressionTrigger;
+      : spec.unlockRule?.trim() || exerciseDef?.unlockRule || progressionTrigger;
   const microStepLabel = resolveMicroStepLabel(
     finalExerciseId,
     spec.exerciseId,
@@ -1353,108 +1809,637 @@ function finalizePrescription(
   );
 
   return {
-    id,
-    blockLabel: spec.blockLabel,
-    exerciseId: finalExerciseId,
-    name,
-    sets,
-    setsReps,
-    tempoOrHold,
-    intensity: spec.intensity,
-    restCue,
-    keyCue,
-    progressionTrigger,
-    role,
-    stopRule,
-    unlockRule,
-    microStepLabel,
-    isIsometric,
-    targetHoldSec: holdSec,
-    targetReps: reps,
-    pairGroup: spec.pairGroup,
-    restMobilityNote: safeMobility.restMobilityNote,
-    restMobilityExerciseId: safeMobility.restMobilityExerciseId,
-    skillId: sameExercise ? spec.skillId : exerciseDef?.skillId,
-    rung: sameExercise ? spec.rung : exerciseDef?.rung,
-    bandAssistance: sameExercise ? spec.bandAssistance : exerciseDef?.bandHint,
+    wasManuallyOverridden,
+    prescription: {
+      id,
+      blockLabel: spec.blockLabel,
+      exerciseId: finalExerciseId,
+      name,
+      sets,
+      setsReps,
+      tempoOrHold,
+      intensity,
+      restCue,
+      keyCue,
+      progressionTrigger,
+      role,
+      stopRule,
+      unlockRule,
+      microStepLabel,
+      isIsometric,
+      targetHoldSec: holdSec,
+      targetReps: reps,
+      pairGroup: spec.pairGroup,
+      restMobilityNote: safeMobility.restMobilityNote,
+      restMobilityExerciseId: safeMobility.restMobilityExerciseId,
+      skillId: spec.skillId,
+      rung: spec.rung,
+      bandAssistance,
+    },
+  };
+}
+
+const SLOT_PRIORITY_ORDER: Record<string, number> = {
+  A1: 0,
+  A2: 1,
+  B1: 2,
+  B2: 3,
+  C1: 4,
+  C2: 5,
+};
+
+const SA_BUILDER_POOL = [
+  'fl_scap_depress_hang',
+  'hollow_body_rock',
+  'press_seated_compression',
+  'pl_planche_lean',
+  'bar_hang_hollow',
+  'lsit_parallettes',
+  'sa_pulldown_straight_arm',
+  'mob_pike_compression',
+  'scapula_pushup',
+  'mob_pancake_stretch',
+  'thoracic_extension_bench',
+  'bl_german_hang',
+  'face_pull_band',
+];
+
+const BA_BUILDER_POOL = [
+  'fl_row_tuck',
+  'scapula_pushup',
+  'pseudo_planche_pushup',
+  'hollow_body_rock',
+  'bar_hang_hollow',
+  'sa_pulldown_straight_arm',
+  'landmine_or_incline_press',
+  'db_overhead_press',
+  'dragon_flag_neg',
+  'face_pull_band',
+  'lsit_parallettes',
+  'mob_pancake_stretch',
+  'thoracic_extension_bench',
+];
+
+const BLOCK_C_BUILDER_POOL = [
+  'w_pullup',
+  'w_dip',
+  'w_decline_pushup',
+  'sa_pulldown_straight_arm',
+  'pl_zanetti_raise',
+  'pseudo_planche_pushup',
+  'db_overhead_press',
+  'scapula_pushup',
+  'face_pull_band',
+  'hollow_body_rock',
+  'mob_pancake_stretch',
+];
+
+const BRIDGE_PREREQ_POOL: Record<
+  PrimaryGoalId,
+  { bPool: string[]; cPool: string[] }
+> = {
+  hspu: {
+    bPool: ['hspu_pike_elevated', 'hs_wall_chest', 'scapula_pushup', 'hollow_body_rock', 'bar_hang_hollow'],
+    cPool: ['db_overhead_press', 'w_dip', 'scapula_pushup'],
+  },
+  press_hs: {
+    bPool: ['press_seated_compression', 'mob_pike_compression', 'lsit_parallettes', 'hollow_body_rock', 'scapula_pushup'],
+    cPool: ['sa_pulldown_straight_arm', 'scapula_pushup', 'face_pull_band'],
+  },
+  front_lever: {
+    bPool: ['fl_scap_depress_hang', 'fl_row_tuck', 'dragon_flag_neg', 'hollow_body_rock'],
+    cPool: ['sa_pulldown_straight_arm', 'w_pullup', 'bar_hang_hollow'],
+  },
+  planche: {
+    bPool: ['pl_planche_lean', 'scapula_pushup', 'pseudo_planche_pushup', 'hollow_body_rock'],
+    cPool: ['pl_zanetti_raise', 'w_decline_pushup', 'scapula_pushup'],
+  },
+  muscle_up: {
+    bPool: ['mu_explosive_pullup', 'fl_row_tuck', 'bar_hang_hollow', 'hollow_body_rock'],
+    cPool: ['mu_straight_bar_dip', 'w_pullup', 'sa_pulldown_straight_arm'],
+  },
+};
+
+const BICEPS_TENDON_PL_IDS = new Set([
+  'pl_planche_lean',
+  'pl_tuck',
+  'pl_adv_tuck',
+  'pl_one_leg',
+  'pl_straddle',
+  'pl_full',
+  'pl_tuck_press',
+  'pl_full_pushup',
+]);
+
+const BICEPS_TENDON_BL_IDS = new Set([
+  'bl_tuck',
+  'bl_adv_tuck',
+  'bl_one_leg',
+  'bl_straddle',
+  'bl_full',
+  'bl_hefesto_neg',
+]);
+
+function getMovementPolarity(exerciseId: string): 'push' | 'pull' | 'neutral' {
+  const def = EXERCISE_DB[exerciseId];
+  if (!def) return 'neutral';
+  if (def.category === 'sa_push' || def.category === 'ba_push') return 'push';
+  if (def.category === 'sa_pull' || def.category === 'ba_pull') return 'pull';
+  if (def.category === 'sa_skill') {
+    if (exerciseId === 'press_seated_compression') return 'neutral';
+    if (
+      exerciseId.startsWith('press_') ||
+      exerciseId.startsWith('hs_') ||
+      exerciseId === 'ring_support_rto'
+    ) {
+      return 'push';
+    }
+    if (exerciseId.startsWith('bl_')) return 'pull';
+  }
+  return 'neutral';
+}
+
+function isIntentionalSkillComplement(aId: string, bId: string): boolean {
+  const aBand = aId.includes('band');
+  const bBand = bId.includes('band');
+  if (aBand !== bBand) return true;
+  const aNeg = NEGATIVE_EXERCISE_IDS.has(aId);
+  const bNeg = NEGATIVE_EXERCISE_IDS.has(bId);
+  if (aNeg !== bNeg) return true;
+  const aDef = EXERCISE_DB[aId];
+  const bDef = EXERCISE_DB[bId];
+  if (aDef && bDef && aDef.isIsometric !== bDef.isIsometric) return true;
+  return false;
+}
+
+function isRedundantSamePatternPair(
+  a: ExercisePrescription,
+  b: ExercisePrescription
+): boolean {
+  if (a.exerciseId === b.exerciseId) return true;
+  const aDef = EXERCISE_DB[a.exerciseId];
+  const bDef = EXERCISE_DB[b.exerciseId];
+  if (!aDef || !bDef) return false;
+
+  const polA = getMovementPolarity(a.exerciseId);
+  const polB = getMovementPolarity(b.exerciseId);
+  if (polA === 'neutral' || polB === 'neutral' || polA !== polB) return false;
+
+  if (isIntentionalSkillComplement(a.exerciseId, b.exerciseId)) return false;
+
+  const skillA = a.skillId ?? aDef.skillId;
+  const skillB = b.skillId ?? bDef.skillId;
+  if (skillA && skillB && skillA === skillB) return true;
+
+  if (
+    (aDef.category === 'ba_push' && bDef.category === 'ba_push') ||
+    (aDef.category === 'ba_pull' && bDef.category === 'ba_pull')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function getSlotPairGroup(rx: ExercisePrescription): 'A' | 'B' | 'C' {
+  if (rx.pairGroup === 'A' || rx.pairGroup === 'B' || rx.pairGroup === 'C') {
+    return rx.pairGroup;
+  }
+  const ch = rx.blockLabel.charAt(0).toUpperCase();
+  if (ch === 'B') return 'B';
+  if (ch === 'C') return 'C';
+  return 'A';
+}
+
+function isSlotExplicitlyOverridden(
+  rx: ExercisePrescription,
+  slotType: DaySlotType,
+  overriddenSlots?: Set<string>
+): boolean {
+  if (!overriddenSlots || overriddenSlots.size === 0) return false;
+  return (
+    overriddenSlots.has(rx.blockLabel) ||
+    overriddenSlots.has(rx.id) ||
+    overriddenSlots.has(`${slotType}_${rx.blockLabel}`)
+  );
+}
+
+function getSlotPriorityRank(
+  rx: ExercisePrescription,
+  idx: number,
+  slotType: DaySlotType,
+  overriddenSlots?: Set<string>
+): number {
+  const overriddenBias = isSlotExplicitlyOverridden(rx, slotType, overriddenSlots)
+    ? 0
+    : 100;
+  const blockRank = SLOT_PRIORITY_ORDER[rx.blockLabel] ?? 20 + idx;
+  return overriddenBias + blockRank;
+}
+
+function matchesSlotDomain(exerciseId: string, isSaDay: boolean, allowWeighted: boolean): boolean {
+  const def = EXERCISE_DB[exerciseId];
+  if (!def) return false;
+  if (allowWeighted) {
+    return (
+      def.category !== 'football' &&
+      def.category !== 'gtg' &&
+      def.category !== 'ba_legs' &&
+      def.category !== 'prehab'
+    );
+  }
+  if (isSaDay) {
+    return (
+      def.category === 'sa_push' ||
+      def.category === 'sa_pull' ||
+      def.category === 'sa_skill' ||
+      def.category === 'core' ||
+      def.category === 'mobility'
+    );
+  }
+  return (
+    def.category === 'ba_push' ||
+    def.category === 'ba_pull' ||
+    def.category === 'core' ||
+    def.category === 'mobility' ||
+    def.category === 'sa_pull' ||
+    def.category === 'sa_push'
+  );
+}
+
+function collectBottleneckCandidates(
+  profile: AthleteProfile,
+  isSaDay: boolean,
+  allowWeighted: boolean
+): string[] {
+  const goals: PrimaryGoalId[] = [profile.primaryGoal];
+  if (profile.secondaryGoal && profile.secondaryGoal !== profile.primaryGoal) {
+    goals.push(profile.secondaryGoal);
+  }
+  const out: string[] = [];
+  for (const goal of goals) {
+    const bn = getActiveBottleneck(profile, goal);
+    const rewire = getBottleneckRewire(goal, bn);
+    const candidates = allowWeighted
+      ? [rewire.blockCExerciseId, rewire.blockBExerciseId, rewire.restMobilityId]
+      : [rewire.blockBExerciseId, rewire.restMobilityId, rewire.blockCExerciseId];
+    for (const id of candidates) {
+      if (!out.includes(id) && matchesSlotDomain(id, isSaDay, allowWeighted)) {
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+function pickCoherentReplacement(params: {
+  slotRx: ExercisePrescription;
+  partnerRx?: ExercisePrescription;
+  usedIds: Set<string>;
+  allPrescriptions: ExercisePrescription[];
+  slotType: DaySlotType;
+  context: SessionCoherenceContext;
+}): string | null {
+  const { slotRx, partnerRx, usedIds, allPrescriptions, slotType, context } = params;
+  const { profile } = context;
+  const isSaDay = slotType === 'sa_a' || slotType === 'sa_b';
+  const pairGroup = getSlotPairGroup(slotRx);
+  const allowWeighted = pairGroup === 'C';
+  const isCervicalSafe = profile.intensityMode === 'cervical_safe';
+  const available = new Set<EquipmentTag>([...profile.equipmentAvailable, 'none', 'floor']);
+
+  const existingPlCount = allPrescriptions.filter(
+    (p) => p.blockLabel !== slotRx.blockLabel && p.exerciseId.startsWith('pl_')
+  ).length;
+  const existingHasPlTendon = allPrescriptions.some(
+    (p) => p.blockLabel !== slotRx.blockLabel && BICEPS_TENDON_PL_IDS.has(p.exerciseId)
+  );
+  const existingHasBlTendon = allPrescriptions.some(
+    (p) => p.blockLabel !== slotRx.blockLabel && BICEPS_TENDON_BL_IDS.has(p.exerciseId)
+  );
+
+  const isValid = (id: string): boolean => {
+    const def = EXERCISE_DB[id];
+    if (!def) return false;
+    if (id === slotRx.exerciseId) return false;
+    if (usedIds.has(id)) return false;
+    if (!allowWeighted && WEIGHTED_BLOCK_C_IDS.has(id)) return false;
+    if (!isExerciseEquipmentAvailable(id, available)) return false;
+    if (isCervicalSafe && CERVICAL_SAFE_MAP[id]) return false;
+    if (def.skillId && getSkillRole(profile, def.skillId) === 'off') return false;
+    if (def.category === 'football' || def.category === 'gtg' || def.category === 'ba_legs') {
+      return false;
+    }
+    return true;
+  };
+
+  const avoidsHeavyClash = (id: string): boolean => {
+    if (profile.primaryGoal === 'hspu' && slotType === 'sa_b' && id.startsWith('pl_') && existingPlCount >= 1) {
+      return false;
+    }
+    if (BICEPS_TENDON_PL_IDS.has(id) && existingHasBlTendon) return false;
+    if (BICEPS_TENDON_BL_IDS.has(id) && existingHasPlTendon) return false;
+    return true;
+  };
+
+  const isBalancedWithPartner = (id: string): boolean => {
+    if (!partnerRx) return true;
+    const candidateRx = {
+      ...slotRx,
+      exerciseId: id,
+      skillId: EXERCISE_DB[id]?.skillId,
+      rung: EXERCISE_DB[id]?.rung,
+      isIsometric: EXERCISE_DB[id]?.isIsometric ?? slotRx.isIsometric,
+    };
+    return !isRedundantSamePatternPair(partnerRx, candidateRx);
+  };
+
+  const isAntagonistToPartner = (id: string): boolean => {
+    if (!partnerRx) return false;
+    const partnerPol = getMovementPolarity(partnerRx.exerciseId);
+    const candPol = getMovementPolarity(id);
+    return (
+      (partnerPol === 'push' && candPol === 'pull') ||
+      (partnerPol === 'pull' && candPol === 'push')
+    );
+  };
+
+  const tier0Cervical = isCervicalSafe ? CERVICAL_DEDUPE_POOLS[slotRx.exerciseId] ?? [] : [];
+  const tier1Alt = EXERCISE_DB[slotRx.exerciseId]?.altSwapIds ?? [];
+  const tier2Bottleneck = collectBottleneckCandidates(profile, isSaDay, allowWeighted);
+  const tier3Domain = allowWeighted
+    ? BLOCK_C_BUILDER_POOL
+    : isSaDay
+      ? SA_BUILDER_POOL
+      : BA_BUILDER_POOL;
+  const tier4All = Object.keys(EXERCISE_DB).filter((id) =>
+    matchesSlotDomain(id, isSaDay, allowWeighted)
+  );
+  const tier5Any = Object.keys(EXERCISE_DB);
+
+  const tiers = [
+    tier0Cervical,
+    tier1Alt,
+    tier2Bottleneck,
+    tier3Domain,
+    tier4All,
+    tier5Any,
+  ];
+
+  // Pass 1: valid + balanced + no clash, preferring antagonist inside each tier
+  for (const tier of tiers) {
+    const validBalanced = tier.filter(
+      (id) => isValid(id) && avoidsHeavyClash(id) && isBalancedWithPartner(id)
+    );
+    if (validBalanced.length > 0) {
+      const antagonist = validBalanced.find(isAntagonistToPartner);
+      return antagonist ?? validBalanced[0];
+    }
+  }
+
+  // Pass 2: valid + no clash (even if same-pattern when options are scarce, e.g. floor-only)
+  for (const tier of tiers) {
+    const hit = tier.find((id) => isValid(id) && avoidsHeavyClash(id));
+    if (hit) return hit;
+  }
+
+  // Pass 3: any valid non-duplicate
+  for (const tier of tiers) {
+    const hit = tier.find(isValid);
+    if (hit) return hit;
+  }
+
+  return null;
+}
+
+/**
+ * Enforces session coherence invariants on a gym WorkoutDayPlan:
+ * 1) Zero duplicate exerciseIds across prescriptions (preserving explicitly overridden
+ *    slots first, then A1 > A2 > B1 > B2 > C1 > C2).
+ * 2) Balanced superset pairs inside Pair A, Pair B, and Pair C (avoiding redundant
+ *    push-push or pull-pull variations of the same pattern when an antagonist or
+ *    complementary non-duplicate option exists).
+ * Every replacement is fully recomputed from EXERCISE_DB, SKILL_LADDERS, wave stage,
+ * and micro-step dosing.
+ */
+export function ensureSessionCoherence(
+  dayPlan: WorkoutDayPlan,
+  context: SessionCoherenceContext
+): CompiledDayWithMeta {
+  const slotType = context.slotType ?? dayPlan.slotType;
+  if (
+    slotType === 'rest' ||
+    slotType === 'football_match' ||
+    slotType === 'football_a' ||
+    slotType === 'football_b' ||
+    dayPlan.prescriptions.length <= 1
+  ) {
+    return { dayPlan, autoAdjustments: [] };
+  }
+
+  const prescriptions = dayPlan.prescriptions.map((rx) => ({ ...rx }));
+  const autoAdjustments: AutoAdjustment[] = [];
+  const weekInPhase =
+    context.weekInPhase ?? getWaveStageWeekFallback(context.waveStage);
+  const phaseNumber =
+    context.phaseNumber ??
+    (() => {
+      const match = prescriptions[0]?.id.match(/^w(\d+)_/);
+      return match ? Math.ceil(Number(match[1]) / 4) : 1;
+    })();
+
+  const findPairPartner = (index: number): ExercisePrescription | undefined => {
+    const rx = prescriptions[index];
+    const group = getSlotPairGroup(rx);
+    return prescriptions.find(
+      (other, otherIdx) => otherIdx !== index && getSlotPairGroup(other) === group
+    );
+  };
+
+  const replaceAt = (index: number, toId: string, reason: string) => {
+    const prev = prescriptions[index];
+    const pairGroup = getSlotPairGroup(prev);
+    const nextRx = recomputePrescriptionForTarget({
+      id: prev.id,
+      blockLabel: prev.blockLabel,
+      pairGroup,
+      targetExerciseId: toId,
+      slotType,
+      profile: context.profile,
+      waveStage: context.waveStage,
+      phaseNumber,
+      weekInPhase,
+      fallbackBaseSets: undefined,
+      preserveDefaultTempo: false,
+      swappedForCervical: false,
+      restMobilityNote: prev.restMobilityNote,
+      restMobilityExerciseId: prev.restMobilityExerciseId,
+      bandLevels: context.bandLevels,
+      microStepIndex: context.microStepIndex,
+    });
+    prescriptions[index] = nextRx;
+    autoAdjustments.push({
+      slot: prev.blockLabel,
+      fromId: prev.exerciseId,
+      toId,
+      reason,
+    });
+  };
+
+  // Pass 1: Invariant 1 — Zero duplicate exerciseIds
+  const priorityIndices = prescriptions
+    .map((rx, idx) => ({
+      idx,
+      rank: getSlotPriorityRank(rx, idx, slotType, context.overriddenSlots),
+    }))
+    .sort((a, b) => a.rank - b.rank);
+
+  const keptByExerciseId = new Map<string, number>();
+  const duplicateIndices: Array<{ idx: number; collidesWith: string }> = [];
+
+  for (const entry of priorityIndices) {
+    const exId = prescriptions[entry.idx].exerciseId;
+    const existingIdx = keptByExerciseId.get(exId);
+    if (existingIdx === undefined) {
+      keptByExerciseId.set(exId, entry.idx);
+    } else {
+      duplicateIndices.push({
+        idx: entry.idx,
+        collidesWith: prescriptions[existingIdx].blockLabel,
+      });
+    }
+  }
+
+  for (const dup of duplicateIndices) {
+    const usedIds = new Set(prescriptions.map((rx) => rx.exerciseId));
+    const slotRx = prescriptions[dup.idx];
+    const partnerRx = findPairPartner(dup.idx);
+    const replacement = pickCoherentReplacement({
+      slotRx,
+      partnerRx,
+      usedIds,
+      allPrescriptions: prescriptions,
+      slotType,
+      context,
+    });
+    if (replacement) {
+      replaceAt(
+        dup.idx,
+        replacement,
+        `Avoided duplicate of ${dup.collidesWith}`
+      );
+    }
+  }
+
+  // Pass 2: Invariant 2 — Balanced superset pairs (A1/A2, B1/B2, C1/C2)
+  const visitedPairs = new Set<string>();
+  for (let i = 0; i < prescriptions.length; i++) {
+    const group = getSlotPairGroup(prescriptions[i]);
+    if (visitedPairs.has(group)) continue;
+    visitedPairs.add(group);
+
+    const groupIndices = prescriptions
+      .map((rx, idx) => (getSlotPairGroup(rx) === group ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (groupIndices.length < 2) continue;
+
+    const firstIdx = groupIndices[0];
+    const secondIdx = groupIndices[1];
+    const firstRx = prescriptions[firstIdx];
+    const secondRx = prescriptions[secondIdx];
+
+    if (!isRedundantSamePatternPair(firstRx, secondRx)) continue;
+
+    const firstOverridden = isSlotExplicitlyOverridden(
+      firstRx,
+      slotType,
+      context.overriddenSlots
+    );
+    const secondOverridden = isSlotExplicitlyOverridden(
+      secondRx,
+      slotType,
+      context.overriddenSlots
+    );
+    // Respect explicit user choices if both slots in a pair were manually overridden to distinct exercises
+    if (firstOverridden && secondOverridden && firstRx.exerciseId !== secondRx.exerciseId) {
+      continue;
+    }
+    // Preserve intentional un-overridden Press HS primary+companion Pair A ladder pairing (e.g. R4 wall + R3 box)
+    if (
+      !firstOverridden &&
+      !secondOverridden &&
+      group === 'A' &&
+      (slotType === 'sa_a' || slotType === 'sa_b') &&
+      firstRx.skillId === 'press_hs' &&
+      secondRx.skillId === 'press_hs' &&
+      firstRx.rung !== undefined &&
+      secondRx.rung !== undefined &&
+      Math.abs(firstRx.rung - secondRx.rung) === 1
+    ) {
+      continue;
+    }
+
+    const firstRank = getSlotPriorityRank(firstRx, firstIdx, slotType, context.overriddenSlots);
+    const secondRank = getSlotPriorityRank(secondRx, secondIdx, slotType, context.overriddenSlots);
+    const replaceIdx = secondRank >= firstRank ? secondIdx : firstIdx;
+    const keepIdx = replaceIdx === secondIdx ? firstIdx : secondIdx;
+
+    const usedIds = new Set(prescriptions.map((rx) => rx.exerciseId));
+    const replacement = pickCoherentReplacement({
+      slotRx: prescriptions[replaceIdx],
+      partnerRx: prescriptions[keepIdx],
+      usedIds,
+      allPrescriptions: prescriptions,
+      slotType,
+      context,
+    });
+    if (!replacement) continue;
+
+    const testRx = {
+      ...prescriptions[replaceIdx],
+      exerciseId: replacement,
+      skillId: EXERCISE_DB[replacement]?.skillId,
+      rung: EXERCISE_DB[replacement]?.rung,
+      isIsometric: EXERCISE_DB[replacement]?.isIsometric ?? prescriptions[replaceIdx].isIsometric,
+    };
+    if (isRedundantSamePatternPair(prescriptions[keepIdx], testRx)) {
+      continue;
+    }
+
+    replaceAt(
+      replaceIdx,
+      replacement,
+      `Balanced Pair ${group} against ${prescriptions[keepIdx].blockLabel}`
+    );
+  }
+
+  if (autoAdjustments.length === 0) {
+    return { dayPlan, autoAdjustments: [] };
+  }
+
+  return {
+    dayPlan: {
+      ...dayPlan,
+      prescriptions,
+      estimatedMinutes: estimateGymMinutes(
+        prescriptions,
+        context.profile.intensityMode,
+        context.waveStage === 'deload'
+      ),
+    },
+    autoAdjustments,
   };
 }
 
 /**
- * Ensures cervical-safe swaps never duplicate the same exercise inside a day/pair
- * and always respect the athlete's available equipment (no ring/missing-gear leaks).
+ * Returns the deterministic auto-adjustments that ensureSessionCoherence would apply
+ * to a given WorkoutDayPlan without mutating it.
  */
-function dedupeCervicalDay(
-  prescriptions: ExercisePrescription[],
-  waveStage: WaveStage,
-  equipmentAvailable: EquipmentTag[]
-): ExercisePrescription[] {
-  const seen = new Set<string>();
-  const available = new Set<EquipmentTag>([...equipmentAvailable, 'none', 'floor']);
-  const defaultPool = [
-    'hollow_body_rock',
-    'scapula_pushup',
-    'pl_planche_lean',
-    'pseudo_planche_pushup',
-    'mob_pancake_stretch',
-    'thoracic_extension_bench',
-    'lsit_parallettes',
-  ];
-  return prescriptions.map((rx) => {
-    if (!seen.has(rx.exerciseId)) {
-      seen.add(rx.exerciseId);
-      return rx;
-    }
-    const allowWeighted = rx.pairGroup === 'C';
-    const pool = [...(CERVICAL_DEDUPE_POOLS[rx.exerciseId] ?? []), ...defaultPool];
-    const replacement = pool.find(
-      (id) =>
-        !seen.has(id) &&
-        Boolean(EXERCISE_DB[id]) &&
-        (allowWeighted || !WEIGHTED_BLOCK_C_IDS.has(id)) &&
-        isExerciseEquipmentAvailable(id, available)
-    );
-    if (!replacement) {
-      seen.add(rx.exerciseId);
-      return rx;
-    }
-    seen.add(replacement);
-    const def = EXERCISE_DB[replacement];
-    const isIso = def?.isIsometric ?? rx.isIsometric;
-    const holdSec = isIso
-      ? waveStage === 'volume'
-        ? 22
-        : waveStage === 'peak'
-          ? 25
-          : 20
-      : undefined;
-    const reps = !isIso
-      ? waveStage === 'volume'
-        ? 9
-        : waveStage === 'peak'
-          ? 10
-          : 8
-      : undefined;
-    return {
-      ...rx,
-      exerciseId: replacement,
-      name: resolveExerciseName(replacement),
-      isIsometric: isIso,
-      targetHoldSec: holdSec,
-      targetReps: reps,
-      setsReps: buildSetsReps(rx.sets, isIso, holdSec, reps),
-      keyCue: resolveKeyCue(replacement),
-      progressionTrigger: resolveProgressionTrigger(replacement),
-      role: def?.defaultRole ?? rx.role,
-      stopRule: def?.stopRule ?? rx.stopRule,
-      unlockRule: def?.unlockRule ?? rx.unlockRule,
-      microStepLabel: def?.microSteps?.[0]
-        ? `Step 1/${def.microSteps.length} · ${def.microSteps[0]}`
-        : undefined,
-      skillId: def?.skillId,
-      rung: def?.rung,
-    };
-  });
+export function resolveAutoAdjustments(
+  dayPlan: WorkoutDayPlan,
+  context: SessionCoherenceContext
+): AutoAdjustment[] {
+  return ensureSessionCoherence(dayPlan, context).autoAdjustments;
 }
 
 function estimateGymMinutes(
@@ -1484,7 +2469,9 @@ function buildGymDaySpecs(
 } {
   const goal: PrimaryGoalId = profile.primaryGoal;
   const press = getPressExercisePair(profile, phaseNumber);
-  const isPressNegP1 = needsPressNegatives(profile) && phaseNumber === 1;
+  const pressBaseRung = getBaseRung(profile, 'press_hs');
+  const isPressCompressionP1 = pressBaseRung === 0 && phaseNumber === 1;
+  const isPressNegP1 = !isPressCompressionP1 && needsPressNegatives(profile) && phaseNumber === 1;
   const isPressBandP2 = needsPressNegatives(profile) && phaseNumber === 2;
   const pressBand = bandForPhase('press_hs', phaseNumber, weekInPhase, profile, bandLevels);
   const flBand = bandForPhase('front_lever', phaseNumber, weekInPhase, profile, bandLevels);
@@ -1524,56 +2511,70 @@ function buildGymDaySpecs(
   );
 
   const pressPrimarySpec = (blockLabel: string, pairGroup: 'A' | 'B', baseSets: number) =>
-    isPressNegP1
-      ? {
+    isPressCompressionP1
+      ? skillSpec(
+          profile,
+          'press_hs',
+          0,
           blockLabel,
           pairGroup,
-          exerciseId: press.primaryId,
-          baseSets: clamp(pressNegEcc.sets, 2, 3),
-          isIsometric: false,
-          targetReps: clamp(pressNegEcc.perSetTarget, 2, 3),
-          tempoOrHold:
-            waveStage === 'deload'
-              ? 'Tempo 3-0-X · Crisp Neg'
-              : `Tempo ${pressNegLowerSec}-0-X (Cluster Neg)`,
-          intensity: waveIntensityLabel(waveStage),
-          restCue: pressNegEcc.restCue,
-          restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
-          restMobilityExerciseId: 'press_seated_compression',
-          skillId: 'press_hs' as const,
-          rung: press.primaryRung,
-        }
-      : isPressBandP2
-        ? buildDynamicWaveSpec(blockLabel, pairGroup, press.primaryId, baseSets, 4, waveStage, {
-            tempoBase: '1s Top Float · Pause',
-            tempoVol: '2s Top Float · Control',
-            tempoPeak: '2s Hover · Lighter Band',
-            bandAssistance: pressBand,
-            intensityPrefix: pressBand,
-            restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
-            restMobilityExerciseId: 'press_seated_compression',
-            skillId: 'press_hs',
-            rung: press.primaryRung,
-          })
-        : skillSpec(
-            profile,
-            'press_hs',
-            press.primaryRung,
+          baseSets,
+          weekInPhase,
+          waveStage,
+          phaseNumber,
+          hamMob,
+          bandLevels
+        )
+      : isPressNegP1
+        ? {
             blockLabel,
             pairGroup,
-            baseSets,
-            weekInPhase,
-            waveStage,
-            phaseNumber,
-            {
+            exerciseId: press.primaryId,
+            baseSets: clamp(pressNegEcc.sets, 2, 3),
+            isIsometric: false,
+            targetReps: clamp(pressNegEcc.perSetTarget, 2, 3),
+            tempoOrHold:
+              waveStage === 'deload'
+                ? 'Tempo 3-0-X · Crisp Neg'
+                : `Tempo ${pressNegLowerSec}-0-X (Cluster Neg)`,
+            intensity: waveIntensityLabel(waveStage),
+            restCue: pressNegEcc.restCue,
+            restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
+            restMobilityExerciseId: 'press_seated_compression',
+            skillId: 'press_hs' as const,
+            rung: press.primaryRung,
+          }
+        : isPressBandP2
+          ? buildDynamicWaveSpec(blockLabel, pairGroup, press.primaryId, baseSets, 4, waveStage, {
+              tempoBase: '1s Top Float · Pause',
+              tempoVol: '2s Top Float · Control',
+              tempoPeak: '2s Hover · Lighter Band',
+              bandAssistance: pressBand,
+              intensityPrefix: pressBand,
               restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
               restMobilityExerciseId: 'press_seated_compression',
-            },
-            bandLevels
-          );
+              skillId: 'press_hs',
+              rung: press.primaryRung,
+            })
+          : skillSpec(
+              profile,
+              'press_hs',
+              press.primaryRung,
+              blockLabel,
+              pairGroup,
+              baseSets,
+              weekInPhase,
+              waveStage,
+              phaseNumber,
+              {
+                restMobilityNote: 'Seated Straddle Compression — 15–20s lift during rest',
+                restMobilityExerciseId: 'press_seated_compression',
+              },
+              bandLevels
+            );
 
   const pressCompanionSpec = (blockLabel: string, pairGroup: 'A' | 'B', baseSets: number) =>
-    isPressNegP1
+    isPressNegP1 || isPressCompressionP1
       ? skillSpec(
           profile,
           'press_hs',
@@ -2874,18 +3875,215 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
   };
 }
 
+function resolveCoachPlanForSkill(
+  profile: AthleteProfile,
+  skillId: SkillId,
+  options?: CompileProgramOptions
+): CoachPlan | undefined {
+  if (options?.coachPlans?.[skillId]) {
+    return options.coachPlans[skillId];
+  }
+  if (!options?.skillStrength?.[skillId]) {
+    return undefined;
+  }
+  const minimalState = {
+    profile,
+    microStepIndex: options.microStepIndex,
+    bandLevels: options.bandLevels,
+    skillStrength: options.skillStrength,
+  } as PersistedState;
+  return deriveCoachPlan(minimalState, skillId);
+}
+
+function applyCoachBridgeAdaptation(
+  raw: {
+    title: string;
+    subtitle: string;
+    sessionIntent: string;
+    focusSkills: SkillId[];
+    specs: RawPrescriptionSpec[];
+  },
+  profile: AthleteProfile,
+  slotType: 'sa_a' | 'ba_a' | 'sa_b' | 'ba_b',
+  phaseNumber: number,
+  weekInPhase: number,
+  waveStage: WaveStage,
+  weekNumber: number,
+  exerciseOverrides?: Record<string, string>,
+  options?: CompileProgramOptions
+): {
+  title: string;
+  subtitle: string;
+  sessionIntent: string;
+  focusSkills: SkillId[];
+  specs: RawPrescriptionSpec[];
+} {
+  const goal = profile.primaryGoal;
+  const coachPlan = resolveCoachPlanForSkill(profile, goal, options);
+  if (!coachPlan || coachPlan.mode !== 'bridge') {
+    return raw;
+  }
+
+  const isGoalSa = goal === 'press_hs' || goal === 'front_lever' || goal === 'planche';
+  const isPrimaryDay = isGoalSa ? slotType === 'sa_a' : slotType === 'ba_a';
+  const isSecondaryGoalDay = isGoalSa ? slotType === 'sa_b' : slotType === 'ba_b';
+  if (!isPrimaryDay && !isSecondaryGoalDay) {
+    return raw;
+  }
+
+  const activeBn = getActiveBottleneck(profile, goal);
+  const rewire = getBottleneckRewire(goal, activeBn);
+  const pools = BRIDGE_PREREQ_POOL[goal];
+  const isCervicalSafe = profile.intensityMode === 'cervical_safe';
+  const available = new Set<EquipmentTag>([...profile.equipmentAvailable, 'none', 'floor']);
+  const specs = raw.specs.map((s) => ({ ...s }));
+  const goalName = SKILL_LADDERS[goal]?.shortName ?? goal;
+
+  const isOverridden = (blockLabel: string) => {
+    const id = `w${weekNumber}_${slotType}_${blockLabel}`;
+    const slotKey = `${slotType}_${blockLabel}`;
+    const cand = exerciseOverrides?.[id] ?? options?.slotOverrides?.[slotKey];
+    return Boolean(cand && EXERCISE_DB[cand]);
+  };
+
+  const canUseBridgeEx = (
+    id: string,
+    allowWeighted: boolean,
+    used: Set<string>
+  ): boolean => {
+    const def = EXERCISE_DB[id];
+    if (!def || used.has(id)) return false;
+    if (!allowWeighted && WEIGHTED_BLOCK_C_IDS.has(id)) return false;
+    if (!isExerciseEquipmentAvailable(id, available)) return false;
+    if (isCervicalSafe && CERVICAL_SAFE_MAP[id]) return false;
+    if (def.skillId && getSkillRole(profile, def.skillId) === 'off') return false;
+    return true;
+  };
+
+  const byLabel = (label: string) => specs.findIndex((s) => s.blockLabel === label);
+  const b1Idx = byLabel('B1');
+  const b2Idx = byLabel('B2');
+  const c1Idx = byLabel('C1');
+
+  const usedIds = new Set(specs.map((s) => s.exerciseId));
+
+  // Steer B1 toward active limiting prerequisite when not overridden
+  if (b1Idx >= 0 && !isOverridden('B1')) {
+    const currentB1 = specs[b1Idx].exerciseId;
+    usedIds.delete(currentB1);
+    const preferredB1 =
+      canUseBridgeEx(rewire.blockBExerciseId, false, usedIds)
+        ? rewire.blockBExerciseId
+        : canUseBridgeEx(currentB1, false, usedIds)
+          ? currentB1
+          : pools.bPool.find((id) => canUseBridgeEx(id, false, usedIds));
+    if (preferredB1) {
+      if (preferredB1 !== currentB1) {
+        specs[b1Idx] = buildBottleneckSpec(
+          'B1',
+          'B',
+          preferredB1,
+          specs[b1Idx].baseSets,
+          waveStage,
+          profile,
+          `Bridge · ${rewire.blockBRole}`,
+          phaseNumber,
+          weekInPhase,
+          options?.bandLevels,
+          {
+            restMobilityExerciseId: rewire.restMobilityId,
+            restMobilityNote: rewire.restMobilityNote,
+          }
+        );
+      } else {
+        specs[b1Idx] = {
+          ...specs[b1Idx],
+          role: `Bridge · ${specs[b1Idx].role ?? rewire.blockBRole}`,
+        };
+      }
+      usedIds.add(preferredB1);
+    } else {
+      usedIds.add(currentB1);
+    }
+  }
+
+  // On primary day, also steer B2 toward limiting prerequisite builder
+  if (isPrimaryDay && b2Idx >= 0 && !isOverridden('B2')) {
+    const currentB2 = specs[b2Idx].exerciseId;
+    usedIds.delete(currentB2);
+    const prereqB2 = pools.bPool.find((id) => canUseBridgeEx(id, false, usedIds));
+    if (prereqB2) {
+      specs[b2Idx] = buildBottleneckSpec(
+        'B2',
+        'B',
+        prereqB2,
+        specs[b2Idx].baseSets,
+        waveStage,
+        profile,
+        `Bridge · ${EXERCISE_DB[prereqB2]?.defaultRole ?? 'Prerequisite Builder'}`,
+        phaseNumber,
+        weekInPhase,
+        options?.bandLevels
+      );
+      usedIds.add(prereqB2);
+    } else {
+      usedIds.add(currentB2);
+    }
+  }
+
+  // Steer C1 toward limiting prerequisite support when not overridden
+  if (c1Idx >= 0 && !isOverridden('C1')) {
+    const currentC1 = specs[c1Idx].exerciseId;
+    usedIds.delete(currentC1);
+    const preferredC1 =
+      canUseBridgeEx(rewire.blockCExerciseId, true, usedIds)
+        ? rewire.blockCExerciseId
+        : pools.cPool.find((id) => canUseBridgeEx(id, true, usedIds));
+    if (preferredC1) {
+      if (preferredC1 !== currentC1) {
+        specs[c1Idx] = buildBottleneckSpec(
+          'C1',
+          'C',
+          preferredC1,
+          specs[c1Idx].baseSets,
+          waveStage,
+          profile,
+          `Bridge · ${rewire.blockCRole}`,
+          phaseNumber,
+          weekInPhase,
+          options?.bandLevels
+        );
+      } else {
+        specs[c1Idx] = {
+          ...specs[c1Idx],
+          role: `Bridge · ${specs[c1Idx].role ?? rewire.blockCRole}`,
+        };
+      }
+      usedIds.add(preferredC1);
+    } else {
+      usedIds.add(currentC1);
+    }
+  }
+
+  return {
+    ...raw,
+    specs,
+    sessionIntent: `Bridge mode — ${goalName} prerequisites: ${raw.sessionIntent}`,
+  };
+}
+
 /**
- * Compiles a single WorkoutDayPlan for a specific week and weekday without
- * rebuilding all 24 weeks / 168 days.
+ * Compiles a single WorkoutDayPlan along with any deterministic session-coherence
+ * autoAdjustments (duplicate resolution / superset pair balancing).
  */
-export function compileSingleDay(
+export function compileSingleDayWithMeta(
   profile: AthleteProfile,
   weekNumber: number,
   dayIndex: DayIndex,
   dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>,
   exerciseOverrides?: Record<string, string>,
   options?: CompileProgramOptions
-): WorkoutDayPlan {
+): CompiledDayWithMeta {
   const safeWeek = clamp(Math.round(weekNumber), 1, 24);
   const phaseNumber = Math.ceil(safeWeek / 4);
   const weekInPhase = ((safeWeek - 1) % 4) + 1;
@@ -2905,11 +4103,17 @@ export function compileSingleDay(
     slotType === 'football_a' ||
     slotType === 'football_b'
   ) {
-    return getFootballDayPlan(slotType, dayIndex);
+    return {
+      dayPlan: getFootballDayPlan(slotType, dayIndex),
+      autoAdjustments: [],
+    };
   }
 
   if (slotType === 'rest') {
-    return buildRestDayPlan(dayIndex);
+    return {
+      dayPlan: buildRestDayPlan(dayIndex),
+      autoAdjustments: [],
+    };
   }
 
   const baseRaw = buildGymDaySpecs(
@@ -2921,7 +4125,7 @@ export function compileSingleDay(
     options?.bandLevels
   );
 
-  const raw = applyBottleneckRewire(
+  const bottleneckRaw = applyBottleneckRewire(
     baseRaw,
     profile,
     slotType,
@@ -2931,8 +4135,21 @@ export function compileSingleDay(
     options?.bandLevels
   );
 
-  let prescriptions = raw.specs.map((spec) =>
-    finalizePrescription(
+  const raw = applyCoachBridgeAdaptation(
+    bottleneckRaw,
+    profile,
+    slotType,
+    phaseNumber,
+    weekInPhase,
+    waveStage,
+    safeWeek,
+    exerciseOverrides,
+    options
+  );
+
+  const overriddenSlots = new Set<string>();
+  const prescriptions = raw.specs.map((spec) => {
+    const finalized = finalizePrescription(
       spec,
       safeWeek,
       slotType,
@@ -2940,20 +4157,17 @@ export function compileSingleDay(
       waveStage,
       exerciseOverrides,
       options?.slotOverrides,
-      options?.microStepIndex
-    )
-  );
-
-  if (profile.intensityMode === 'cervical_safe') {
-    prescriptions = dedupeCervicalDay(
-      prescriptions,
-      waveStage,
-      profile.equipmentAvailable
+      options?.microStepIndex,
+      options?.bandLevels
     );
-  }
+    if (finalized.wasManuallyOverridden) {
+      overriddenSlots.add(spec.blockLabel);
+    }
+    return finalized.prescription;
+  });
 
   const isSa = slotType === 'sa_a' || slotType === 'sa_b';
-  return {
+  const draftDayPlan: WorkoutDayPlan = {
     dayIndex,
     slotType,
     title: raw.title,
@@ -2985,6 +4199,41 @@ export function compileSingleDay(
       ? 'Automatic W4 Neural Deload: ~40% fewer working sets, crisp form, Peak Test & gate check.'
       : 'Paired sets A1/A2, B1/B2 · 90s alt | C1 · Rest 2m — 3+ min local recovery per pattern.',
   };
+
+  return ensureSessionCoherence(draftDayPlan, {
+    profile,
+    waveStage,
+    phaseNumber,
+    weekInPhase,
+    slotType,
+    overriddenSlots,
+    bandLevels: options?.bandLevels,
+    microStepIndex: options?.microStepIndex,
+    skillStrength: options?.skillStrength,
+    coachPlans: options?.coachPlans,
+  });
+}
+
+/**
+ * Compiles a single WorkoutDayPlan for a specific week and weekday without
+ * rebuilding all 24 weeks / 168 days.
+ */
+export function compileSingleDay(
+  profile: AthleteProfile,
+  weekNumber: number,
+  dayIndex: DayIndex,
+  dayScheduleOverride?: Partial<Record<DayIndex, DaySlotType>>,
+  exerciseOverrides?: Record<string, string>,
+  options?: CompileProgramOptions
+): WorkoutDayPlan {
+  return compileSingleDayWithMeta(
+    profile,
+    weekNumber,
+    dayIndex,
+    dayScheduleOverride,
+    exerciseOverrides,
+    options
+  ).dayPlan;
 }
 
 /**

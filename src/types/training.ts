@@ -53,7 +53,96 @@ export interface BottleneckOption {
   mobilityFocus: string;
 }
 
-export type CoachCheckIn = 'clean' | 'form_broke' | 'stuck_limiter' | 'tight';
+export type CoachCheckIn = 'easy' | 'clean' | 'form_broke' | 'stuck_limiter' | 'tight';
+
+export type CoachMode = 'bridge' | 'build' | 'ready_to_advance';
+
+export type StrengthConfidence = 'low' | 'medium' | 'high';
+
+export type StrengthSignalType =
+  | 'micro_step_down'
+  | 'micro_step_up'
+  | 'seam_cross_down'
+  | 'seam_cross_up'
+  | 'easier_rung'
+  | 'harder_rung'
+  | 'band_increase'
+  | 'band_decrease'
+  | 'form_broke'
+  | 'clean_session'
+  | 'sets_complete'
+  | 'easy'
+  | 'tissue_tight';
+
+export interface StrengthSignal {
+  type: StrengthSignalType;
+  delta: number;
+  timestampMs: number;
+  dateKey?: string;
+  note?: string;
+}
+
+export interface SkillStrengthState {
+  skillId: SkillId;
+  hardScore: number;
+  softScore: number;
+  confidence: StrengthConfidence;
+  recentSignals: StrengthSignal[];
+  tissueProtected?: boolean;
+  updatedAtMs: number;
+}
+
+export interface CoachPlan {
+  skillId: SkillId;
+  mode: CoachMode;
+  hardScore: number;
+  softScore: number;
+  blendedScore: number;
+  confidence: StrengthConfidence;
+  currentRung: number;
+  microStepIndex: number;
+  microStepTotal: number;
+  headline: string;
+  bestPathSummary: string;
+  recommendedAction: string;
+  bottleneckHint: string;
+  useClusterHolds: boolean;
+  shouldSteerAccessories: boolean;
+  nextMilestone?: string;
+}
+
+export interface MicroStepDosing {
+  skillId: SkillId;
+  rung: number;
+  stepIndex: number;
+  stepLabel: string;
+  bandHint?: BandLevel;
+  bandLabel?: string;
+  heightCue?: string;
+  tempoOrHoldOverride?: string;
+  setsOverride?: number;
+  repsOrHoldLabel?: string;
+  clusterHoldFormat?: string;
+  isClusterHold: boolean;
+  leanCmHint?: number;
+  notes?: string;
+}
+
+export interface StepRailResult {
+  changed: boolean;
+  skillId: SkillId;
+  direction: -1 | 1;
+  prevRung: number;
+  nextRung: number;
+  prevStepIndex: number;
+  nextStepIndex: number;
+  prevExerciseId: string;
+  nextExerciseId: string;
+  crossedRung: boolean;
+  nextState: PersistedState;
+  summary: string;
+  reason?: string;
+}
 
 export type BandLevel = 'heavy' | 'medium' | 'light' | 'none';
 
@@ -483,6 +572,7 @@ export interface PersistedState {
   tempDayOverrides?: Record<string, DaySlotType>;
   microStepIndex?: Partial<Record<string, number>>;
   coachCheckIns?: Record<string, CoachCheckIn>;
+  skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
   skippedDays?: Record<string, SkippedDayRecord>;
   readinessOverrides?: Record<string, ReadinessPreset>;
   dismissedReadinessDates?: string[];

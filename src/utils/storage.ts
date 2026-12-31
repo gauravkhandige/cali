@@ -22,8 +22,12 @@ import {
   type SetLogEntry,
   type SkillEvaluation,
   type SkillId,
+  type SkillStrengthState,
   type SkipDayMode,
   type SkippedDayRecord,
+  type StrengthConfidence,
+  type StrengthSignal,
+  type StrengthSignalType,
   type TabId,
 } from '../types/training';
 import { getLocalDateKey } from './dateUtils';
@@ -31,6 +35,7 @@ import { getLocalDateKey } from './dateUtils';
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const MAX_PINNED_EXERCISES = 100;
+const MAX_RECENT_SIGNALS = 6;
 
 const VALID_PRIMARY_GOALS = new Set<PrimaryGoalId>([
   'hspu',
@@ -64,10 +69,33 @@ const VALID_BAND_LEVELS = new Set<BandLevel>([
 ]);
 
 const VALID_COACH_CHECKINS = new Set<CoachCheckIn>([
+  'easy',
   'clean',
   'form_broke',
   'stuck_limiter',
   'tight',
+]);
+
+const VALID_STRENGTH_CONFIDENCES = new Set<StrengthConfidence>([
+  'low',
+  'medium',
+  'high',
+]);
+
+const VALID_STRENGTH_SIGNAL_TYPES = new Set<StrengthSignalType>([
+  'micro_step_down',
+  'micro_step_up',
+  'seam_cross_down',
+  'seam_cross_up',
+  'easier_rung',
+  'harder_rung',
+  'band_increase',
+  'band_decrease',
+  'form_broke',
+  'clean_session',
+  'sets_complete',
+  'easy',
+  'tissue_tight',
 ]);
 
 const VALID_EQUIPMENT = new Set<EquipmentTag>([
@@ -282,6 +310,89 @@ function sanitizeCoachCheckIns(raw: unknown): Record<string, CoachCheckIn> {
     }
   }
   return out;
+}
+
+function clampScore(value: number): number {
+  return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function deriveStrengthConfidence(count: number): StrengthConfidence {
+  if (count >= 5) return 'high';
+  if (count >= 2) return 'medium';
+  return 'low';
+}
+
+function sanitizeSkillStrength(
+  raw: unknown
+): Partial<Record<SkillId, SkillStrengthState>> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: Partial<Record<SkillId, SkillStrengthState>> = {};
+
+  for (const [k, v] of Object.entries(raw)) {
+    if (!VALID_SKILLS.has(k as SkillId) || !isPlainObject(v)) continue;
+    const skillId = k as SkillId;
+
+    const hasHard = typeof v.hardScore === 'number' && Number.isFinite(v.hardScore);
+    const hasSoft = typeof v.softScore === 'number' && Number.isFinite(v.softScore);
+    if (!hasHard && !hasSoft) continue;
+
+    const hardScore = clampScore(hasHard ? (v.hardScore as number) : (v.softScore as number));
+    const softScore = clampScore(hasSoft ? (v.softScore as number) : hardScore);
+
+    const recentSignals: StrengthSignal[] = [];
+    if (Array.isArray(v.recentSignals)) {
+      for (const sig of v.recentSignals) {
+        if (!isPlainObject(sig)) continue;
+        if (
+          typeof sig.type !== 'string' ||
+          !VALID_STRENGTH_SIGNAL_TYPES.has(sig.type as StrengthSignalType)
+        ) {
+          continue;
+        }
+        if (typeof sig.delta !== 'number' || !Number.isFinite(sig.delta)) continue;
+        const timestampMs =
+          typeof sig.timestampMs === 'number' && Number.isFinite(sig.timestampMs)
+            ? sig.timestampMs
+            : 0;
+        const cleanSig: StrengthSignal = {
+          type: sig.type as StrengthSignalType,
+          delta: Math.min(100, Math.max(-100, Math.round(sig.delta))),
+          timestampMs,
+        };
+        if (typeof sig.dateKey === 'string' && DATE_KEY_RE.test(sig.dateKey)) {
+          cleanSig.dateKey = sig.dateKey;
+        }
+        if (typeof sig.note === 'string' && sig.note.trim().length > 0) {
+          cleanSig.note = sig.note.trim().slice(0, 120);
+        }
+        recentSignals.push(cleanSig);
+      }
+    }
+
+    const cappedSignals = recentSignals.slice(-MAX_RECENT_SIGNALS);
+    const confidence: StrengthConfidence =
+      typeof v.confidence === 'string' &&
+      VALID_STRENGTH_CONFIDENCES.has(v.confidence as StrengthConfidence)
+        ? (v.confidence as StrengthConfidence)
+        : deriveStrengthConfidence(cappedSignals.length);
+
+    out[skillId] = {
+      skillId,
+      hardScore,
+      softScore,
+      confidence,
+      recentSignals: cappedSignals,
+      ...(typeof v.tissueProtected === 'boolean'
+        ? { tissueProtected: v.tissueProtected }
+        : {}),
+      updatedAtMs:
+        typeof v.updatedAtMs === 'number' && Number.isFinite(v.updatedAtMs)
+          ? v.updatedAtMs
+          : 0,
+    };
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 const VALID_READINESS_PRESETS = new Set<ReadinessPreset>([
@@ -857,6 +968,8 @@ function normalizePersistedState(
         ? (raw.profile.matchDay as DayIndex)
         : defaults.profile.matchDay;
 
+  const sanitizedSkillStrength = sanitizeSkillStrength(raw.skillStrength);
+
   const state: PersistedState = {
     schemaVersion: SCHEMA_VERSION,
     profile: {
@@ -919,6 +1032,7 @@ function normalizePersistedState(
     tempDayOverrides: sanitizeTempDayOverrides(raw.tempDayOverrides),
     microStepIndex: sanitizeMicroStepIndex(raw.microStepIndex),
     coachCheckIns: sanitizeCoachCheckIns(raw.coachCheckIns),
+    ...(sanitizedSkillStrength ? { skillStrength: sanitizedSkillStrength } : {}),
     skippedDays: sanitizeSkippedDays(raw.skippedDays),
     readinessOverrides: sanitizeReadinessOverrides(raw.readinessOverrides),
     dismissedReadinessDates: sanitizeStringArray(

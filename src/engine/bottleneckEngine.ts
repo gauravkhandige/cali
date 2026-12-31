@@ -372,11 +372,21 @@ export function getCoachCheckInSuggestion(
   detail: string;
   action:
     | 'keep_wave'
+    | 'step_up_micro'
     | 'step_down_micro'
     | 'open_bottleneck'
     | 'intensity_moderate'
     | 'intensity_cervical';
 } {
+  if (checkIn === 'easy') {
+    return {
+      title: 'Too Easy',
+      detail:
+        'Strong headroom — step up 1 micro-step or lighten the band next session to keep pushing clean strength.',
+      action: 'step_up_micro',
+    };
+  }
+
   if (checkIn === 'clean') {
     return {
       title: 'Clean & Controlled',

@@ -59,6 +59,8 @@ export interface ExerciseMicroStepInfo {
   total: number;
   label: string;
   steps?: string[];
+  canCrossDown?: boolean;
+  canCrossUp?: boolean;
 }
 
 export interface ExerciseModalProps {
@@ -70,6 +72,8 @@ export interface ExerciseModalProps {
   lateralSwaps?: ExerciseLateralSwap[];
   applyScope?: 'week' | 'phase';
   onChangeApplyScope?: (scope: 'week' | 'phase') => void;
+  rungSwapScope?: 'today' | 'path';
+  onChangeRungSwapScope?: (scope: 'today' | 'path') => void;
   onSwapCervicalSafe?: () => void;
   cervicalSwapName?: string;
   isPinned?: boolean;
@@ -175,6 +179,8 @@ export function ExerciseModal({
   lateralSwaps = [],
   applyScope,
   onChangeApplyScope,
+  rungSwapScope,
+  onChangeRungSwapScope,
   onSwapCervicalSafe,
   cervicalSwapName,
   isPinned = false,
@@ -267,8 +273,14 @@ export function ExerciseModal({
   const unlockRuleText = formatPlainText(prescription?.unlockRule ?? exercise.unlockRule);
   const bandText = prescription?.bandAssistance ?? exercise.bandHint;
   const hasNeckSection = Boolean(exercise.neckSafetyCue || onSwapCervicalSafe);
+  const showRungSwapScope = Boolean(
+    ladderInfo && rungSwapScope && onChangeRungSwapScope
+  );
+  const hasManualSwaps = lateralSwaps.length > 0 || Boolean(onSwapCervicalSafe);
   const showSwapScope = Boolean(
-    onChangeApplyScope && applyScope && (ladderInfo || lateralSwaps.length > 0 || onSwapCervicalSafe)
+    onChangeApplyScope &&
+      applyScope &&
+      (hasManualSwaps || (ladderInfo && !showRungSwapScope))
   );
   const hasFalseGrip = exercise.gripTag === 'false_grip';
   const contraindications = exercise.contraindications ?? [];
@@ -276,9 +288,18 @@ export function ExerciseModal({
     microStepInfo && microStepInfo.total > 0
       ? Math.min(microStepInfo.total, Math.max(1, microStepInfo.index + 1))
       : 0;
-  const isFirstMicroStep = Boolean(microStepInfo && microStepInfo.total > 0 && stepNumber <= 1);
   const isFinalMicroStep = Boolean(
     microStepInfo && microStepInfo.total > 0 && stepNumber >= microStepInfo.total
+  );
+  const canCrossDown = Boolean(microStepInfo?.canCrossDown);
+  const canCrossUp = Boolean(microStepInfo?.canCrossUp);
+  const disableStepDown = !canCrossDown && stepNumber <= 1;
+  const disableStepUp = !canCrossUp && isFinalMicroStep;
+  const willCrossDown = Boolean(
+    microStepInfo && stepNumber <= 1 && canCrossDown && onStepDownMicroStep
+  );
+  const willCrossUp = Boolean(
+    microStepInfo && isFinalMicroStep && canCrossUp && onAdvanceMicroStep
   );
   const activeStepLabel = microStepInfo?.label ?? prescription?.microStepLabel;
   const microStepsList =
@@ -289,18 +310,20 @@ export function ExerciseModal({
         : [];
   const hasStepperControls = Boolean(
     microStepInfo &&
-      microStepInfo.total > 1 &&
+      (microStepInfo.total > 1 || microStepInfo.canCrossDown || microStepInfo.canCrossUp) &&
       (onStepDownMicroStep || onAdvanceMicroStep)
   );
 
   const resolvedSkillId = prescription?.skillId ?? exercise.skillId;
   const resolvedRung = prescription?.rung ?? exercise.rung ?? ladderInfo?.rung;
-  const canGraduateNextRung = Boolean(
-    isFinalMicroStep &&
-      onGraduateSkill &&
+  const canUseDirectGraduate = Boolean(
+    onGraduateSkill &&
       resolvedSkillId &&
       resolvedRung !== undefined &&
       (!ladderInfo || resolvedRung < ladderInfo.totalRungs)
+  );
+  const canGraduateNextRung = Boolean(
+    isFinalMicroStep && (canUseDirectGraduate || (canCrossUp && onAdvanceMicroStep))
   );
   const showGateButton = Boolean(
     canGraduateNextRung || (!hasStepperControls && onAdvanceMicroStep && !isFinalMicroStep)
@@ -358,6 +381,41 @@ export function ExerciseModal({
       </button>
     </div>
   );
+
+  const swapScopeBlock =
+    showSwapScope && applyScope && onChangeApplyScope ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+        <span className="static-meta font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+          Apply Swap To
+        </span>
+        <div className="inline-flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChangeApplyScope('week')}
+            aria-pressed={applyScope === 'week'}
+            className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+              applyScope === 'week'
+                ? 'border-sa/50 bg-sa/12 text-ink'
+                : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
+            }`}
+          >
+            This week
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeApplyScope('phase')}
+            aria-pressed={applyScope === 'phase'}
+            className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+              applyScope === 'phase'
+                ? 'border-sa/50 bg-sa/12 text-ink'
+                : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
+            }`}
+          >
+            Full phase
+          </button>
+        </div>
+      </div>
+    ) : null;
 
   return (
     <div
@@ -499,48 +557,63 @@ export function ExerciseModal({
                 </div>
 
                 {hasStepperControls && microStepInfo && (
-                  <div className="flex items-center justify-between gap-2">
-                    {onStepDownMicroStep ? (
-                      <button
-                        type="button"
-                        disabled={isFirstMicroStep}
-                        onClick={() => {
-                          tickHaptic(12);
-                          onStepDownMicroStep();
-                        }}
-                        aria-label="Previous micro-step"
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink transition hover:border-white/[0.20] active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
-                      >
-                        <Minus className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    ) : (
-                      <span className="h-11 w-11 shrink-0" aria-hidden="true" />
-                    )}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      {onStepDownMicroStep ? (
+                        <button
+                          type="button"
+                          disabled={disableStepDown}
+                          onClick={() => {
+                            tickHaptic(12);
+                            onStepDownMicroStep();
+                          }}
+                          aria-label={
+                            willCrossDown
+                              ? 'Previous micro-step (crosses to easier rung)'
+                              : 'Previous micro-step'
+                          }
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised text-ink transition hover:border-white/[0.20] active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                        >
+                          <Minus className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                      )}
 
-                    <div className="static-meta min-w-0 flex-1 text-center">
-                      <span className="font-mono text-xs font-bold text-sa tabular-nums">
-                        Step {stepNumber} of {microStepInfo.total}
-                      </span>
-                      <span className="mt-0.5 block text-xs text-ink-dim">
-                        Adjust micro-step
-                      </span>
+                      <div className="static-meta min-w-0 flex-1 text-center">
+                        <span className="font-mono text-xs font-bold text-sa tabular-nums">
+                          Step {stepNumber} of {microStepInfo.total}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-ink-dim">
+                          Adjust micro-step
+                        </span>
+                      </div>
+
+                      {onAdvanceMicroStep ? (
+                        <button
+                          type="button"
+                          disabled={disableStepUp}
+                          onClick={() => {
+                            tickHaptic(12);
+                            onAdvanceMicroStep();
+                          }}
+                          aria-label={
+                            willCrossUp
+                              ? 'Next micro-step (graduates to next rung)'
+                              : 'Next micro-step'
+                          }
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sa/40 bg-surface-raised text-sa transition hover:border-sa/60 hover:bg-sa/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                      )}
                     </div>
-
-                    {onAdvanceMicroStep ? (
-                      <button
-                        type="button"
-                        disabled={isFinalMicroStep}
-                        onClick={() => {
-                          tickHaptic(12);
-                          onAdvanceMicroStep();
-                        }}
-                        aria-label="Next micro-step"
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-sa/40 bg-surface-raised text-sa transition hover:border-sa/60 hover:bg-sa/10 active:scale-[0.94] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 disabled:cursor-not-allowed disabled:opacity-30 disabled:active:scale-100"
-                      >
-                        <Plus className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    ) : (
-                      <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+                    {willCrossDown && (
+                      <p className="static-meta text-center text-xs text-ink-dim">
+                        − drops to easier rung
+                      </p>
                     )}
                   </div>
                 )}
@@ -625,6 +698,7 @@ export function ExerciseModal({
                     onClick={() => {
                       if (
                         canGraduateNextRung &&
+                        canUseDirectGraduate &&
                         onGraduateSkill &&
                         resolvedSkillId &&
                         resolvedRung !== undefined
@@ -647,40 +721,8 @@ export function ExerciseModal({
             )}
           </section>
 
-          {/* Optional Apply Scope selector for swaps */}
-          {showSwapScope && applyScope && onChangeApplyScope && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
-              <span className="cursor-default select-none font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-                Apply Swap To
-              </span>
-              <div className="inline-flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onChangeApplyScope('week')}
-                  aria-pressed={applyScope === 'week'}
-                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
-                    applyScope === 'week'
-                      ? 'border-sa/50 bg-sa/12 text-ink'
-                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  This week
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeApplyScope('phase')}
-                  aria-pressed={applyScope === 'phase'}
-                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-semibold transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
-                    applyScope === 'phase'
-                      ? 'border-sa/50 bg-sa/12 text-ink'
-                      : 'border-white/[0.10] bg-surface-raised text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  Full phase
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Optional Apply Scope selector for legacy rung/manual swaps */}
+          {!showRungSwapScope && swapScopeBlock}
 
           {/* 1-Tap Difficulty Adjuster */}
           {ladderInfo && (
@@ -703,7 +745,7 @@ export function ExerciseModal({
                     )}
                   </div>
                   <div className="font-mono text-xs text-ink-muted tabular-nums">
-                    Rung {ladderInfo.rung} / {ladderInfo.totalRungs}
+                    Step {ladderInfo.rung + 1} of {ladderInfo.totalRungs + 1}
                   </div>
                 </div>
                 {ladderInfo.isOverridden && ladderInfo.onResetOverride && (
@@ -717,6 +759,44 @@ export function ExerciseModal({
                   </button>
                 )}
               </div>
+
+              {showRungSwapScope && onChangeRungSwapScope && (
+                <div className="space-y-1.5">
+                  <span className="static-meta block font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                    Rung change scope
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Rung change scope"
+                    className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-surface p-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onChangeRungSwapScope('today')}
+                      aria-pressed={rungSwapScope === 'today'}
+                      className={`min-h-[44px] rounded-lg border px-2.5 text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                        rungSwapScope === 'today'
+                          ? 'border-sa/45 bg-surface-raised text-ink'
+                          : 'border-transparent bg-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Just today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeRungSwapScope('path')}
+                      aria-pressed={rungSwapScope === 'path'}
+                      className={`min-h-[44px] rounded-lg border px-2.5 text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                        rungSwapScope === 'path'
+                          ? 'border-sa/45 bg-surface-raised text-ink'
+                          : 'border-transparent bg-transparent text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      Update my path
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -740,6 +820,9 @@ export function ExerciseModal({
               </div>
             </section>
           )}
+
+          {/* Optional Apply Scope selector strictly for lateral / cervical manual swaps */}
+          {showRungSwapScope && lateralSwaps.length > 0 && swapScopeBlock}
 
           {/* Lateral gym / equipment swaps */}
           {lateralSwaps.length > 0 && (
@@ -776,6 +859,9 @@ export function ExerciseModal({
           {exercise.formCues.length > 0 && (
             <CueSection title="Form Cues" items={exercise.formCues} />
           )}
+
+          {/* Apply Scope selector for cervical-safe swap when no lateral swaps exist */}
+          {showRungSwapScope && lateralSwaps.length === 0 && onSwapCervicalSafe && swapScopeBlock}
 
           {/* Collapsible cervical / joint alignment cue + 1-tap swap */}
           {hasNeckSection && (

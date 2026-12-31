@@ -17,6 +17,7 @@ import { detectBicepsTendonClash } from '../engine/sessionCoach';
 import type {
   BandLevel,
   CoachCheckIn,
+  CoachPlan,
   DayIndex,
   DaySlotType,
   DayWorkoutLog,
@@ -59,6 +60,7 @@ export interface TodayViewProps {
   activeBandLevels?: Partial<Record<SkillId, BandLevel>>;
   workoutLog?: DayWorkoutLog;
   coachCheckIn?: CoachCheckIn;
+  coachPlan?: CoachPlan;
   physioChecks?: Record<string, boolean>;
   exerciseOverrides?: Record<string, string>;
   slotOverrides?: Record<string, string>;
@@ -167,6 +169,7 @@ export function TodayView({
   activeBandLevels = {},
   workoutLog,
   coachCheckIn,
+  coachPlan,
   physioChecks = {},
   exerciseOverrides,
   slotOverrides,
@@ -199,12 +202,10 @@ export function TodayView({
   const [warmupOpen, setWarmupOpen] = useState(false);
   const [physioOpen, setPhysioOpen] = useState(false);
   const [spotlightRxId, setSpotlightRxId] = useState<string | null>(null);
-  const [easyPicked, setEasyPicked] = useState(false);
 
-  // Reset manual spotlight and transient check-in sub-choice when changing days
+  // Reset manual spotlight when changing days
   useEffect(() => {
     setSpotlightRxId(null);
-    setEasyPicked(false);
   }, [selectedDayIndex, dayPlan.slotType, weekPlan.weekNumber]);
 
   const isFootballOrRest =
@@ -304,15 +305,15 @@ export function TodayView({
   };
 
   const activeChoice: CheckInChoice | null = coachCheckIn
-    ? coachCheckIn === 'clean'
-      ? easyPicked
-        ? 'easy'
-        : 'dialed'
-      : coachCheckIn === 'form_broke'
-        ? 'form_broke'
-        : coachCheckIn === 'tight'
-          ? 'tight'
-          : 'stuck_limiter'
+    ? coachCheckIn === 'easy'
+      ? 'easy'
+      : coachCheckIn === 'clean'
+        ? 'dialed'
+        : coachCheckIn === 'form_broke'
+          ? 'form_broke'
+          : coachCheckIn === 'tight'
+            ? 'tight'
+            : 'stuck_limiter'
     : null;
 
   const checkInSuggestion = coachCheckIn
@@ -322,19 +323,14 @@ export function TodayView({
   const handlePickCheckIn = (choice: CheckInChoice) => {
     tickHaptic(12);
     if (choice === 'easy') {
-      setEasyPicked(true);
-      onSetCoachCheckIn('clean');
+      onSetCoachCheckIn('easy');
     } else if (choice === 'dialed') {
-      setEasyPicked(false);
       onSetCoachCheckIn('clean');
     } else if (choice === 'form_broke') {
-      setEasyPicked(false);
       onSetCoachCheckIn('form_broke');
     } else if (choice === 'stuck_limiter') {
-      setEasyPicked(false);
       onSetCoachCheckIn('stuck_limiter');
     } else {
-      setEasyPicked(false);
       onSetCoachCheckIn('tight');
     }
   };
@@ -566,6 +562,45 @@ export function TodayView({
               {bicepsClash}
             </p>
           )}
+
+          {coachPlan &&
+            (coachPlan.mode === 'bridge' || coachPlan.mode === 'ready_to_advance') && (
+              <div
+                className={`flex items-center justify-between gap-2 border-l-2 py-0.5 pl-3 ${
+                  coachPlan.mode === 'bridge' ? 'border-deload/55' : 'border-sa/55'
+                }`}
+              >
+                <p className="static-meta min-w-0 truncate text-xs text-ink-muted">
+                  <span
+                    aria-hidden="true"
+                    className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${
+                      coachPlan.mode === 'bridge' ? 'bg-deload' : 'bg-sa'
+                    }`}
+                  />
+                  <span
+                    className={`font-semibold ${
+                      coachPlan.mode === 'bridge' ? 'text-deload' : 'text-sa'
+                    }`}
+                  >
+                    Coach:
+                  </span>{' '}
+                  {coachPlan.headline}
+                </p>
+                {coachPlan.mode === 'ready_to_advance' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      tickHaptic(12);
+                      onAdvanceMicroStep(coachPlan.skillId, coachPlan.currentRung);
+                    }}
+                    className="tap-control inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-bold text-sa"
+                  >
+                    <span>Step Up</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            )}
 
           {/* Slim 1-Line Prime Row (collapsed default) */}
           {warmupItems.length > 0 && (

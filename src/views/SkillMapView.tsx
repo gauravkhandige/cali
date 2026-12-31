@@ -37,6 +37,7 @@ import type {
   BackupPreview,
   BandLevel,
   BottleneckId,
+  CoachPlan,
   PersistedState,
   PrimaryGoalId,
   SkillEvaluation,
@@ -58,6 +59,8 @@ export interface SkillMapViewProps {
   libraryCount: number;
   canInstall: boolean;
   priorityRecommendation?: PriorityRecommendation | null;
+  coachPlans?: Partial<Record<SkillId, CoachPlan>>;
+  onStepUpSkill?: (skillId: SkillId) => void;
   onOpenGoals?: () => void;
   onInstallApp: () => void;
   onOpenLibrary: () => void;
@@ -183,6 +186,8 @@ export function SkillMapView({
   libraryCount,
   canInstall,
   priorityRecommendation,
+  coachPlans,
+  onStepUpSkill,
   onOpenGoals,
   onInstallApp,
   onOpenLibrary,
@@ -251,8 +256,10 @@ export function SkillMapView({
   );
 
   const focusedLadder = SKILL_LADDERS[focusedSkillId];
+  const totalRungs = focusedLadder.rungs.length;
   const focusedEval = profile.evaluations[focusedSkillId];
   const focusedRungNum = focusedEval?.currentRung ?? 0;
+  const coachPlan = coachPlans?.[focusedSkillId];
   const focusedHasBand = BAND_PROGRESSABLE_SKILLS.has(focusedSkillId);
   const focusedBand: BandLevel = bandLevels[focusedSkillId] ?? 'none';
   const isFlagshipSkill = FLAGSHIP_SKILLS.has(focusedSkillId);
@@ -513,9 +520,67 @@ export function SkillMapView({
             </span>
           </div>
           <span className="shrink-0 font-mono text-xs text-ink-dim tabular-nums">
-            Step {focusedRungNum}/7
+            Step {focusedRungNum + 1} of {totalRungs}
           </span>
         </div>
+
+        {coachPlan && (
+          <div className="space-y-2 border-y border-white/[0.06] py-2.5">
+            <div className="static-meta grid cursor-default select-none grid-cols-2 divide-x divide-white/[0.06]">
+              <div className="min-w-0 pr-3">
+                <div className="text-xs text-ink-dim">Hard (Verified)</div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs tabular-nums">
+                  <span className="font-semibold text-ink">
+                    Step {coachPlan.microStepIndex + 1}/{coachPlan.microStepTotal}
+                  </span>
+                  <span className="text-ink-dim">{coachPlan.hardScore}/100</span>
+                </div>
+              </div>
+              <div className="min-w-0 pl-3">
+                <div className="text-xs text-ink-dim">Soft (Live Feel)</div>
+                <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs">
+                  <span
+                    className={`font-semibold ${
+                      coachPlan.mode === 'ready_to_advance'
+                        ? 'text-done'
+                        : coachPlan.mode === 'bridge'
+                          ? 'text-deload'
+                          : 'text-ink'
+                    }`}
+                  >
+                    {coachPlan.mode === 'bridge'
+                      ? 'Bridging'
+                      : coachPlan.mode === 'ready_to_advance'
+                        ? 'Ready to Step Up'
+                        : 'Dialed In'}
+                  </span>
+                  <span className="font-mono text-ink-dim tabular-nums">
+                    {coachPlan.softScore}/100
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <p className="static-meta cursor-default select-none text-xs leading-snug text-ink-muted">
+              <span className="font-medium text-ink-dim">Best path:</span>{' '}
+              {formatPlainText(coachPlan.bestPathSummary)}
+            </p>
+
+            {coachPlan.mode === 'ready_to_advance' && onStepUpSkill && (
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onStepUpSkill(focusedSkillId);
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/12 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+              >
+                <span>Step Up Now</span>
+                <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
 
         <ol className="relative space-y-2.5">
           {focusedLadder.rungs.map((rung, idx) => {
@@ -581,7 +646,7 @@ export function SkillMapView({
                   {status === 'mastered' ? (
                     <Check className="h-3.5 w-3.5" strokeWidth={2.8} />
                   ) : status === 'active' ? (
-                    <span className="font-mono text-xs font-bold">{rung.rung}</span>
+                    <span className="font-mono text-xs font-bold">{rung.rung + 1}</span>
                   ) : (
                     <Lock className="h-3 w-3" strokeWidth={2.2} />
                   )}
@@ -704,7 +769,7 @@ export function SkillMapView({
                           tickHaptic(12);
                           onUpdateEvaluation(focusedSkillId, { currentRung: rung.rung });
                         }}
-                        aria-label={`Set ${focusedLadder.shortName} current step to ${rung.rung}: ${rung.label}`}
+                        aria-label={`Set ${focusedLadder.shortName} current step to ${rung.rung + 1} of ${totalRungs}: ${rung.label}`}
                         className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-xs font-semibold text-ink-muted transition hover:border-sa/40 hover:text-ink active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                       >
                         Set Current
@@ -817,7 +882,7 @@ export function SkillMapView({
                       )}
 
                       {readiness.readyToGraduate &&
-                        rung.rung < 7 &&
+                        rung.rung < totalRungs - 1 &&
                         onGraduateSkill && (
                           <button
                             type="button"
@@ -828,7 +893,7 @@ export function SkillMapView({
                             className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-done/45 bg-done/12 px-3 text-xs font-bold text-done transition hover:bg-done/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
                           >
                             <span>
-                              Level Up {focusedLadder.shortName} → Step {rung.rung + 1}
+                              Level Up {focusedLadder.shortName} → Step {rung.rung + 2} of {totalRungs}
                             </span>
                             <ArrowRight className="h-3.5 w-3.5" strokeWidth={2.4} aria-hidden="true" />
                           </button>
