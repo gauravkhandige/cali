@@ -906,3 +906,98 @@ export function deriveCoachPlan(state: PersistedState, skillId: SkillId): CoachP
 export function getTrackedSkillIds(): SkillId[] {
   return [...SKILL_LADDER_ORDER];
 }
+
+export interface FormFaultMeta {
+  id: 'elbows_bent' | 'shoulders_sank' | 'hips_piked_sagged' | 'wrists_tendons';
+  label: string;
+  cue: string;
+  hint: string;
+  penalizesSoftScore: boolean;
+  signalType: StrengthSignalType;
+  suggestsTendonGuard?: boolean;
+  suggestsMicroStepDown?: boolean;
+  blockCNote: string;
+}
+
+/**
+ * Iliesse single-joint form fault hierarchy + 24-hour tendon safety rule.
+ */
+export const FORM_FAULT_OPTIONS: Record<FormFaultMeta['id'], FormFaultMeta> = {
+  elbows_bent: {
+    id: 'elbows_bent',
+    label: 'Elbows bent',
+    cue: 'Lock elbows to 0° straight before leaning — turn elbow pits forward.',
+    hint: 'Drops leverage 1 notch & adds straight-arm lock focus.',
+    penalizesSoftScore: true,
+    signalType: 'form_broke',
+    suggestsMicroStepDown: true,
+    blockCNote: 'Prioritize straight-arm Zanetti raises / SA pulldowns in Block C.',
+  },
+  shoulders_sank: {
+    id: 'shoulders_sank',
+    label: 'Shoulders sank',
+    cue: 'Push tall into a full upper-back dome — depress away from ears.',
+    hint: 'Flags scapular push-ups / pulls in Block C.',
+    penalizesSoftScore: true,
+    signalType: 'form_broke',
+    blockCNote: 'Prioritize scapular push-ups or scapular pulls in Block C.',
+  },
+  hips_piked_sagged: {
+    id: 'hips_piked_sagged',
+    label: 'Hips piked / sagged',
+    cue: 'Tuck tailbone (PPT), squeeze glutes, and lock ribs to pelvis.',
+    hint: 'Sharpens hollow/compression line focus.',
+    penalizesSoftScore: true,
+    signalType: 'form_broke',
+    blockCNote: 'Keep core/compression tight during rest periods.',
+  },
+  wrists_tendons: {
+    id: 'wrists_tendons',
+    label: 'Wrists / tendons felt it',
+    cue: '24-Hour Tendon Rule: stop aggravation now — switch to neutral parallettes or Tendons readiness.',
+    hint: 'Zero Strength Soft Score penalty — protects tissue.',
+    penalizesSoftScore: false,
+    signalType: 'tissue_tight',
+    suggestsTendonGuard: true,
+    blockCNote: 'Trim straight-arm volume today; favor neutral parallettes.',
+  },
+};
+
+export const FORM_FAULT_ORDER: Array<FormFaultMeta['id']> = [
+  'elbows_bent',
+  'shoulders_sank',
+  'hips_piked_sagged',
+  'wrists_tendons',
+];
+
+/**
+ * Persists a single active focus cue for a skill and records the corresponding
+ * Soft Score signal (`wrists_tendons` NEVER lowers Soft Score).
+ */
+export function applyFormFault(
+  state: PersistedState,
+  skillId: SkillId,
+  fault: FormFaultMeta['id'],
+  options?: { timestampMs?: number; dateKey?: string }
+): { nextState: PersistedState; meta: FormFaultMeta } {
+  const meta = FORM_FAULT_OPTIONS[fault];
+  const timestampMs = options?.timestampMs ?? Date.now();
+  const nextCueState: PersistedState = {
+    ...state,
+    activeFormCue: {
+      ...(state.activeFormCue ?? {}),
+      [skillId]: {
+        fault,
+        cue: meta.cue,
+        updatedAtMs: timestampMs,
+      },
+    },
+  };
+  const nextState = recordStrengthSignal(nextCueState, skillId, meta.signalType, {
+    timestampMs,
+    dateKey: options?.dateKey,
+    note: `fault:${fault}`,
+  });
+  return { nextState, meta };
+}
+

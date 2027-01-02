@@ -71,6 +71,7 @@ const HEAVY_INVERTED_AXIAL_IDS = new Set([
 function makeProfile(overrides?: {
   primaryGoal?: PrimaryGoalId;
   intensityMode?: IntensityMode;
+  closedLegMode?: boolean;
   equipmentAvailable?: EquipmentTag[];
   goals?: Partial<AthleteProfile['goals']>;
   benchmarks?: Partial<AthleteProfile['benchmarks']>;
@@ -81,6 +82,7 @@ function makeProfile(overrides?: {
     ...DEFAULT_ATHLETE_PROFILE,
     primaryGoal: overrides?.primaryGoal ?? DEFAULT_ATHLETE_PROFILE.primaryGoal,
     intensityMode: overrides?.intensityMode ?? DEFAULT_ATHLETE_PROFILE.intensityMode,
+    closedLegMode: overrides?.closedLegMode ?? DEFAULT_ATHLETE_PROFILE.closedLegMode,
     goals: {
       ...DEFAULT_ATHLETE_PROFILE.goals,
       ...overrides?.goals,
@@ -362,7 +364,7 @@ describe('programCompiler', () => {
 
   describe('adaptive evaluations', () => {
     it('assigns press negatives, band liftoff, wall tiptoe float, and rest-period compression for default press_hs profile in Phase 1', () => {
-      const program = compileProgram(makeProfile({ primaryGoal: 'press_hs' }));
+      const program = compileProgram(makeProfile({ primaryGoal: 'press_hs', closedLegMode: false }));
       const saA = program.weeks[0].days[0];
       const saB = program.weeks[0].days[3];
       const saAIds = saA.prescriptions.map((p) => p.exerciseId);
@@ -378,10 +380,11 @@ describe('programCompiler', () => {
     });
 
     it('adapts Phase 1 press_hs exercises when currentRung >= 4 and canStraddlePressLift is true', () => {
-      const defaultProgram = compileProgram(makeProfile({ primaryGoal: 'press_hs' }));
+      const defaultProgram = compileProgram(makeProfile({ primaryGoal: 'press_hs', closedLegMode: false }));
       const advancedProgram = compileProgram(
         makeProfile({
           primaryGoal: 'press_hs',
+          closedLegMode: false,
           benchmarks: { canStraddlePressLift: true },
           evaluations: {
             press_hs: {
@@ -429,10 +432,11 @@ describe('programCompiler', () => {
       expect(baseHspu.weeks[0].days[4].prescriptions[0].exerciseId).toBe('hspu_pike_floor');
       expect(advHspu.weeks[0].days[4].prescriptions[0].exerciseId).toBe('hspu_wall_full');
 
-      const baseFl = compileProgram(makeProfile({ primaryGoal: 'front_lever' }));
+      const baseFl = compileProgram(makeProfile({ primaryGoal: 'front_lever', closedLegMode: false }));
       const advFl = compileProgram(
         makeProfile({
           primaryGoal: 'front_lever',
+          closedLegMode: false,
           evaluations: {
             front_lever: {
               skillId: 'front_lever',
@@ -685,7 +689,7 @@ describe('programCompiler', () => {
       const floorDeloadIds = floorOnly.weeks[3].days[0].warmup?.map((r) => r.exerciseId) ?? [];
 
       expect(floorSaIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
-      expect(floorBaIds).toEqual(['wu_wrist_prep', 'scapula_pushup', 'mob_pancake_stretch']);
+      expect(floorBaIds).toEqual(['wu_wrist_prep', 'scapula_pushup', 'mob_pike_compression']);
       expect(floorDeloadIds).toEqual(['wu_wrist_prep', 'scapula_pushup']);
     });
 
@@ -801,7 +805,12 @@ describe('programCompiler', () => {
           const hold = a1!.targetHoldSec!;
           expect(hold / maxHold, `max=${maxHold}s W${w} hold=${hold}s`).toBeLessThanOrEqual(0.8201);
           if (w < 4) {
-            expect(a1?.sets, `max=${maxHold}s W${w} sets`).toBe(expectedSets);
+            if (maxHold < 6 && (w === 2 || w === 3)) {
+              expect(a1?.sets, `max=${maxHold}s W${w} combo sets`).toBe(3);
+              expect(a1?.comboBreakdown?.length).toBeGreaterThanOrEqual(2);
+            } else {
+              expect(a1?.sets, `max=${maxHold}s W${w} sets`).toBe(expectedSets);
+            }
           }
           const actualPct = Math.round((hold / maxHold) * 100);
           expect(a1?.intensity, `max=${maxHold}s W${w} true % Max`).toContain(`${actualPct}% Max`);
@@ -1208,11 +1217,17 @@ describe('programCompiler', () => {
       );
       assertZeroVagueness(newIsoA1, 'iso->iso swap A1');
 
-      // Swap from iso -> NEGATIVE_EXERCISE_IDS (press_ctw_straddle_neg)
+      // Swap from iso -> NEGATIVE_EXERCISE_IDS (press_ctw_straddle_neg) in standard mode
       const negTarget = 'press_ctw_straddle_neg';
-      const negSwapped = compileSingleDay(profile, 1, 0, undefined, {
-        w1_sa_a_A1: negTarget,
-      });
+      const negSwapped = compileSingleDay(
+        { ...profile, closedLegMode: false },
+        1,
+        0,
+        undefined,
+        {
+          w1_sa_a_A1: negTarget,
+        }
+      );
       const newNegA1 = negSwapped.prescriptions.find((r) => r.blockLabel === 'A1')!;
       expect(newNegA1.exerciseId).toBe(negTarget);
       expect(newNegA1.isIsometric).toBe(false);

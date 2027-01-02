@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import type { DiagramAccent } from '../components/ExerciseDiagram';
 import { getExerciseById } from '../data/exerciseDb';
-import { getEffectiveGtgTarget } from '../engine/analytics';
 import { getCoachCheckInSuggestion } from '../engine/bottleneckEngine';
-import { detectBicepsTendonClash } from '../engine/sessionCoach';
+import {
+  detectBicepsTendonClash,
+  getSmartGtgRotation,
+} from '../engine/sessionCoach';
 import type {
   BandLevel,
   CoachCheckIn,
@@ -68,6 +70,7 @@ export interface TodayViewProps {
   gtgItems: GtGSkillItem[];
   gtgLogs: GtGLogEntry[];
   gtgOverrideFull: boolean;
+  gtgIncludeItemIds?: string[];
   gtgHint?: string;
   onSelectDay: (dayIndex: DayIndex) => void;
   onOpenSwapper: () => void;
@@ -86,6 +89,7 @@ export interface TodayViewProps {
   onStepDownMicroStep: () => void;
   onApplyIntensityMode: (mode: IntensityMode) => void;
   onToggleGtgOverrideFull: () => void;
+  onToggleGtgIncludeItem?: (itemId: string) => void;
   onToggleGtgMicroSet: (item: GtGSkillItem, setIndex: number) => void;
   onOpenEditGtg: () => void;
   onOpenExercise: (
@@ -177,6 +181,7 @@ export function TodayView({
   gtgItems,
   gtgLogs,
   gtgOverrideFull,
+  gtgIncludeItemIds = [],
   onSelectDay,
   onOpenSwapper,
   onOpenSkipSheet,
@@ -194,6 +199,7 @@ export function TodayView({
   onStepDownMicroStep,
   onApplyIntensityMode,
   onToggleGtgOverrideFull,
+  onToggleGtgIncludeItem,
   onToggleGtgMicroSet,
   onOpenEditGtg,
   onOpenExercise,
@@ -278,11 +284,16 @@ export function TodayView({
       enabledGtgItems.reduce(
         (sum, item) =>
           sum +
-          getEffectiveGtgTarget(item, weekPlan.isDeload, dayPlan.slotType, gtgOverrideFull)
-            .effectiveSets,
+          getSmartGtgRotation(
+            item,
+            dayPlan.slotType,
+            weekPlan.isDeload,
+            gtgOverrideFull,
+            gtgIncludeItemIds.includes(item.id)
+          ).effectiveSets,
         0
       ),
-    [enabledGtgItems, weekPlan.isDeload, dayPlan.slotType, gtgOverrideFull]
+    [enabledGtgItems, weekPlan.isDeload, dayPlan.slotType, gtgOverrideFull, gtgIncludeItemIds]
   );
   const gtgDoneTotal = gtgLogs.length;
 
@@ -1141,16 +1152,52 @@ export function TodayView({
 
           <div className="divide-y divide-white/[0.06] border-y border-white/[0.06]">
             {enabledGtgItems.map((item) => {
-              const eff = getEffectiveGtgTarget(
+              const isIncluded = gtgIncludeItemIds.includes(item.id);
+              const eff = getSmartGtgRotation(
                 item,
-                weekPlan.isDeload,
                 dayPlan.slotType,
-                gtgOverrideFull
+                weekPlan.isDeload,
+                gtgOverrideFull,
+                isIncluded
               );
               const doneSets = gtgLogs.filter((l) => l.itemId === item.id).length;
               const dose = item.isIsometric
                 ? `${item.targetHoldSec ?? 5}s hold`
                 : `${item.targetReps ?? 1} rep${(item.targetReps ?? 1) > 1 ? 's' : ''}`;
+
+              if (eff.paused) {
+                return (
+                  <div
+                    key={item.id}
+                    className="flex min-h-[56px] items-center justify-between gap-2 py-2.5 opacity-75"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onOpenExercise(item.exerciseId, null, 'sa')}
+                      className="min-w-0 flex-1 text-left transition active:opacity-80"
+                    >
+                      <h2 className="text-sm font-semibold leading-snug text-ink-muted">
+                        {item.label}
+                      </h2>
+                      <p className="mt-0.5 text-xs leading-snug text-ink-dim">
+                        {eff.reason}
+                      </p>
+                    </button>
+                    {onToggleGtgIncludeItem && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tickHaptic(12);
+                          onToggleGtgIncludeItem(item.id);
+                        }}
+                        className="tap-control inline-flex min-h-[44px] shrink-0 items-center rounded-xl px-3 text-xs font-semibold text-ink-muted hover:text-ink"
+                      >
+                        Include Anyway
+                      </button>
+                    )}
+                  </div>
+                );
+              }
 
               return (
                 <div key={item.id} className="py-3.5">
@@ -1172,6 +1219,24 @@ export function TodayView({
                       aria-hidden="true"
                     />
                   </button>
+
+                  {isIncluded && onToggleGtgIncludeItem && (
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="static-meta text-xs text-deload">
+                        48h guard overridden — keep crisp
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          tickHaptic(12);
+                          onToggleGtgIncludeItem(item.id);
+                        }}
+                        className="min-h-[44px] shrink-0 rounded-lg px-2 text-xs font-semibold text-ink-muted hover:text-ink"
+                      >
+                        Pause
+                      </button>
+                    </div>
+                  )}
 
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {Array.from({ length: eff.effectiveSets }, (_, setIdx) => {

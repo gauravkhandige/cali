@@ -202,8 +202,8 @@ function collectNonTestSourceFiles(dir: string): string[] {
 }
 
 describe('referential, biomechanical, and zero-timer architecture integrity', () => {
-  it('contains all 112 canonical exercises (incl. the 12 new Wave 2 upgrades) in EXERCISE_DB', () => {
-    expect(Object.keys(EXERCISE_DB).length).toBe(112);
+  it('contains all 117 canonical exercises (incl. Wave 2 and Closed-Leg additions) in EXERCISE_DB', () => {
+    expect(Object.keys(EXERCISE_DB).length).toBe(117);
     for (const id of NEW_12_IDS) {
       expect(EXERCISE_DB[id], `missing canonical exercise ${id}`).toBeDefined();
     }
@@ -677,7 +677,7 @@ describe('referential, biomechanical, and zero-timer architecture integrity', ()
         }
       }
 
-      expect(taggedCount).toBe(74);
+      expect(taggedCount).toBe(79);
       expect(EXERCISE_DB.mu_slow_false_grip.gripTag).toBe('false_grip');
     });
 

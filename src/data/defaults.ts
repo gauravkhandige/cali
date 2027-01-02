@@ -37,7 +37,7 @@ export const CURATED_TRACKS: CuratedTrack[] = [
     name: 'HSPU + Press HS',
     shortLabel: 'HSPU + Press',
     description:
-      'Default 4-day SA/BA split targeting HSPU and Straddle Press HS with FL/BL maintenance and HS/Planche/MU GtG.',
+      'Default 4-day SA/BA split targeting HSPU and Press-to-HS with FL/BL maintenance and HS/Planche/MU GtG.',
     primaryGoal: 'hspu',
     secondaryGoal: 'press_hs',
     roles: {
@@ -175,6 +175,7 @@ export const DEFAULT_ATHLETE_PROFILE: AthleteProfile = {
   primaryGoal: 'hspu',
   secondaryGoal: 'press_hs',
   intensityMode: 'full',
+  closedLegMode: true,
   bottlenecks: { ...DEFAULT_BOTTLENECKS },
   sessionsPerWeek: 4,
   footballDays: [2, 5],

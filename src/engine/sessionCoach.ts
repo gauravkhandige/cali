@@ -568,3 +568,97 @@ export function countSkippedInWeek(
   if (!skippedDays) return 0;
   return Object.values(skippedDays).filter((r) => r.weekNumber === weekNumber).length;
 }
+
+/**
+ * Tendon Readiness Gate for high-torque supinated Planche / Maltese / Hefesto prep.
+ * Unlocked strictly when Back Lever >= Rung 4 AND `tendons_tender` is inactive.
+ */
+export function isSupinatedTorqueUnlocked(
+  evaluations: PersistedState['profile']['evaluations'],
+  readiness: ReadinessPreset = 'fresh'
+): boolean {
+  const blRung = evaluations.back_lever?.currentRung ?? 0;
+  return blRung >= 4 && readiness !== 'tendons_tender';
+}
+
+export interface SmartGtgRotationResult {
+  effectiveSets: number;
+  mode: 'full' | 'deload' | 'match_optional' | 'paused_sa_guard';
+  paused: boolean;
+  reason: string;
+}
+
+/**
+ * Smart 48h tendon-budget GtG rotation:
+ * - SA days (`sa_a` / `sa_b`): pauses Tuck/Planche GtG under 48h tendon guard (unless overridden)
+ *   while keeping Freestanding HS kick-ups & explosive high pulls active.
+ * - BA / Rest days: enables HS + Low-Parallette Tuck Planche (40–50% crisp holds) + high pulls.
+ * - Match / W4 Deload days: tapers sets with 1-tap override.
+ */
+export function getSmartGtgRotation(
+  item: GtGSkillItem,
+  daySlotType: DaySlotType,
+  isDeload: boolean,
+  overrideFull = false,
+  includeItemOverride = false
+): SmartGtgRotationResult {
+  const isPlancheGtg =
+    item.skillId === 'planche' || BICEPS_TENDON_PLANCHE_IDS.has(item.exerciseId);
+
+  if (isSa(daySlotType) && isPlancheGtg && !includeItemOverride && !overrideFull) {
+    return {
+      effectiveSets: 0,
+      mode: 'paused_sa_guard',
+      paused: true,
+      reason: 'Paused on SA day (48h tendon guard)',
+    };
+  }
+
+  const fullTarget = Math.max(1, item.dailyTargetSets);
+  if (overrideFull || includeItemOverride) {
+    const sets = includeItemOverride && isPlancheGtg ? Math.min(4, fullTarget) : fullTarget;
+    return {
+      effectiveSets: sets,
+      mode: 'full',
+      paused: false,
+      reason: isSa(daySlotType) && isPlancheGtg
+        ? 'Override active — 40–50% crisp holds only'
+        : daySlotType === 'football_match'
+          ? 'Override active — full GtG on match day (RPE ≤ 6)'
+          : isDeload
+            ? 'Override active — full GtG on deload week (keep crisp)'
+            : item.spacingHint,
+    };
+  }
+
+  if (daySlotType === 'football_match') {
+    const matchSets = Math.min(2, Math.max(1, Math.round(fullTarget * 0.35)));
+    return {
+      effectiveSets: matchSets,
+      mode: 'match_optional',
+      paused: false,
+      reason: `Match day — ${matchSets} light crisp feeler set${matchSets === 1 ? '' : 's'} (stop fresh)`,
+    };
+  }
+
+  if (isDeload) {
+    const deloadSets = Math.max(1, Math.round(fullTarget * 0.5));
+    return {
+      effectiveSets: deloadSets,
+      mode: 'deload',
+      paused: false,
+      reason: 'W4 Deload — ~50% GtG micro-dose to absorb gains',
+    };
+  }
+
+  return {
+    effectiveSets: fullTarget,
+    mode: 'full',
+    paused: false,
+    reason:
+      isPlancheGtg && (isBa(daySlotType) || daySlotType === 'rest')
+        ? '40–50% crisp holds · stop fresh · 45–60m apart'
+        : item.spacingHint,
+  };
+}
+

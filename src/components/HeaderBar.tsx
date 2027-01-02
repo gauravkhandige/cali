@@ -1,4 +1,4 @@
-import { ChevronRight, SlidersHorizontal } from 'lucide-react';
+import { ChevronRight, HelpCircle, SlidersHorizontal } from 'lucide-react';
 import type { EquipmentProfileMode, IntensityMode, ReadinessPreset } from '../types/training';
 
 export interface HeaderBarProps {
@@ -10,6 +10,7 @@ export interface HeaderBarProps {
   activeReadiness: ReadinessPreset;
   equipmentProfileMode: EquipmentProfileMode;
   onOpenSessionSetup: () => void;
+  onOpenPlaybook?: () => void;
 }
 
 const INTENSITY_SHORT: Record<IntensityMode, string> = {
@@ -27,6 +28,7 @@ export function HeaderBar({
   activeReadiness,
   equipmentProfileMode,
   onOpenSessionSetup,
+  onOpenPlaybook,
 }: HeaderBarProps) {
   const isHome = equipmentProfileMode === 'home';
   const dotColor =
@@ -69,20 +71,33 @@ export function HeaderBar({
           />
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenSessionSetup}
-          aria-label={`Session setup: ${statusLabel}, readiness ${activeReadiness}. Tap to adjust.`}
-          className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-white/[0.10] bg-surface-raised px-3 font-mono text-xs font-semibold leading-none text-ink-muted tabular-nums transition hover:border-white/[0.18] hover:text-ink active:scale-[0.97]"
-        >
-          <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} aria-hidden="true" />
-          <span className="text-ink">{statusLabel}</span>
-          <SlidersHorizontal
-            className="h-3.5 w-3.5 shrink-0 text-ink-muted"
-            strokeWidth={2}
-            aria-hidden="true"
-          />
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onOpenPlaybook && (
+            <button
+              type="button"
+              onClick={onOpenPlaybook}
+              aria-label="Open training playbook and walkthrough"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-surface text-ink-muted transition hover:border-white/[0.16] hover:text-ink active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+            >
+              <HelpCircle className="h-4.5 w-4.5" strokeWidth={2} aria-hidden="true" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenSessionSetup}
+            aria-label={`Session setup: ${statusLabel}, readiness ${activeReadiness}. Tap to adjust.`}
+            className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-full border border-white/[0.10] bg-surface-raised px-3 font-mono text-xs font-semibold leading-none text-ink-muted tabular-nums transition hover:border-white/[0.18] hover:text-ink active:scale-[0.97]"
+          >
+            <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} aria-hidden="true" />
+            <span className="text-ink">{statusLabel}</span>
+            <SlidersHorizontal
+              className="h-3.5 w-3.5 shrink-0 text-ink-muted"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </div>
     </header>
   );

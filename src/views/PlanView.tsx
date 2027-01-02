@@ -89,6 +89,7 @@ export interface PlanViewProps {
   onChangeSecondaryGoal: (goal: PrimaryGoalId | undefined) => void;
   onChangeSkillRole: (skillId: SkillId, role: GoalRole) => void;
   onToggleEquipment: (eq: EquipmentTag) => void;
+  onToggleClosedLegMode?: () => void;
   onAssignSlot: (dayIndex: DayIndex, slotType: DaySlotType) => void;
   onOpenSwapper: () => void;
   onResetSchedule: () => void;
@@ -222,6 +223,7 @@ export function PlanView({
   onChangeSecondaryGoal,
   onChangeSkillRole,
   onToggleEquipment,
+  onToggleClosedLegMode,
   onAssignSlot,
   onOpenSwapper,
   onResetSchedule,
@@ -1496,6 +1498,46 @@ export function PlanView({
               </button>
             </div>
           </section>
+
+          {/* Closed-Leg / Anti-Straddle Path Toggle */}
+          {onToggleClosedLegMode && (
+            <section className="matte-panel rounded-2xl p-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  tickHaptic(12);
+                  onToggleClosedLegMode();
+                }}
+                aria-pressed={profile.closedLegMode !== false}
+                className="flex min-h-[44px] w-full items-center justify-between gap-3 text-left transition active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="block text-sm font-bold text-ink">
+                    Closed-Leg Path (No Straddle)
+                  </span>
+                  <span className="block text-xs leading-snug text-ink-muted">
+                    {profile.closedLegMode !== false
+                      ? 'ON · Pike Press, Half-Lay BL & Banded Full FL/PL (skips straddle).'
+                      : 'OFF · Standard straddle/pancake progressions active.'}
+                  </span>
+                </div>
+                <span
+                  className={`inline-flex h-7 w-12 shrink-0 items-center rounded-full border p-0.5 transition ${
+                    profile.closedLegMode !== false
+                      ? 'border-sa/60 bg-sa/20 justify-end'
+                      : 'border-white/[0.14] bg-surface-raised justify-start'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <span
+                    className={`h-5 w-5 rounded-full transition ${
+                      profile.closedLegMode !== false ? 'bg-sa' : 'bg-ink-dim'
+                    }`}
+                  />
+                </span>
+              </button>
+            </section>
+          )}
 
           {/* Curated Tracks */}
           <section className="matte-panel rounded-2xl p-3.5">

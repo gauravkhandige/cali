@@ -1125,28 +1125,29 @@ export function recommendSkillPriority(
   const pancakeReady = b.hamstringsFlexible === true;
   const pressNotYetLifted = b.canStraddlePressLift !== true || pressRung < 3;
 
-  // 1) Overhead base + pancake ready + unlifted press + short freestanding HS
+  // 1) Tier 3 keystone: overhead base + unlifted press (closed-leg pike or straddle) + early HS
   if (
     pressNotYetLifted &&
     wallHsSec >= 30 &&
-    pancakeReady &&
+    (profile.closedLegMode !== false || pancakeReady) &&
     pullBaseOk &&
     dipBaseOk
   ) {
+    const pressLabel = profile.closedLegMode !== false ? 'Pike Press HS' : 'Press to Handstand';
     const hsNote =
       freeHsSec < 15
         ? `${freeHsSec}s freestanding HS${catchPct ? ` (${catchPct}% catch)` : ''} is the shared bottleneck`
-        : `${wallHsSec}s wall HS and pancake flexibility are already ready`;
+        : `${wallHsSec}s wall HS overhead base is already ready`;
     const hipNote = b.hipFlexorTight
       ? ', and active compression closes tight hip flexors'
       : '';
     return {
       recommendedPrimary: 'press_hs',
       recommendedSecondary: 'hspu',
-      headline: 'Focus Press to Handstand First',
-      rationale: `Your +pull/+dip base and pancake mobility are ahead of your press: ${hsNote}${hipNote}. Slow stacked negatives build overhead control for HSPU and Planche with less C5–C7 impact.`,
+      headline: `Unlock Tier 3: ${pressLabel} + HSPU`,
+      rationale: `Your +pull/+dip base is ready for Tier 3 unlocks before Tier 4–5 Planche/Full FL: ${hsNote}${hipNote}. Building HSPU + ${pressLabel} feeds straight-arm Planche readiness with less C5–C7 load.`,
       gtgTip:
-        'Daily GtG: HS kick-ups (5×3 @ ~5s). Drop daily Tuck Planche & 1RM MU overload.',
+        'Smart GtG: HS kick-ups daily; Tuck Planche paused on SA days (48h tendon guard).',
       shouldSuggestChange: profile.primaryGoal !== 'press_hs',
     };
   }
@@ -1170,25 +1171,25 @@ export function recommendSkillPriority(
     return {
       recommendedPrimary: 'hspu',
       recommendedSecondary: 'press_hs',
-      headline: 'Drive Overhead HSPU Strength',
+      headline: 'Drive Tier 3 HSPU + Press Keystone',
       rationale:
-        'With stable freestanding balance already unlocked, prioritizing strict HSPU force converts directly into full-ROM vertical pressing while keeping Press HS progressing in parallel.',
+        'With stable freestanding balance unlocked, prioritizing strict HSPU force paired with Press-to-HS builds the strongest upstream bridge into Tier 4–5 Planche.',
       gtgTip:
-        'Daily GtG: freestanding HS shape holds (RPE ≤ 6) — avoid daily pressing fatigue.',
+        'Smart GtG: freestanding HS holds daily; Tuck Planche only on BA/Rest days.',
       shouldSuggestChange: profile.primaryGoal !== 'hspu',
     };
   }
 
-  // 4) Press HS unlocked (>= R4) and Planche ready for primary cycle
-  if (pressRung >= 4 && plRung < 4) {
+  // 4) Tier 3 Press HS + HSPU unlocked -> graduate primary to Tier 4-5 Planche
+  if (pressRung >= 4 && hspuRung >= 4 && plRung < 4) {
     return {
       recommendedPrimary: 'planche',
       recommendedSecondary: 'hspu',
-      headline: 'Shift Primary Focus to Planche',
+      headline: 'Advance Primary to Tier 4–5 Planche',
       rationale:
-        'Press HS already built your stacked wrist and straight-arm shoulder prep. Moving Planche to primary lets you ramp lean cm systematically without triple-stacking daily GtG.',
+        'Tier 3 HSPU and Press HS already built your stacked wrist and straight-arm shoulder armor. Moving Planche to primary lets you push lean cm and W2–3 combos safely.',
       gtgTip:
-        'Daily GtG: HS kick-ups only — keep Planche strictly on spaced SA days (72h gap).',
+        'Smart GtG: HS kick-ups daily — keep Tuck Planche off SA days (48h tendon guard).',
       shouldSuggestChange: profile.primaryGoal !== 'planche',
     };
   }
@@ -1198,7 +1199,7 @@ export function recommendSkillPriority(
     return {
       recommendedPrimary: 'front_lever',
       recommendedSecondary: 'muscle_up',
-      headline: 'Rotate to Front Lever + Muscle-Up',
+      headline: 'Rotate to Tier 4 Front Lever + MU',
       rationale:
         'Vertical pressing and compression are well developed. Rotating a primary cycle onto Front Lever protects shoulder balance and unlocks advanced lever pulling.',
       gtgTip:
@@ -1210,11 +1211,11 @@ export function recommendSkillPriority(
   return {
     recommendedPrimary: 'hspu',
     recommendedSecondary: 'press_hs',
-    headline: 'Keep HSPU + Press HS Paired',
+    headline: 'Keep Tier 3 HSPU + Press HS Paired',
     rationale:
-      'Pairing bent-arm HSPU strength with straight-arm Press HS compression maximizes carryover across all inversion skills with low weekly joint clash.',
+      'Pairing bent-arm HSPU strength with straight-arm Press HS compression maximizes carryover into Tier 4–5 Planche with low weekly joint clash.',
     gtgTip:
-      'Daily GtG: freestanding HS kick-ups (5×3 @ ~5s) + optional seated compression.',
+      'Smart GtG: HS kick-ups daily; Tuck Planche rotates onto BA/Rest days.',
     shouldSuggestChange: profile.primaryGoal !== 'hspu',
   };
 }

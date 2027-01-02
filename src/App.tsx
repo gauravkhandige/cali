@@ -17,11 +17,14 @@ import {
   FOOTBALL_TEMPLATES,
 } from './data/defaults';
 import { EXERCISE_DB, EXERCISE_LIST } from './data/exerciseDb';
-import { SKILL_LADDERS, SKILL_LADDER_ORDER } from './data/skillLadders';
+import {
+  SKILL_LADDERS,
+  SKILL_LADDER_ORDER,
+  getEffectiveLadderRungs,
+} from './data/skillLadders';
 import {
   analyzeWeeklySchedule,
   applyCuratedTrack,
-  getEffectiveGtgTarget,
   getLateralSwaps,
   getNextCycleRecommendation,
   graduateSkill,
@@ -36,6 +39,7 @@ import {
   getBottleneckRewire,
 } from './engine/bottleneckEngine';
 import {
+  applyFormFault,
   deriveCoachPlan,
   getTrackedSkillIds,
   recordStrengthSignal,
@@ -55,6 +59,7 @@ import {
   buildSkipDayOptions,
   computeTendonFreshness,
   countSkippedInWeek,
+  getSmartGtgRotation,
   undoSkipDay,
 } from './engine/sessionCoach';
 import type {
@@ -70,6 +75,7 @@ import type {
   EquipmentTag,
   ExercisePrescription,
   FootballTemplate,
+  FormFaultId,
   GoalRole,
   GtGSkillItem,
   IntensityMode,
@@ -101,11 +107,12 @@ import {
 } from './utils/storage';
 import { TodayView } from './views/TodayView';
 
-// Lazy-load secondary tabs & Library / GtG modals for fast Android cold start
+// Lazy-load secondary tabs & Library / GtG / Playbook modals for fast Android cold start
 const PlanView = lazy(() => import('./views/PlanView'));
 const SkillMapView = lazy(() => import('./views/SkillMapView'));
 const ExerciseLibrarySheet = lazy(() => import('./components/ExerciseLibrarySheet'));
 const GtGEditModal = lazy(() => import('./components/GtGEditModal'));
+const PlaybookSheet = lazy(() => import('./components/PlaybookSheet'));
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -219,6 +226,7 @@ export function App() {
   const [swapperOpen, setSwapperOpen] = useState(false);
   const [skipSheetOpen, setSkipSheetOpen] = useState(false);
   const [sessionSetupOpen, setSessionSetupOpen] = useState(false);
+  const [playbookOpen, setPlaybookOpen] = useState(false);
   const [gtgEditOpen, setGtgEditOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [libraryMounted, setLibraryMounted] = useState(false);
@@ -474,7 +482,7 @@ export function App() {
   // One-day override & today-only readiness preset compile strictly for the selected weekday
   const effectiveDayPlan = useMemo(() => {
     const baseDay =
-      !tempOverrideSlot && !needsNeckSafe
+      !tempOverrideSlot && !needsNeckSafe && activeReadiness !== 'tendons_tender'
         ? dayPlan
         : compileSingleDay(
             dayProfile,
@@ -487,6 +495,7 @@ export function App() {
               bandLevels: state.bandLevels,
               microStepIndex: state.microStepIndex,
               skillStrength: state.skillStrength,
+              readiness: activeReadiness,
             }
           );
 
@@ -654,6 +663,20 @@ export function App() {
     [state.gtgFullOverrideDates, todayMeta.dateKey]
   );
 
+  const gtgIncludeItemIdsForSelectedDay = useMemo(() => {
+    const prefix = `${realDateKeyForSelected}:`;
+    return (state.gtgIncludeOverrideKeys ?? [])
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
+  }, [state.gtgIncludeOverrideKeys, realDateKeyForSelected]);
+
+  const gtgIncludeItemIdsToday = useMemo(() => {
+    const prefix = `${todayMeta.dateKey}:`;
+    return (state.gtgIncludeOverrideKeys ?? [])
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
+  }, [state.gtgIncludeOverrideKeys, todayMeta.dateKey]);
+
   const visibleScheduleWarnings = useMemo(() => {
     const ignored = state.ignoredInterferenceIds ?? [];
     return scheduleWarnings.filter((w) => !w.id || !ignored.includes(w.id));
@@ -666,8 +689,13 @@ export function App() {
       .reduce(
         (sum, i) =>
           sum +
-          getEffectiveGtgTarget(i, isDeload, todaySlotType, isGtgFullOverrideToday)
-            .effectiveSets,
+          getSmartGtgRotation(
+            i,
+            todaySlotType,
+            isDeload,
+            isGtgFullOverrideToday,
+            gtgIncludeItemIdsToday.includes(i.id)
+          ).effectiveSets,
         0
       );
     const remaining = Math.max(0, effectiveTarget - todayGtgLogs.length);
@@ -675,7 +703,14 @@ export function App() {
       gtgBadgeCount: remaining,
       gtgComplete: effectiveTarget > 0 && todayGtgLogs.length >= effectiveTarget,
     };
-  }, [state.gtgItems, currentWeekPlan.isDeload, todaySlotType, isGtgFullOverrideToday, todayGtgLogs]);
+  }, [
+    state.gtgItems,
+    currentWeekPlan.isDeload,
+    todaySlotType,
+    isGtgFullOverrideToday,
+    gtgIncludeItemIdsToday,
+    todayGtgLogs,
+  ]);
 
   const evalReadyCount = useMemo(() => {
     return SKILL_LADDER_ORDER.filter((skillId) => {
@@ -692,6 +727,69 @@ export function App() {
   }, [state.profile.evaluations, state.profile.benchmarks]);
 
   // Handlers
+  const handleToggleClosedLegMode = useCallback(() => {
+    const snapshot = stateRef.current;
+    const currentlyClosed = snapshot.profile.closedLegMode !== false;
+    const nextClosed = !currentlyClosed;
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        closedLegMode: nextClosed,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+    showToast(
+      nextClosed
+        ? 'Closed-Leg Path ON — straddle skipped'
+        : 'Closed-Leg Path OFF — standard ladders',
+      () => setState(snapshot)
+    );
+  }, [showToast]);
+
+  const handleToggleGtgIncludeItem = useCallback(
+    (itemId: string) => {
+      const key = `${realDateKeyForSelected}:${itemId}`;
+      setState((prev) => {
+        const cur = prev.gtgIncludeOverrideKeys ?? [];
+        const exists = cur.includes(key);
+        const next = exists ? cur.filter((k) => k !== key) : [...cur, key];
+        return { ...prev, gtgIncludeOverrideKeys: next };
+      });
+    },
+    [realDateKeyForSelected]
+  );
+
+  const handleSelectFormFault = useCallback(
+    (skillId: SkillId, fault: FormFaultId) => {
+      const snapshot = stateRef.current;
+      const { nextState, meta } = applyFormFault(snapshot, skillId, fault, {
+        timestampMs: Date.now(),
+        dateKey: todayMetaRef.current.dateKey,
+      });
+      setState(nextState);
+      showToast(
+        fault === 'wrists_tendons'
+          ? 'Tendon rule cue pinned (strength score unchanged)'
+          : `Focus cue pinned: ${meta.label}`,
+        () => setState(snapshot)
+      );
+    },
+    [showToast]
+  );
+
+  const handleClearFormCue = useCallback((skillId: SkillId) => {
+    setState((prev) => {
+      if (!prev.activeFormCue?.[skillId]) return prev;
+      const next = { ...(prev.activeFormCue ?? {}) };
+      delete next[skillId];
+      return {
+        ...prev,
+        activeFormCue: Object.keys(next).length > 0 ? next : undefined,
+      };
+    });
+  }, []);
+
   const handleSelectTab = useCallback((tab: TabId) => {
     setState((prev) => ({ ...prev, activeTab: tab }));
     window.scrollTo(0, 0);
@@ -2145,7 +2243,11 @@ export function App() {
     const ladder = SKILL_LADDERS[skillId];
     if (!ladder) return undefined;
 
-    const currentIdx = ladder.rungs.findIndex((r) => r.exerciseId === modalExercise.id);
+    const modeRungs = getEffectiveLadderRungs(
+      skillId,
+      state.profile.closedLegMode !== false
+    );
+    const currentIdx = modeRungs.findIndex((r) => r.exerciseId === modalExercise.id);
     if (currentIdx === -1) return undefined;
 
     const rxId = modalTarget.prescriptionId;
@@ -2192,12 +2294,12 @@ export function App() {
     return {
       skillName: ladder.name,
       rung: currentIdx,
-      totalRungs: ladder.rungs.length - 1,
+      totalRungs: modeRungs.length - 1,
       canRegress: currentIdx > 0,
-      canProgress: currentIdx < ladder.rungs.length - 1,
+      canProgress: currentIdx < modeRungs.length - 1,
       onRegress: () => {
         tickHaptic(12);
-        const nextRung = ladder.rungs[currentIdx - 1];
+        const nextRung = modeRungs[currentIdx - 1];
         if (!nextRung) return;
         if (rungSwapScope === 'path' && !modalTarget.footballTemplateId) {
           handleRungPathSwap(skillId, currentIdx - 1, -1);
@@ -2211,7 +2313,7 @@ export function App() {
       },
       onProgress: () => {
         tickHaptic(12);
-        const nextRung = ladder.rungs[currentIdx + 1];
+        const nextRung = modeRungs[currentIdx + 1];
         if (!nextRung) return;
         if (rungSwapScope === 'path' && !modalTarget.footballTemplateId) {
           handleRungPathSwap(skillId, currentIdx + 1, 1);
@@ -2231,6 +2333,7 @@ export function App() {
     modalTarget,
     liveModalPrescription,
     effectiveDayPlan.slotType,
+    state.profile.closedLegMode,
     state.exerciseOverrides,
     state.slotOverrides,
     baseModalExerciseId,
@@ -2324,6 +2427,10 @@ export function App() {
             tickHaptic(12);
             setSessionSetupOpen(true);
           }}
+          onOpenPlaybook={() => {
+            tickHaptic(12);
+            setPlaybookOpen(true);
+          }}
         />
 
         <main className="flex-1 px-4 pt-3 pb-28">
@@ -2373,6 +2480,8 @@ export function App() {
               onStepDownMicroStep={handleStepDownPrimaryMicroStep}
               onApplyIntensityMode={handleApplyIntensityMode}
               onToggleGtgOverrideFull={handleToggleGtgFullOverride}
+              gtgIncludeItemIds={gtgIncludeItemIdsForSelectedDay}
+              onToggleGtgIncludeItem={handleToggleGtgIncludeItem}
               onToggleGtgMicroSet={handleToggleMicroSetAt}
               onOpenEditGtg={() => setGtgEditOpen(true)}
               onOpenExercise={(exerciseId, prescription = null, accent) => {
@@ -2427,6 +2536,7 @@ export function App() {
                 onChangeSecondaryGoal={handleChangeSecondaryGoal}
                 onChangeSkillRole={handleChangeSkillRole}
                 onToggleEquipment={handleToggleEquipment}
+                onToggleClosedLegMode={handleToggleClosedLegMode}
                 onAssignSlot={handleAssignSlot}
                 onOpenSwapper={() => setSwapperOpen(true)}
                 onResetSchedule={handleResetSchedule}
@@ -2572,7 +2682,21 @@ export function App() {
               : undefined
           }
           cervicalSwapName={cervicalSwapDef?.shortName}
+          activeFormCue={modalSkillId ? state.activeFormCue?.[modalSkillId] : undefined}
+          onSelectFormFault={handleSelectFormFault}
+          onClearFormCue={handleClearFormCue}
+          onSwitchTendonsReadiness={() => handleSelectReadiness('tendons_tender')}
         />
+
+        {playbookOpen && (
+          <Suspense fallback={null}>
+            <PlaybookSheet
+              open={playbookOpen}
+              onClose={() => setPlaybookOpen(false)}
+              onApplyBlueprint={handleApplyHspuBlueprint}
+            />
+          </Suspense>
+        )}
 
         <DaySwapperSheet
           isOpen={swapperOpen}

@@ -74,14 +74,12 @@ export const SKILL_NODE_META: Record<SkillId, SkillNodeMeta> = {
 };
 
 /**
- * Biomechanically accurate top-down hierarchy:
- *   Push (Left):  Push Base -> HS -> HSPU
- *                 Push Base + Core + HS -> Press-to-HS  (easier than Full Planche)
- *                 Push Base + Core (+ dashed Press carryover) -> Planche (Apex)
- *   Pull (Right): Pull Base -> Muscle-Up (Vertical dynamic entry)
- *                 Pull Base + Core -> Back Lever (Shoulder extension)
- *                 Pull Base + Core (+ dashed BL carryover) -> Front Lever (Apex)
- *   Cross-lane links stay hidden in All and only reveal when focused.
+ * OG2 5-Tier Biomechanical Hierarchy (matte OLED, zero boxed tier pills):
+ *   T1 Foundation: Push Base · Core / Hollow · Pull Base (unboxed anchors)
+ *   T2 Entry:      Handstand
+ *   T3 Unlocks:    HSPU · Press-to-HS (Pike/Tuck) · Back Lever · Muscle-Up
+ *   T4 Torque:     Front Lever
+ *   T5 Apex:       Planche (upstream HSPU + Press carryover)
  */
 export const HIERARCHY_EDGES: HierarchyEdge[] = [
   // Push lane
@@ -92,6 +90,7 @@ export const HIERARCHY_EDGES: HierarchyEdge[] = [
   { id: 'bc_pl', from: 'base_core', to: 'planche', kind: 'prereq', label: 'Hollow PPT' },
   { id: 'hs_hspu', from: 'handstand', to: 'hspu', kind: 'prereq', label: 'Vertical press' },
   { id: 'hs_press', from: 'handstand', to: 'press_hs', kind: 'prereq', label: 'Stacked line' },
+  { id: 'hspu_pl', from: 'hspu', to: 'planche', kind: 'carryover', label: 'Delt armor' },
   { id: 'press_pl', from: 'press_hs', to: 'planche', kind: 'carryover', label: 'SA carryover' },
 
   // Pull lane
@@ -102,8 +101,8 @@ export const HIERARCHY_EDGES: HierarchyEdge[] = [
   { id: 'bc_fl', from: 'base_core', to: 'front_lever', kind: 'prereq', label: 'Hollow tension' },
   { id: 'bl_fl', from: 'back_lever', to: 'front_lever', kind: 'carryover', label: 'Tendon + line' },
 
-  // Cross-lane focus-only hints
-  { id: 'bl_pl_cross', from: 'back_lever', to: 'planche', kind: 'cross', label: 'Tendon prep', focusOnly: true },
+  // Cross-lane focused hints
+  { id: 'bl_pl_cross', from: 'back_lever', to: 'planche', kind: 'cross', label: 'Tendon gate', focusOnly: true },
   { id: 'mu_bp_cross', from: 'muscle_up', to: 'base_push', kind: 'cross', label: 'Dip lockout', focusOnly: true },
 ];
 
@@ -111,10 +110,10 @@ export const UPSTREAM_PREREQS: Record<SkillId, NodeId[]> = {
   handstand: ['base_push'],
   hspu: ['handstand'],
   press_hs: ['handstand', 'base_core', 'base_push'],
-  planche: ['base_push', 'base_core'],
+  planche: ['base_push', 'base_core', 'hspu', 'press_hs'],
   muscle_up: ['base_pull'],
   back_lever: ['base_pull', 'base_core'],
-  front_lever: ['base_pull', 'base_core'],
+  front_lever: ['base_pull', 'base_core', 'back_lever'],
 };
 
 interface LayoutConfig {
@@ -132,118 +131,122 @@ interface LayoutConfig {
 
 const ALL_LAYOUT: LayoutConfig = {
   viewWidth: 360,
-  viewHeight: 364,
+  viewHeight: 382,
   baseWidth: 88,
   baseHeight: 30,
   nodeRadius: 21,
   orbitRadius: 27,
   baseCoords: {
-    base_push: { x: 68, y: 50 },
-    base_core: { x: 180, y: 50 },
-    base_pull: { x: 292, y: 50 },
+    base_push: { x: 74, y: 46 },
+    base_core: { x: 186, y: 46 },
+    base_pull: { x: 294, y: 46 },
   },
   skillCoords: {
-    handstand: { x: 54, y: 132 },
-    hspu: { x: 48, y: 216 },
-    press_hs: { x: 128, y: 216 },
-    planche: { x: 96, y: 306 },
-    muscle_up: { x: 306, y: 132 },
-    back_lever: { x: 232, y: 216 },
-    front_lever: { x: 264, y: 306 },
+    handstand: { x: 64, y: 114 },
+    hspu: { x: 52, y: 188 },
+    press_hs: { x: 128, y: 188 },
+    back_lever: { x: 236, y: 188 },
+    muscle_up: { x: 306, y: 188 },
+    front_lever: { x: 264, y: 262 },
+    planche: { x: 96, y: 334 },
   },
   edgeRoutes: {
-    // Push lane (symmetric mirror of Pull)
+    // Push lane
     bp_hs: [
-      { x: 54, y: 65 },
-      { x: 54, y: 109 },
+      { x: 64, y: 61 },
+      { x: 64, y: 91 },
     ],
     bp_press: [
-      { x: 84, y: 65 },
-      { x: 128, y: 112 },
-      { x: 128, y: 193 },
+      { x: 88, y: 61 },
+      { x: 128, y: 108 },
+      { x: 128, y: 165 },
     ],
     bp_pl: [
-      { x: 68, y: 65 },
-      { x: 90, y: 98 },
-      { x: 90, y: 268 },
-      { x: 90, y: 283 },
+      { x: 76, y: 61 },
+      { x: 92, y: 104 },
+      { x: 92, y: 288 },
+      { x: 92, y: 311 },
     ],
     bc_press: [
-      { x: 164, y: 65 },
-      { x: 164, y: 146 },
-      { x: 143, y: 197 },
+      { x: 168, y: 61 },
+      { x: 168, y: 146 },
+      { x: 143, y: 171 },
     ],
     bc_pl: [
-      { x: 172, y: 65 },
-      { x: 172, y: 272 },
-      { x: 120, y: 302 },
+      { x: 174, y: 61 },
+      { x: 174, y: 298 },
+      { x: 118, y: 330 },
     ],
     hs_hspu: [
-      { x: 50, y: 155 },
-      { x: 50, y: 193 },
+      { x: 56, y: 136 },
+      { x: 54, y: 165 },
     ],
     hs_press: [
-      { x: 69, y: 148 },
-      { x: 112, y: 198 },
+      { x: 78, y: 130 },
+      { x: 112, y: 172 },
+    ],
+    hspu_pl: [
+      { x: 56, y: 210 },
+      { x: 84, y: 314 },
     ],
     press_pl: [
-      { x: 120, y: 238 },
-      { x: 104, y: 284 },
+      { x: 122, y: 210 },
+      { x: 102, y: 312 },
     ],
 
     // Pull lane
     bpl_mu: [
-      { x: 306, y: 65 },
-      { x: 306, y: 109 },
+      { x: 306, y: 61 },
+      { x: 306, y: 165 },
     ],
     bpl_bl: [
-      { x: 276, y: 65 },
-      { x: 232, y: 112 },
-      { x: 232, y: 193 },
+      { x: 278, y: 61 },
+      { x: 236, y: 108 },
+      { x: 236, y: 165 },
     ],
     bpl_fl: [
-      { x: 292, y: 65 },
-      { x: 270, y: 98 },
-      { x: 270, y: 268 },
-      { x: 270, y: 283 },
+      { x: 294, y: 61 },
+      { x: 272, y: 104 },
+      { x: 272, y: 220 },
+      { x: 268, y: 239 },
     ],
     bc_bl: [
-      { x: 196, y: 65 },
-      { x: 196, y: 146 },
-      { x: 217, y: 197 },
+      { x: 202, y: 61 },
+      { x: 202, y: 146 },
+      { x: 221, y: 171 },
     ],
     bc_fl: [
-      { x: 188, y: 65 },
-      { x: 188, y: 272 },
-      { x: 240, y: 302 },
+      { x: 194, y: 61 },
+      { x: 194, y: 242 },
+      { x: 241, y: 260 },
     ],
     bl_fl: [
-      { x: 240, y: 238 },
-      { x: 256, y: 284 },
+      { x: 242, y: 210 },
+      { x: 256, y: 240 },
     ],
 
     // Cross-lane focused links
     bl_pl_cross: [
-      { x: 213, y: 230 },
-      { x: 180, y: 260 },
-      { x: 119, y: 296 },
+      { x: 219, y: 201 },
+      { x: 184, y: 280 },
+      { x: 118, y: 325 },
     ],
     mu_bp_cross: [
-      { x: 306, y: 109 },
-      { x: 306, y: 22 },
-      { x: 68, y: 22 },
-      { x: 68, y: 35 },
+      { x: 306, y: 165 },
+      { x: 306, y: 18 },
+      { x: 74, y: 18 },
+      { x: 74, y: 31 },
     ],
   },
   edgeLabelPos: {
-    bl_pl_cross: { x: 180, y: 260 },
-    mu_bp_cross: { x: 180, y: 22 },
+    bl_pl_cross: { x: 184, y: 276 },
+    mu_bp_cross: { x: 186, y: 18 },
   },
 };
 
 const PUSH_LAYOUT: LayoutConfig = {
   viewWidth: 360,
-  viewHeight: 332,
+  viewHeight: 374,
   baseWidth: 112,
   baseHeight: 32,
   nodeRadius: 24,
@@ -253,57 +256,62 @@ const PUSH_LAYOUT: LayoutConfig = {
     base_core: { x: 256, y: 40 },
   },
   skillCoords: {
-    handstand: { x: 104, y: 118 },
-    hspu: { x: 74, y: 214 },
-    press_hs: { x: 248, y: 204 },
-    planche: { x: 178, y: 288 },
+    handstand: { x: 104, y: 112 },
+    hspu: { x: 76, y: 196 },
+    press_hs: { x: 248, y: 196 },
+    planche: { x: 176, y: 322 },
   },
   edgeRoutes: {
     bp_hs: [
       { x: 104, y: 56 },
-      { x: 104, y: 92 },
+      { x: 104, y: 86 },
     ],
     bp_press: [
       { x: 132, y: 56 },
-      { x: 220, y: 120 },
-      { x: 236, y: 181 },
+      { x: 220, y: 118 },
+      { x: 236, y: 173 },
     ],
     bp_pl: [
       { x: 74, y: 56 },
       { x: 26, y: 104 },
-      { x: 26, y: 258 },
-      { x: 152, y: 286 },
+      { x: 26, y: 288 },
+      { x: 150, y: 320 },
     ],
     bc_press: [
       { x: 268, y: 56 },
-      { x: 268, y: 178 },
+      { x: 268, y: 170 },
     ],
     bc_pl: [
       { x: 288, y: 56 },
       { x: 328, y: 104 },
-      { x: 328, y: 256 },
-      { x: 204, y: 286 },
+      { x: 328, y: 288 },
+      { x: 202, y: 320 },
     ],
     hs_hspu: [
-      { x: 94, y: 142 },
-      { x: 80, y: 188 },
+      { x: 96, y: 136 },
+      { x: 82, y: 170 },
     ],
     hs_press: [
-      { x: 125, y: 132 },
-      { x: 226, y: 192 },
+      { x: 126, y: 126 },
+      { x: 226, y: 184 },
+    ],
+    hspu_pl: [
+      { x: 90, y: 218 },
+      { x: 158, y: 304 },
     ],
     press_pl: [
-      { x: 230, y: 222 },
-      { x: 196, y: 268 },
+      { x: 232, y: 216 },
+      { x: 192, y: 302 },
     ],
   },
   edgeLabelPos: {
-    bp_hs: { x: 104, y: 76 },
-    hs_hspu: { x: 88, y: 166 },
-    hs_press: { x: 180, y: 156 },
-    bc_press: { x: 268, y: 122 },
-    press_pl: { x: 248, y: 254 },
-    bp_pl: { x: 76, y: 274 },
+    bp_hs: { x: 104, y: 74 },
+    hs_hspu: { x: 88, y: 154 },
+    hs_press: { x: 180, y: 152 },
+    bc_press: { x: 268, y: 118 },
+    hspu_pl: { x: 108, y: 270 },
+    press_pl: { x: 238, y: 268 },
+    bp_pl: { x: 70, y: 308 },
   },
 };
 
@@ -319,48 +327,48 @@ const PULL_LAYOUT: LayoutConfig = {
     base_pull: { x: 256, y: 40 },
   },
   skillCoords: {
-    muscle_up: { x: 270, y: 120 },
-    back_lever: { x: 118, y: 204 },
-    front_lever: { x: 228, y: 286 },
+    back_lever: { x: 118, y: 186 },
+    muscle_up: { x: 270, y: 186 },
+    front_lever: { x: 228, y: 274 },
   },
   edgeRoutes: {
     bpl_mu: [
       { x: 270, y: 56 },
-      { x: 270, y: 94 },
+      { x: 270, y: 160 },
     ],
     bpl_bl: [
       { x: 226, y: 56 },
-      { x: 138, y: 134 },
-      { x: 126, y: 179 },
+      { x: 138, y: 122 },
+      { x: 126, y: 161 },
     ],
     bpl_fl: [
       { x: 244, y: 56 },
       { x: 214, y: 112 },
-      { x: 214, y: 226 },
-      { x: 224, y: 260 },
+      { x: 214, y: 222 },
+      { x: 224, y: 248 },
     ],
     bc_bl: [
       { x: 96, y: 56 },
-      { x: 96, y: 178 },
+      { x: 96, y: 160 },
     ],
     bc_fl: [
       { x: 74, y: 56 },
       { x: 40, y: 106 },
-      { x: 40, y: 256 },
-      { x: 202, y: 286 },
+      { x: 40, y: 244 },
+      { x: 202, y: 274 },
     ],
     bl_fl: [
-      { x: 138, y: 220 },
-      { x: 208, y: 272 },
+      { x: 138, y: 202 },
+      { x: 208, y: 260 },
     ],
   },
   edgeLabelPos: {
-    bpl_mu: { x: 270, y: 76 },
-    bc_bl: { x: 96, y: 124 },
-    bpl_bl: { x: 162, y: 102 },
-    bpl_fl: { x: 244, y: 196 },
-    bc_fl: { x: 98, y: 274 },
-    bl_fl: { x: 158, y: 254 },
+    bpl_mu: { x: 270, y: 112 },
+    bc_bl: { x: 96, y: 112 },
+    bpl_bl: { x: 162, y: 98 },
+    bpl_fl: { x: 240, y: 196 },
+    bc_fl: { x: 98, y: 262 },
+    bl_fl: { x: 158, y: 242 },
   },
 };
 
@@ -555,11 +563,11 @@ export function ConstellationSkillMap({
             </filter>
           </defs>
 
-          {/* Subtle Push / Pull Split Eyebrows & Divider in All View */}
+          {/* Subtle Push / Pull Split Eyebrows, T1–T5 Tier Guides & Divider in All View */}
           {laneFilter === 'all' && (
             <g aria-hidden="true">
               <text
-                x="68"
+                x="74"
                 y="14"
                 textAnchor="middle"
                 fill="#64748B"
@@ -570,7 +578,7 @@ export function ConstellationSkillMap({
                 PUSH
               </text>
               <text
-                x="292"
+                x="294"
                 y="14"
                 textAnchor="middle"
                 fill="#64748B"
@@ -580,11 +588,51 @@ export function ConstellationSkillMap({
               >
                 PULL
               </text>
+              {[
+                { y: 76, label: 'T1' },
+                { y: 148, label: 'T2' },
+                { y: 224, label: 'T3' },
+                { y: 298, label: 'T4' },
+              ].map((tier) => (
+                <g key={tier.label}>
+                  <line
+                    x1="20"
+                    y1={tier.y}
+                    x2="352"
+                    y2={tier.y}
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.035"
+                    strokeWidth="1"
+                  />
+                  <text
+                    x="10"
+                    y={tier.y - 6}
+                    textAnchor="start"
+                    fill="#475569"
+                    fontSize="7"
+                    fontWeight="700"
+                    letterSpacing="0.6"
+                  >
+                    {tier.label}
+                  </text>
+                </g>
+              ))}
+              <text
+                x="10"
+                y="350"
+                textAnchor="start"
+                fill="#475569"
+                fontSize="7"
+                fontWeight="700"
+                letterSpacing="0.6"
+              >
+                T5
+              </text>
               <line
-                x1="180"
-                y1="74"
-                x2="180"
-                y2="348"
+                x1="186"
+                y1="72"
+                x2="186"
+                y2="366"
                 stroke="#1E2530"
                 strokeWidth="1"
                 strokeDasharray="3 5"

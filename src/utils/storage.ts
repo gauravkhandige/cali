@@ -5,6 +5,7 @@ import { evaluateReadiness } from '../engine/prilepin';
 import {
   SCHEMA_VERSION,
   STORAGE_KEY,
+  type ActiveFormCue,
   type BackupPreview,
   type BandLevel,
   type BottleneckId,
@@ -13,6 +14,7 @@ import {
   type DaySlotType,
   type DayWorkoutLog,
   type EquipmentTag,
+  type FormFaultId,
   type GtGLogEntry,
   type GtGSkillItem,
   type IntensityMode,
@@ -34,6 +36,7 @@ import { getLocalDateKey } from './dateUtils';
 
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SAFE_KEY_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const GTG_INCLUDE_KEY_RE = /^\d{4}-\d{2}-\d{2}:[a-zA-Z0-9_-]{1,64}$/;
 const MAX_PINNED_EXERCISES = 100;
 const MAX_RECENT_SIGNALS = 6;
 
@@ -74,6 +77,13 @@ const VALID_COACH_CHECKINS = new Set<CoachCheckIn>([
   'form_broke',
   'stuck_limiter',
   'tight',
+]);
+
+const VALID_FORM_FAULTS = new Set<FormFaultId>([
+  'elbows_bent',
+  'shoulders_sank',
+  'hips_piked_sagged',
+  'wrists_tendons',
 ]);
 
 const VALID_STRENGTH_CONFIDENCES = new Set<StrengthConfidence>([
@@ -310,6 +320,33 @@ function sanitizeCoachCheckIns(raw: unknown): Record<string, CoachCheckIn> {
     }
   }
   return out;
+}
+
+function sanitizeActiveFormCue(
+  raw: unknown
+): Partial<Record<SkillId, ActiveFormCue>> | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const out: Partial<Record<SkillId, ActiveFormCue>> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!VALID_SKILLS.has(k as SkillId) || !isPlainObject(v)) continue;
+    if (
+      typeof v.fault !== 'string' ||
+      !VALID_FORM_FAULTS.has(v.fault as FormFaultId) ||
+      typeof v.cue !== 'string'
+    ) {
+      continue;
+    }
+    const cue = v.cue.trim();
+    if (!cue) continue;
+    out[k as SkillId] = {
+      fault: v.fault as FormFaultId,
+      cue: cue.slice(0, 220),
+      ...(typeof v.updatedAtMs === 'number' && Number.isFinite(v.updatedAtMs)
+        ? { updatedAtMs: v.updatedAtMs }
+        : {}),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function clampScore(value: number): number {
@@ -969,6 +1006,7 @@ function normalizePersistedState(
         : defaults.profile.matchDay;
 
   const sanitizedSkillStrength = sanitizeSkillStrength(raw.skillStrength);
+  const sanitizedActiveFormCue = sanitizeActiveFormCue(raw.activeFormCue);
 
   const state: PersistedState = {
     schemaVersion: SCHEMA_VERSION,
@@ -982,6 +1020,10 @@ function normalizePersistedState(
       primaryGoal: rawPrimaryGoal as PrimaryGoalId,
       secondaryGoal,
       intensityMode: rawIntensityMode as IntensityMode,
+      closedLegMode:
+        typeof raw.profile.closedLegMode === 'boolean'
+          ? raw.profile.closedLegMode
+          : true,
       bottlenecks: sanitizeBottlenecks(raw.profile.bottlenecks),
       equipmentAvailable,
       benchmarks: mergedBenchmarks,
@@ -1027,11 +1069,16 @@ function normalizePersistedState(
       raw.gtgFullOverrideDates,
       DATE_KEY_RE
     ),
+    gtgIncludeOverrideKeys: sanitizeStringArray(
+      raw.gtgIncludeOverrideKeys,
+      GTG_INCLUDE_KEY_RE
+    ),
     ignoredInterferenceIds: sanitizeStringArray(raw.ignoredInterferenceIds),
     pinnedExerciseIds: sanitizePinnedExerciseIds(raw.pinnedExerciseIds),
     tempDayOverrides: sanitizeTempDayOverrides(raw.tempDayOverrides),
     microStepIndex: sanitizeMicroStepIndex(raw.microStepIndex),
     coachCheckIns: sanitizeCoachCheckIns(raw.coachCheckIns),
+    ...(sanitizedActiveFormCue ? { activeFormCue: sanitizedActiveFormCue } : {}),
     ...(sanitizedSkillStrength ? { skillStrength: sanitizedSkillStrength } : {}),
     skippedDays: sanitizeSkippedDays(raw.skippedDays),
     readinessOverrides: sanitizeReadinessOverrides(raw.readinessOverrides),

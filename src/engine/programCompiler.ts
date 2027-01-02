@@ -8,7 +8,13 @@ import {
   WARMUP_SA,
 } from '../data/defaults';
 import { EXERCISE_DB } from '../data/exerciseDb';
-import { SKILL_LADDERS, getLadderRung } from '../data/skillLadders';
+import {
+  SKILL_LADDERS,
+  getLadderRung,
+  getLadderRungForMode,
+  isStraddleExerciseId,
+  resolveClosedLegExerciseId,
+} from '../data/skillLadders';
 import {
   SCHEMA_VERSION,
   type AthleteProfile,
@@ -25,6 +31,7 @@ import {
   type PersistedState,
   type PhasePlan,
   type PrimaryGoalId,
+  type ReadinessPreset,
   type SkillId,
   type SkillStrengthState,
   type WeekPlan,
@@ -38,6 +45,7 @@ import {
   getBottleneckRewire,
 } from './bottleneckEngine';
 import { deriveCoachPlan, parseMicroStepDosing } from './coachIntelligence';
+import { isSupinatedTorqueUnlocked } from './sessionCoach';
 
 const ALL_DAY_INDICES: DayIndex[] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -130,12 +138,18 @@ const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId
   ],
   hspu_pike_elevated: [{ requires: 'box', swapId: 'hspu_pike_floor' }],
   press_box_straddle_press: [{ requires: 'box', swapId: 'press_wall_straddle_press' }],
+  press_tuck_press: [{ requires: 'wall', swapId: 'press_floor_pike_press' }],
+  press_box_pike_press: [{ requires: 'box', swapId: 'press_tuck_press' }],
   pl_tuck_press: [{ requires: 'parallettes', swapId: 'pl_frog_stand' }],
   pl_tuck_pushup: [{ requires: 'parallettes', swapId: 'pseudo_planche_pushup' }],
   pl_tuck: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
   pl_adv_tuck: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
   pl_one_leg: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
   pl_straddle: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
+  pl_band_full: [
+    { requires: 'parallettes', swapId: 'pl_planche_lean' },
+    { requires: 'band', swapId: 'pl_one_leg' },
+  ],
   pl_full: [{ requires: 'parallettes', swapId: 'pl_planche_lean' }],
   lsit_parallettes: [{ requires: 'parallettes', swapId: 'press_seated_compression' }],
   hs_parallettes_hold: [{ requires: 'parallettes', swapId: 'hs_freestanding_hold' }],
@@ -177,6 +191,11 @@ const EQUIPMENT_FALLBACKS: Record<string, Array<{ requires: EquipmentTag; swapId
   bl_tuck: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
   bl_adv_tuck: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
   bl_one_leg: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
+  bl_half_lay: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
+  bl_band_full: [
+    { requires: 'bar', swapId: 'mob_pike_compression' },
+    { requires: 'band', swapId: 'bl_half_lay' },
+  ],
   bl_straddle: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
   bl_full: [{ requires: 'bar', swapId: 'mob_pike_compression' }],
   bl_hefesto_neg: [{ requires: 'bar', swapId: 'mob_pancake_stretch' }],
@@ -277,6 +296,7 @@ export interface SessionCoherenceContext {
   microStepIndex?: Partial<Record<string, number>>;
   skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
   coachPlans?: Partial<Record<SkillId, CoachPlan>>;
+  readiness?: ReadinessPreset;
 }
 
 export interface CompiledDayWithMeta {
@@ -290,6 +310,7 @@ export interface CompileProgramOptions {
   microStepIndex?: Partial<Record<string, number>>;
   skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
   coachPlans?: Partial<Record<SkillId, CoachPlan>>;
+  readiness?: ReadinessPreset;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -2123,6 +2144,13 @@ function pickCoherentReplacement(params: {
     if (!def) return false;
     if (id === slotRx.exerciseId) return false;
     if (usedIds.has(id)) return false;
+    if (profile.closedLegMode !== false && isStraddleExerciseId(id)) return false;
+    if (
+      id === 'bl_hefesto_neg' &&
+      !isSupinatedTorqueUnlocked(profile.evaluations, context.readiness)
+    ) {
+      return false;
+    }
     if (!allowWeighted && WEIGHTED_BLOCK_C_IDS.has(id)) return false;
     if (!isExerciseEquipmentAvailable(id, available)) return false;
     if (isCervicalSafe && CERVICAL_SAFE_MAP[id]) return false;
@@ -3792,7 +3820,7 @@ export function getFootballDayPlan(
   };
 }
 
-function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
+function buildRestDayPlan(dayIndex: DayIndex, closedLegMode = true): WorkoutDayPlan {
   const makeMob = (
     id: string,
     blockLabel: string,
@@ -3851,9 +3879,9 @@ function buildRestDayPlan(dayIndex: DayIndex): WorkoutDayPlan {
       makeMob(
         `d${dayIndex}_rest_2`,
         'M2',
-        'mob_pancake_stretch',
+        closedLegMode ? 'ph_lat_stretch' : 'mob_pancake_stretch',
         '2 × 45s',
-        'Forward Sternum Hinge',
+        closedLegMode ? 'Easy Overhead Exhale' : 'Forward Sternum Hinge',
         'Mild Pull · 4/10',
         'Rest 20s',
         45
@@ -4072,6 +4100,333 @@ function applyCoachBridgeAdaptation(
   };
 }
 
+function buildStaticComboForSkill(
+  skillId: SkillId,
+  waveStage: WaveStage,
+  maxHoldSec: number | undefined,
+  closedLegMode: boolean
+): {
+  sets: number;
+  setsReps: string;
+  tempoOrHold: string;
+  restCue: string;
+  comboBreakdown: string[];
+} | null {
+  if (waveStage !== 'volume' && waveStage !== 'peak') return null;
+  if (skillId === 'planche') {
+    if (maxHoldSec !== undefined && maxHoldSec <= 3) {
+      return {
+        sets: 3,
+        setsReps: '3 × Combo · 2+4s',
+        tempoOrHold: 'Dropset · 0° Lock',
+        restCue: 'Rest 3–4m',
+        comboBreakdown: [
+          'Tuck Press Negative × 2 (3s controlled lower)',
+          'Hold Tuck Planche 4s immediately (0° arms, full dome)',
+        ],
+      };
+    }
+    return {
+      sets: 3,
+      setsReps: '3 × Combo · 3s→4s→6s',
+      tempoOrHold: 'Dropset · 0° Lock',
+      restCue: 'Rest 3–4m',
+      comboBreakdown: [
+        '1-Leg Planche Hold 3s (neutral parallettes, square hips)',
+        'Drop directly to Tuck Planche Hold 4s (no break)',
+        'Finish with Measured Planche Lean 6s (full dome PPT)',
+      ],
+    };
+  }
+  if (skillId === 'front_lever') {
+    if (waveStage === 'peak') {
+      return {
+        sets: 3,
+        setsReps: '3 × Combo · 3s→4s→6s',
+        tempoOrHold: 'Dropset · 0° Lock',
+        restCue: 'Rest 3–4m',
+        comboBreakdown: [
+          'One-Leg Front Lever Hold 3s (0° locked arms)',
+          'Pull knees to Adv. Tuck Hold 4s (no break)',
+          'Finish with Banded Full FL Hold 6s (flat PPT line)',
+        ],
+      };
+    }
+    return {
+      sets: 3,
+      setsReps: '3 × Combo · 2+5s',
+      tempoOrHold: 'Combo · 0° Lock',
+      restCue: 'Rest 3–4m',
+      comboBreakdown: [
+        'FL Pull to Horizontal × 2 (slow eccentric, 0° elbows)',
+        'Hold Adv. Tuck Front Lever 5s immediately (depressed lats)',
+      ],
+    };
+  }
+  if (skillId === 'press_hs') {
+    const negLabel = closedLegMode ? 'Wall Pike/Tuck Negative' : 'Wall Straddle Negative';
+    return {
+      sets: 3,
+      setsReps: '3 × Combo · 2+5s',
+      tempoOrHold: 'Neg→Float · 0° Lock',
+      restCue: 'Rest 3–4m',
+      comboBreakdown: [
+        `Slow 5s ${negLabel} × 2 (silent landing, 0° arms)`,
+        'Hold 5s Wall Tiptoe Float immediately (hips over wrists)',
+      ],
+    };
+  }
+  return null;
+}
+
+function resolveModeMicroStepLabel(
+  exerciseId: string,
+  skillId: SkillId | undefined,
+  rung: number | undefined,
+  closedLegMode: boolean,
+  microStepIndex?: Partial<Record<string, number>>
+): string | undefined {
+  if (skillId !== undefined && rung !== undefined) {
+    const steps = getLadderRungForMode(
+      skillId,
+      clamp(Math.round(rung), 0, 7),
+      closedLegMode
+    )?.microSteps;
+    if (steps && steps.length > 0) {
+      const rawIdx =
+        microStepIndex?.[formatMicroStepKey(skillId, rung)] ?? 0;
+      const idx = clamp(Number.isFinite(rawIdx) ? Math.round(rawIdx) : 0, 0, steps.length - 1);
+      return `Step ${idx + 1}/${steps.length} · ${steps[idx]}`;
+    }
+  }
+  const defSteps = EXERCISE_DB[exerciseId]?.microSteps;
+  if (defSteps && defSteps.length > 0) {
+    return `Step 1/${defSteps.length} · ${defSteps[0]}`;
+  }
+  return undefined;
+}
+
+function applyClosedLegAndStaticsIntelligence(
+  dayPlan: WorkoutDayPlan,
+  profile: AthleteProfile,
+  waveStage: WaveStage,
+  slotType: DaySlotType,
+  overriddenSlots: Set<string>,
+  options?: CompileProgramOptions
+): WorkoutDayPlan {
+  const closedLegMode = profile.closedLegMode !== false;
+  const available = new Set<EquipmentTag>(profile.equipmentAvailable);
+  const supinatedUnlocked = isSupinatedTorqueUnlocked(
+    profile.evaluations,
+    options?.readiness
+  );
+  const comboInjectedSkills = new Set<SkillId>();
+
+  const nextPrescriptions = dayPlan.prescriptions.map((orig) => {
+    let rx: ExercisePrescription = { ...orig };
+    const isOverridden = overriddenSlots.has(rx.blockLabel);
+
+    const preserveW4Trigger = (nextTrigger: string): string => {
+      if (nextTrigger.includes('W4 Peak Test')) return nextTrigger;
+      if (rx.progressionTrigger.startsWith('W4 Peak Test')) {
+        return rx.progressionTrigger;
+      }
+      const idx = rx.progressionTrigger.indexOf(' · W4 Peak Test');
+      return idx >= 0 ? `${nextTrigger}${rx.progressionTrigger.slice(idx)}` : nextTrigger;
+    };
+    const preserveW4Unlock = (nextUnlock: string): string => {
+      if (nextUnlock.includes('W4 max')) return nextUnlock;
+      if (rx.unlockRule.includes('W4 max')) {
+        return rx.unlockRule;
+      }
+      const idx = rx.unlockRule.indexOf(' · W4 max');
+      return idx >= 0 ? `${nextUnlock}${rx.unlockRule.slice(idx)}` : nextUnlock;
+    };
+
+    // A) Tendon Readiness Gate for high-torque supinated / Hefesto work
+    if (rx.exerciseId === 'bl_hefesto_neg' && !supinatedUnlocked && !isOverridden) {
+      const preferredBlId = isExerciseEquipmentAvailable('bl_full', available)
+        ? 'bl_full'
+        : 'bl_half_lay';
+      const safeBlId = applyEquipmentFallback(preferredBlId, profile.equipmentAvailable);
+      const safeDef = EXERCISE_DB[safeBlId];
+      if (safeDef) {
+        rx = {
+          ...rx,
+          exerciseId: safeBlId,
+          name: resolveExerciseName(safeBlId),
+          isIsometric: safeDef.isIsometric,
+          keyCue: resolveKeyCue(safeBlId),
+          progressionTrigger: preserveW4Trigger(resolveProgressionTrigger(safeBlId)),
+          role: `Tendon Gate · ${safeDef.defaultRole}`,
+          stopRule: safeDef.stopRule,
+          unlockRule: preserveW4Unlock(safeDef.unlockRule),
+          microStepLabel: resolveModeMicroStepLabel(
+            safeBlId,
+            rx.skillId,
+            rx.rung,
+            closedLegMode,
+            options?.microStepIndex
+          ),
+        };
+      }
+    }
+
+    // B) Closed-Leg / Anti-Straddle routing (when closedLegMode is ON)
+    if (closedLegMode) {
+      const rawMappedId = resolveClosedLegExerciseId(rx.exerciseId, true);
+      const mappedId = applyEquipmentFallback(rawMappedId, profile.equipmentAvailable);
+      if (mappedId !== rx.exerciseId && EXERCISE_DB[mappedId]) {
+        const def = EXERCISE_DB[mappedId];
+        rx = {
+          ...rx,
+          exerciseId: mappedId,
+          name: resolveExerciseName(mappedId),
+          isIsometric: def.isIsometric,
+          keyCue: resolveKeyCue(mappedId),
+          progressionTrigger: preserveW4Trigger(resolveProgressionTrigger(mappedId)),
+          role: def.defaultRole,
+          stopRule: def.stopRule,
+          unlockRule: preserveW4Unlock(def.unlockRule),
+          bandAssistance: def.bandHint ? rx.bandAssistance ?? def.bandHint : rx.bandAssistance,
+          microStepLabel: resolveModeMicroStepLabel(
+            mappedId,
+            rx.skillId ?? def.skillId,
+            rx.rung ?? def.rung,
+            true,
+            options?.microStepIndex
+          ),
+        };
+      } else if (rx.skillId === 'press_hs' || rx.skillId === 'front_lever' || rx.skillId === 'back_lever' || rx.skillId === 'planche') {
+        rx.microStepLabel = resolveModeMicroStepLabel(
+          rx.exerciseId,
+          rx.skillId,
+          rx.rung,
+          true,
+          options?.microStepIndex
+        );
+      }
+
+      if (rx.restMobilityExerciseId) {
+        const rawMob = resolveClosedLegExerciseId(rx.restMobilityExerciseId, true);
+        const mappedMob = applyEquipmentFallback(rawMob, profile.equipmentAvailable);
+        if (mappedMob !== rx.restMobilityExerciseId) {
+          rx.restMobilityExerciseId = mappedMob;
+          rx.restMobilityNote = 'Seated Pike Compression — 15–20s lift during rest';
+        }
+      }
+    }
+
+    // C) Hybrid Grip defaults (Planche: neutral parallettes, FL: pronated / slight false grip)
+    const effectiveDef = EXERCISE_DB[rx.exerciseId];
+    const effectiveSkill = rx.skillId ?? effectiveDef?.skillId;
+    if (effectiveSkill === 'planche' || rx.exerciseId.startsWith('pl_')) {
+      rx.gripCue = 'Neutral parallettes';
+    } else if (effectiveSkill === 'front_lever' || rx.exerciseId.startsWith('fl_')) {
+      rx.gripCue = 'Pronated / slight false grip';
+    }
+
+    // D) W2–W3 Iliesse/Onizuka Mechanical Dropsets & Dynamic-to-Static Combos
+    if (
+      (waveStage === 'volume' || waveStage === 'peak') &&
+      (slotType === 'sa_a' || slotType === 'sa_b') &&
+      (rx.blockLabel === 'A1' || rx.blockLabel === 'A2' || rx.blockLabel === 'B1' || rx.blockLabel === 'B2') &&
+      !isOverridden &&
+      effectiveSkill &&
+      (effectiveSkill === 'planche' || effectiveSkill === 'front_lever' || effectiveSkill === 'press_hs') &&
+      !comboInjectedSkills.has(effectiveSkill)
+    ) {
+      const ev = profile.evaluations[effectiveSkill];
+      const maxHoldSec = ev?.maxHoldSec;
+      const strength = options?.skillStrength?.[effectiveSkill];
+      const coachPlan =
+        options?.coachPlans?.[effectiveSkill] ??
+        deriveCoachPlan(
+          {
+            schemaVersion: SCHEMA_VERSION,
+            profile,
+            currentWeek: 1,
+            activeTab: 'today',
+            workoutLogs: {},
+            gtgItems: [],
+            gtgLogs: {},
+            footballTemplateId: 'football_a',
+            lastOpenedDateKey: getLocalDateKey(),
+            bandLevels: options?.bandLevels,
+            microStepIndex: options?.microStepIndex,
+            skillStrength: options?.skillStrength,
+            updatedAt: profile.updatedAt,
+          },
+          effectiveSkill
+        );
+      const isFlatSoftScore = Boolean(
+        strength &&
+          strength.recentSignals.length >= 2 &&
+          strength.recentSignals.slice(-2).every((sig) => sig.delta <= 0)
+      );
+      const shouldCombo =
+        (maxHoldSec !== undefined && maxHoldSec < 6) ||
+        coachPlan.mode === 'bridge' ||
+        isFlatSoftScore;
+
+      if (shouldCombo) {
+        const combo = buildStaticComboForSkill(
+          effectiveSkill,
+          waveStage,
+          maxHoldSec,
+          closedLegMode
+        );
+        if (combo) {
+          rx = {
+            ...rx,
+            sets: combo.sets,
+            setsReps: combo.setsReps,
+            tempoOrHold: combo.tempoOrHold,
+            restCue: combo.restCue,
+            comboBreakdown: combo.comboBreakdown,
+          };
+          comboInjectedSkills.add(effectiveSkill);
+        }
+      }
+    }
+
+    return rx;
+  });
+
+  // Clean any straddle references in warmup/cooldown when closedLegMode is ON
+  const cleanSection = (items?: ExercisePrescription[]): ExercisePrescription[] | undefined => {
+    if (!items || !closedLegMode) return items;
+    return items.map((item) => {
+      const mapped = resolveClosedLegExerciseId(item.exerciseId, true);
+      const mappedMob = item.restMobilityExerciseId
+        ? resolveClosedLegExerciseId(item.restMobilityExerciseId, true)
+        : undefined;
+      if (mapped === item.exerciseId && mappedMob === item.restMobilityExerciseId) {
+        return item;
+      }
+      const def = EXERCISE_DB[mapped];
+      return {
+        ...item,
+        exerciseId: mapped,
+        name: resolveExerciseName(mapped),
+        keyCue: def ? resolveKeyCue(mapped) : item.keyCue,
+        restMobilityExerciseId: mappedMob,
+        restMobilityNote:
+          mappedMob && mappedMob !== item.restMobilityExerciseId
+            ? 'Seated Pike Compression — 15–20s lift during rest'
+            : item.restMobilityNote,
+      };
+    });
+  };
+
+  return {
+    ...dayPlan,
+    warmup: cleanSection(dayPlan.warmup),
+    prescriptions: nextPrescriptions,
+    cooldown: cleanSection(dayPlan.cooldown),
+  };
+}
+
 /**
  * Compiles a single WorkoutDayPlan along with any deterministic session-coherence
  * autoAdjustments (duplicate resolution / superset pair balancing).
@@ -4111,7 +4466,7 @@ export function compileSingleDayWithMeta(
 
   if (slotType === 'rest') {
     return {
-      dayPlan: buildRestDayPlan(dayIndex),
+      dayPlan: buildRestDayPlan(dayIndex, profile.closedLegMode !== false),
       autoAdjustments: [],
     };
   }
@@ -4200,7 +4555,16 @@ export function compileSingleDayWithMeta(
       : 'Paired sets A1/A2, B1/B2 · 90s alt | C1 · Rest 2m — 3+ min local recovery per pattern.',
   };
 
-  return ensureSessionCoherence(draftDayPlan, {
+  const enhancedDayPlan = applyClosedLegAndStaticsIntelligence(
+    draftDayPlan,
+    profile,
+    waveStage,
+    slotType,
+    overriddenSlots,
+    options
+  );
+
+  return ensureSessionCoherence(enhancedDayPlan, {
     profile,
     waveStage,
     phaseNumber,
@@ -4211,6 +4575,7 @@ export function compileSingleDayWithMeta(
     microStepIndex: options?.microStepIndex,
     skillStrength: options?.skillStrength,
     coachPlans: options?.coachPlans,
+    readiness: options?.readiness,
   });
 }
 

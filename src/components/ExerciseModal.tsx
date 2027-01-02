@@ -18,12 +18,18 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import {
+  FORM_FAULT_OPTIONS,
+  FORM_FAULT_ORDER,
+} from '../engine/coachIntelligence';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import type {
+  ActiveFormCue,
   EquipmentTag,
   ExerciseCategory,
   ExerciseDef,
   ExercisePrescription,
+  FormFaultId,
   SkillId,
 } from '../types/training';
 import { tickHaptic } from '../utils/haptics';
@@ -83,6 +89,10 @@ export interface ExerciseModalProps {
   onAdvanceMicroStep?: () => void;
   onStepDownMicroStep?: () => void;
   onGraduateSkill?: (skillId: SkillId, toRung: number) => void;
+  activeFormCue?: ActiveFormCue;
+  onSelectFormFault?: (skillId: SkillId, fault: FormFaultId) => void;
+  onClearFormCue?: (skillId: SkillId) => void;
+  onSwitchTendonsReadiness?: () => void;
 }
 
 const CATEGORY_LABELS: Record<ExerciseCategory, string> = {
@@ -190,9 +200,14 @@ export function ExerciseModal({
   onAdvanceMicroStep,
   onStepDownMicroStep,
   onGraduateSkill,
+  activeFormCue,
+  onSelectFormFault,
+  onClearFormCue,
+  onSwitchTendonsReadiness,
 }: ExerciseModalProps) {
   const [neckCueOpen, setNeckCueOpen] = useState(false);
   const [formDemoOpen, setFormDemoOpen] = useState(false);
+  const [formFixOpen, setFormFixOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
@@ -202,6 +217,10 @@ export function ExerciseModal({
   const isOpen = Boolean(exercise);
 
   useBodyScrollLock(isOpen);
+
+  useEffect(() => {
+    setFormFixOpen(false);
+  }, [exercise?.id]);
 
   useEffect(() => {
     setNeckCueOpen(false);
@@ -521,8 +540,77 @@ export function ExerciseModal({
             </p>
           )}
 
-          {/* Key Cue + Stop if + To level up (unboxed hairline-separated prose) */}
+          {prescription?.gripCue && (
+            <p className="cursor-default select-none text-xs leading-snug text-ink-muted">
+              <span className="mr-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+                Grip
+              </span>
+              <span className="text-ink">{prescription.gripCue}</span>
+            </p>
+          )}
+
+          {prescription?.comboBreakdown && prescription.comboBreakdown.length > 0 && (
+            <section
+              className="static-meta space-y-1.5 border-t border-white/[0.06] pt-3"
+              aria-label="Combo sequence"
+            >
+              <div className={`font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}>
+                Combo Sequence (no break between steps)
+              </div>
+              <ol className="divide-y divide-white/[0.06]">
+                {prescription.comboBreakdown.map((stepText, idx) => (
+                  <li key={`${idx}-${stepText}`} className="flex items-start gap-2 py-1.5 text-xs leading-snug text-ink">
+                    <span className="shrink-0 font-mono text-xs font-bold text-sa tabular-nums">
+                      {idx + 1}.
+                    </span>
+                    <span className="min-w-0 flex-1">{stepText}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {/* Key Cue + Active Single Focus Cue + Fix Form Break + Stop if + To level up */}
           <section className="space-y-3">
+            {activeFormCue && (
+              <div className="rounded-xl border border-sa/40 bg-sa/10 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 cursor-default select-none">
+                    <div className="font-mono text-xs font-bold uppercase tracking-wider text-sa">
+                      Focus Cue · {FORM_FAULT_OPTIONS[activeFormCue.fault].label}
+                    </div>
+                    <p className="mt-0.5 text-[12.5px] font-semibold leading-snug text-ink">
+                      {activeFormCue.cue}
+                    </p>
+                  </div>
+                  {resolvedSkillId && onClearFormCue && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        tickHaptic(12);
+                        onClearFormCue(resolvedSkillId);
+                      }}
+                      className="min-h-[44px] shrink-0 rounded-lg px-2 text-xs font-semibold text-ink-muted transition hover:text-ink active:scale-[0.96]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {activeFormCue.fault === 'wrists_tendons' && onSwitchTendonsReadiness && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      tickHaptic(12);
+                      onSwitchTendonsReadiness();
+                    }}
+                    className="mt-2 inline-flex min-h-[44px] items-center rounded-xl border border-deload/45 bg-deload/12 px-3 text-xs font-bold text-deload transition hover:bg-deload/20 active:scale-[0.97]"
+                  >
+                    Switch Today to Tendons Readiness
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="cursor-default select-none">
               <div
                 className={`mb-0.5 font-mono text-xs font-bold uppercase tracking-wider ${accentTextClass}`}
@@ -531,6 +619,56 @@ export function ExerciseModal({
               </div>
               <p className="text-[13px] font-semibold leading-snug text-ink">{keyCueText}</p>
             </div>
+
+            {resolvedSkillId && onSelectFormFault && (
+              <div className="border-t border-white/[0.06] pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    tickHaptic(12);
+                    setFormFixOpen((prev) => !prev);
+                  }}
+                  aria-expanded={formFixOpen}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-white/[0.10] bg-surface-raised px-3.5 text-left text-xs font-semibold text-ink transition hover:border-white/[0.18] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+                >
+                  <span>Fix Form Break</span>
+                  {formFixOpen ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                  )}
+                </button>
+                {formFixOpen && (
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    {FORM_FAULT_ORDER.map((faultId) => {
+                      const opt = FORM_FAULT_OPTIONS[faultId];
+                      const selected = activeFormCue?.fault === faultId;
+                      return (
+                        <button
+                          key={faultId}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            tickHaptic(12);
+                            onSelectFormFault(resolvedSkillId, faultId);
+                            setFormFixOpen(false);
+                          }}
+                          className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-left text-xs font-semibold leading-tight transition active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60 ${
+                            selected
+                              ? 'border-sa/50 bg-sa/12 text-ink'
+                              : faultId === 'wrists_tendons'
+                                ? 'border-deload/30 bg-surface text-deload hover:border-deload/50'
+                                : 'border-white/[0.10] bg-surface text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {stopRuleText && (
               <div className="cursor-default select-none border-t border-white/[0.06] pt-3">
@@ -849,15 +987,30 @@ export function ExerciseModal({
             </section>
           )}
 
-          {/* Setup / Execution / Form cues (unboxed hairline sections) */}
+          {/* Setup / Execution / Form cues (collapsible 1-line accordions) */}
           {exercise.setupCues.length > 0 && (
-            <CueSection title="Setup" items={exercise.setupCues} />
+            <CueSection
+              title="Setup"
+              items={exercise.setupCues}
+              defaultOpen={!activeFormCue}
+              resetKey={`${exercise.id}-${activeFormCue?.fault ?? 'none'}`}
+            />
           )}
           {exercise.executionCues.length > 0 && (
-            <CueSection title="Execution" items={exercise.executionCues} />
+            <CueSection
+              title="Execution"
+              items={exercise.executionCues}
+              defaultOpen={!activeFormCue}
+              resetKey={`${exercise.id}-${activeFormCue?.fault ?? 'none'}`}
+            />
           )}
           {exercise.formCues.length > 0 && (
-            <CueSection title="Form Cues" items={exercise.formCues} />
+            <CueSection
+              title="Form Cues"
+              items={exercise.formCues}
+              defaultOpen={!activeFormCue}
+              resetKey={`${exercise.id}-${activeFormCue?.fault ?? 'none'}`}
+            />
           )}
 
           {/* Apply Scope selector for cervical-safe swap when no lateral swaps exist */}
@@ -992,26 +1145,59 @@ function SpecCell({
   );
 }
 
-function CueSection({ title, items }: { title: string; items: string[] }) {
+function CueSection({
+  title,
+  items,
+  defaultOpen = true,
+  resetKey,
+}: {
+  title: string;
+  items: string[];
+  defaultOpen?: boolean;
+  resetKey?: string;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    setOpen(defaultOpen);
+  }, [defaultOpen, resetKey]);
+
   return (
-    <section className="cursor-default select-none border-t border-white/[0.06] pt-3">
-      <h3 className="mb-1.5 font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
-        {title}
-      </h3>
-      <ul className="space-y-1.5">
-        {items.map((item, idx) => (
-          <li
-            key={`${title}-${idx}`}
-            className="flex items-start gap-2 text-[12.5px] leading-snug text-ink-muted"
-          >
-            <span
-              aria-hidden="true"
-              className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-dim"
-            />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
+    <section className="border-t border-white/[0.06] pt-1">
+      <button
+        type="button"
+        onClick={() => {
+          tickHaptic(12);
+          setOpen((prev) => !prev);
+        }}
+        aria-expanded={open}
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left transition active:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sa/60"
+      >
+        <h3 className="font-mono text-xs font-bold uppercase tracking-wider text-ink-dim">
+          {title}
+        </h3>
+        {open ? (
+          <ChevronUp className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+        ) : (
+          <ChevronDown className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+        )}
+      </button>
+      {open && (
+        <ul className="cursor-default select-none space-y-1.5 pb-2">
+          {items.map((item, idx) => (
+            <li
+              key={`${title}-${idx}`}
+              className="flex items-start gap-2 text-[12.5px] leading-snug text-ink-muted"
+            >
+              <span
+                aria-hidden="true"
+                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-ink-dim"
+              />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

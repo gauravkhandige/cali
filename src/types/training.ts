@@ -55,6 +55,18 @@ export interface BottleneckOption {
 
 export type CoachCheckIn = 'easy' | 'clean' | 'form_broke' | 'stuck_limiter' | 'tight';
 
+export type FormFaultId =
+  | 'elbows_bent'
+  | 'shoulders_sank'
+  | 'hips_piked_sagged'
+  | 'wrists_tendons';
+
+export interface ActiveFormCue {
+  fault: FormFaultId;
+  cue: string;
+  updatedAtMs?: number;
+}
+
 export type CoachMode = 'bridge' | 'build' | 'ready_to_advance';
 
 export type StrengthConfidence = 'low' | 'medium' | 'high';
@@ -364,6 +376,7 @@ export interface AthleteProfile {
   primaryGoal: PrimaryGoalId;
   secondaryGoal?: PrimaryGoalId | null;
   intensityMode: IntensityMode;
+  closedLegMode?: boolean;
   bottlenecks?: Partial<Record<PrimaryGoalId, BottleneckId>>;
   equipmentAvailable: EquipmentTag[];
   benchmarks: AthleteBenchmarks;
@@ -400,6 +413,8 @@ export interface ExercisePrescription {
   skillId?: SkillId;
   rung?: number;
   bandAssistance?: string;
+  comboBreakdown?: string[];
+  gripCue?: string;
 }
 
 export type DaySlotType =
@@ -567,11 +582,13 @@ export interface PersistedState {
   gateChecks?: Record<string, boolean>;
   physioChecks?: Record<string, Record<string, boolean>>;
   gtgFullOverrideDates?: string[];
+  gtgIncludeOverrideKeys?: string[];
   ignoredInterferenceIds?: string[];
   pinnedExerciseIds?: string[];
   tempDayOverrides?: Record<string, DaySlotType>;
   microStepIndex?: Partial<Record<string, number>>;
   coachCheckIns?: Record<string, CoachCheckIn>;
+  activeFormCue?: Partial<Record<SkillId, ActiveFormCue>>;
   skillStrength?: Partial<Record<SkillId, SkillStrengthState>>;
   skippedDays?: Record<string, SkippedDayRecord>;
   readinessOverrides?: Record<string, ReadinessPreset>;

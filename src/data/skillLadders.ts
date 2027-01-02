@@ -984,3 +984,211 @@ export function getLadderRung(
 ): SkillLadderRung | undefined {
   return SKILL_LADDERS[skillId]?.rungs.find((r) => r.rung === rung);
 }
+
+/**
+ * Straddle / wide-leg exercises skipped automatically when `closedLegMode` is true.
+ */
+export const STRADDLE_EXERCISE_IDS = new Set<string>([
+  'fl_straddle',
+  'bl_straddle',
+  'pl_straddle',
+  'press_seated_compression',
+  'press_ctw_straddle_neg',
+  'press_band_straddle_liftoff',
+  'press_box_straddle_press',
+  'press_wall_straddle_press',
+  'press_floor_straddle_press',
+  'press_stalder_press',
+  'mob_pancake_stretch',
+]);
+
+export function isStraddleExerciseId(exerciseId: string): boolean {
+  return STRADDLE_EXERCISE_IDS.has(exerciseId);
+}
+
+const CLOSED_LEG_ID_MAP: Record<string, string> = {
+  // Front Lever: adv_tuck -> one_leg -> half_lay -> band_full -> full -> full_pull
+  fl_straddle: 'fl_band_full',
+  // Back Lever: adv_tuck -> one_leg -> half_lay / band_full -> full -> hefesto_neg
+  bl_straddle: 'bl_half_lay',
+  // Planche: adv_tuck -> one_leg -> band_full -> full -> full_pushup
+  pl_straddle: 'pl_band_full',
+  // Press-to-Handstand (strict closed-leg pike path)
+  press_seated_compression: 'mob_pike_compression',
+  press_ctw_straddle_neg: 'press_tuck_press',
+  press_band_straddle_liftoff: 'press_box_pike_press',
+  press_box_straddle_press: 'press_box_pike_press',
+  press_wall_straddle_press: 'press_box_pike_press',
+  press_floor_straddle_press: 'press_floor_pike_press',
+  press_stalder_press: 'press_floor_pike_press',
+  // Rest-period mobility
+  mob_pancake_stretch: 'mob_pike_compression',
+};
+
+export function resolveClosedLegExerciseId(
+  exerciseId: string,
+  closedLegMode = true
+): string {
+  if (!closedLegMode) return exerciseId;
+  return CLOSED_LEG_ID_MAP[exerciseId] ?? exerciseId;
+}
+
+const CLOSED_LEG_RUNG_OVERRIDES: Partial<
+  Record<SkillId, Partial<Record<number, Partial<SkillLadderRung>>>>
+> = {
+  press_hs: {
+    0: {
+      exerciseId: 'mob_pike_compression',
+      label: 'Active Seated Pike Compression',
+      graduationTarget: '4 × 20s @ 0° knees, legs glued, hands past knee line',
+      prerequisites: 'Open hip flexors + active straight-knee pike fold',
+      microSteps: [
+        'Legs glued, hands mid-thigh, tall spine (4 × 10s)',
+        'Locked quads, heels hover clear of floor (4 × 15s)',
+        'Hands past knee line, zero rear lean (4 × 15s)',
+        'Hands past mid-shin, crisp 0° knees (4 × 20s)',
+      ],
+    },
+    2: {
+      exerciseId: 'press_tuck_press',
+      label: 'Wall / Floor Tuck Press-to-HS',
+      isIsometric: false,
+      graduationTarget: '5 × 3 quiet tuck floats @ 0° arms, knees together',
+      targetReps: 3,
+      minSets: 5,
+      prerequisites: 'Wall tiptoe float 5 × 12s + active pike compression',
+      microSteps: [
+        '3s slow CTW tuck negative to block (5 × 2)',
+        '5s silent tuck negative, knees glued (5 × 2)',
+        'Band-assisted wall tuck press liftoffs (5 × 2)',
+        'Quiet unassisted tuck floats @ 0° arms (5 × 3)',
+      ],
+    },
+    3: {
+      exerciseId: 'press_box_pike_press',
+      label: 'Box-Elevated Pike Press',
+      isIsometric: false,
+      graduationTarget: '4 × 4 @ 3-1-3 closed-leg float-offs; -1 step height',
+      targetReps: 4,
+      minSets: 4,
+      prerequisites: 'Wall/floor tuck press 5 × 3 + 0° knee pike compression',
+      microSteps: [
+        'Hip-height box (~55 cm), pike float-offs (4 × 3)',
+        'Knee-height box (~42 cm), zero jump (4 × 3)',
+        'Low step (~25 cm), hips stacked early (4 × 3)',
+        'Plates (~10 cm), smooth closed-leg lift (4 × 4)',
+      ],
+    },
+    4: {
+      exerciseId: 'press_box_pike_press',
+      label: 'Low-Box Pike Press-to-HS',
+      isIsometric: false,
+      graduationTarget: '5 × 3 @ 3-1-3 from low plates, zero jump',
+      targetReps: 3,
+      minSets: 5,
+      prerequisites: 'Box-elevated pike press 4 × 4 @ 0° straight arms',
+      microSteps: [
+        'Purple-band waist assist, toes peel off plates (5 × 2)',
+        'Red-band assist @ 3-1-3 closed-leg tempo (5 × 2)',
+        'Low 5 cm mat, fingertip balance only (5 × 2)',
+        'Unassisted low-plate pike press singles (5 × 3)',
+      ],
+    },
+    5: {
+      exerciseId: 'press_floor_pike_press',
+      label: 'Floor Pike Press HS',
+      isIsometric: false,
+      graduationTarget: '4 × 2 freestanding closed-leg @ 3-2-3',
+      targetReps: 2,
+      minSets: 4,
+      prerequisites: 'Low-box pike press 5 × 3 + 25s quiet freestanding HS',
+      microSteps: [
+        'Red-band floor pike press singles (5 × 1)',
+        'Unassisted floor pike single, 1s stacked top (5 × 1)',
+        'Floor pike single w/ 2s quiet top lock (5 × 1)',
+        'Controlled closed-leg doubles @ 3-2-3 (4 × 2)',
+      ],
+    },
+    7: {
+      exerciseId: 'press_floor_pike_press',
+      label: 'Tempo Deficit Pike Press HS',
+      isIsometric: false,
+      graduationTarget: '3 × 2 @ 4-2-4 strict closed-leg from parallettes',
+      targetReps: 2,
+      minSets: 3,
+      prerequisites: 'Floor pike press 4 × 2 @ 0° locked elbows',
+      microSteps: [
+        'Low-parallette 4s slow pike negative (4 × 2)',
+        'Pause 2s hovering toes off floor (4 × 2)',
+        'Single unbroken 4-2-4 parallette pike press (4 × 1)',
+        'Strict unbroken doubles @ 4-2-4 (3 × 2)',
+      ],
+    },
+  },
+  front_lever: {
+    5: {
+      exerciseId: 'fl_band_full',
+      label: 'Band-Assisted Full Front Lever',
+      graduationTarget: '5 × 8s flat horizontal (micro band → free)',
+      prerequisites: 'Half-lay FL 4 × 10s + straight-arm pulldowns',
+      microSteps: [
+        'Medium purple band horizontal, ankles glued (4 × 10s)',
+        'Light red band horizontal @ 0° arms (5 × 8s)',
+        'Micro band fingertip support, flat PPT (5 × 6s)',
+        '3s unassisted catch + 5s micro-band hold (5 × 8s)',
+      ],
+    },
+  },
+  back_lever: {
+    5: {
+      exerciseId: 'bl_half_lay',
+      label: 'Half-Lay Back Lever',
+      graduationTarget: '4 × 10s level PPT, knees tucked 90° closed-leg',
+      prerequisites: 'One-leg BL 4 × 12s each side pain-free',
+      microSteps: [
+        'Medium-band half-lay, tight closed knees (4 × 10s)',
+        'Unassisted half-lay lowers, 4s level pause (4 × 6s)',
+        'Horizontal half-lay @ 65% wave, flat PPT (4 × 8s)',
+        'Clean closed-leg half-lay @ 0° arms (4 × 10s)',
+      ],
+    },
+  },
+  planche: {
+    5: {
+      exerciseId: 'pl_band_full',
+      label: 'Band-Assisted Full Planche',
+      graduationTarget: '5 × 6s neutral parallettes, glued ankles (micro band)',
+      prerequisites: 'One-leg planche 4 × 10s/side + Zanetti raises 3 × 8',
+      microSteps: [
+        'Medium band full line, ankle squeeze + dome (4 × 8s)',
+        'Light red band + measured lean cm (5 × 6s)',
+        'Micro band crisp holds @ 0° neutral grip (5 × 6s)',
+        '3s free catch → 4s lean mechanical drop (5 × 6s)',
+      ],
+    },
+  },
+};
+
+export function getLadderRungForMode(
+  skillId: SkillId,
+  rung: number,
+  closedLegMode = true
+): SkillLadderRung | undefined {
+  const base = getLadderRung(skillId, rung);
+  if (!base || !closedLegMode) return base;
+  const override = CLOSED_LEG_RUNG_OVERRIDES[skillId]?.[rung];
+  return override ? { ...base, ...override } : base;
+}
+
+export function getEffectiveLadderRungs(
+  skillId: SkillId,
+  closedLegMode = true
+): SkillLadderRung[] {
+  const rungs = SKILL_LADDERS[skillId]?.rungs ?? [];
+  if (!closedLegMode) return rungs;
+  return rungs.map((r) => {
+    const override = CLOSED_LEG_RUNG_OVERRIDES[skillId]?.[r.rung];
+    return override ? { ...r, ...override } : r;
+  });
+}
+
